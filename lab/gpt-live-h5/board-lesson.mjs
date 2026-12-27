@@ -3,7 +3,7 @@
 // model call produces what V will say and what appears on the page for each
 // sentence, so the two cannot disagree. V then speaks the script verbatim and
 // the page reveals each piece when the audio reaches the words it hangs on.
-import {photoCount} from './board-photo.mjs';
+import {photoCount, pictureQuantity, PHOTO_PAGE, PHOTO_BATCH} from './board-photo.mjs';
 import {BOARD_INSTRUCTIONS} from './board-director.mjs';
 import {applyOp, emptyScene, loose, normalizeOp} from './board-scene.mjs';
 import {thinkInstructions, thoughtOf} from './lite-backend.mjs';
@@ -415,6 +415,7 @@ export function voiceHintRules(instructions = SCRIPT_INSTRUCTIONS) {
     [/^- (?:每一项的 show 说这一句 say|show 和 say 一样长，show 的第 i 条说第 i 句)\s*念出来时屏幕上该出现什么；这一句不需要新东西就写空字符串 ""。/mu, '- 每句话后面紧跟一个〔画面提示〕，写这一句说出来时屏幕上该出现什么；这一句不需要新东西就不写方括号。方括号里的字不会念出来，一句只写一个，不要攒到最后。'],
     [/输入里 make 为 true 时，/gu, ''],
     [/输入里的 assets 是这通电话里已经生成的作品（编号、名字、画面里有什么）/gu, '屏幕素材现状里写着这通电话已经生成的作品（编号、名字、画面里有什么）'],
+    [/画面提示写「图集：加一张 X（搜 具体搜索词）」/gu, '图集讲解格式为一句知识加一条提示，例如：海豚用肺呼吸，所以必须浮出水面换气。〔图集：加一张 海豚（搜 海豚 实拍）〕。追加时也这样讲。提示必须用〔〕包住，不念出来'],
     [/讲稿/gu, '你说的话'],
   ].reduce((rules, [from, to]) => rules.replace(from, to), text.slice(at)).trim();
 }
@@ -555,7 +556,9 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
      */
     narrate({owner, ask = '', title = '', lines = [], partial = false, result = false} = {}) {
       if (!owner || director?.streams !== true || !complete) return false;
-      const kept = (Array.isArray(lines) ? lines : []).map(line => ({say: String(line?.say ?? '').replace(/\s+/gu, ' ').trim(), show: note(line?.show)})).filter(line => line.say).slice(0, result ? MAX_SENTENCES * 2 : MAX_SENTENCES);
+      // Inline narrators can add a greeting or a closing sentence to a full album.
+      const limit = pictureQuantity(ask) > PHOTO_PAGE ? PHOTO_BATCH + 2 : result ? MAX_SENTENCES * 2 : MAX_SENTENCES;
+      const kept = (Array.isArray(lines) ? lines : []).map(line => ({say: String(line?.say ?? '').replace(/\s+/gu, ' ').trim(), show: note(line?.show)})).filter(line => line.say).slice(0, limit);
       if (!kept.some(line => line.show)) return false;
       const words = spokenScript(kept.map(line => line.say));
       if (!partial) {

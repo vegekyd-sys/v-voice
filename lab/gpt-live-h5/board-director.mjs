@@ -85,6 +85,19 @@ const evidenceText = result => {
 };
 
 /** Build the user message for one run. Everything in it is conversation data. */
+// If the narrator has already supplied exact names, search terms and timing,
+// a second writer can only lose or reorder them. Leave mixed/freeform notes to it.
+function namedAlbum(notes, requested) {
+  const items = [];
+  for (const {say, show} of notes.lines ?? []) {
+    if (!show) continue;
+    const match = /^图集[：:]\s*加一张\s*(.{1,32}?)\s*[（(]搜\s*(.{1,40}?)[）)]$/u.exec(show);
+    if (!match || !match[2].trim() || !say?.includes(match[1])) return null;
+    items.push({h: match[1], img: match[2], q: match[1]});
+  }
+  return items.length && (notes.partial || !requested || items.length === requested) ? items : null;
+}
+
 /** A lesson's script that asks for a picture to be drawn (a line's hint reads「现画：…」). */
 const drawsInNotes = notes => (notes?.lines ?? []).some(line => /现画/u.test(String(line?.show ?? '')));
 /** A lesson's script that shows photographs: a line's hint names a photo, a pictured item or a page of pictures
@@ -316,9 +329,9 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
   const appendAlbum = (row, album, items) => {
     const added = [];
     for (const item of items) {
-      if (album.names.size >= album.limit) break;
-      if (!item.img || album.names.has(item.h) || album.queries.has(item.img)) continue;
-      album.names.add(item.h); album.queries.add(item.img);
+      if (album.count >= album.limit) break;
+      if (!item.img || album.seen.has(item.img) || album.seen.has(item.h)) continue;
+      album.count++; album.seen.add(item.h); album.seen.add(item.img);
       added.push(item);
     }
     while (added.length) {
@@ -340,7 +353,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       if (album.lesson) fetchAhead(row.scene);
     }
   };
-  const newAlbum = (title, limit, lesson = false) => ({title, limit, lesson, names:new Set(), queries:new Set()});
+  const newAlbum = (title, limit, lesson = false) => ({title, limit, lesson, count:0, seen:new Set()});
   const lessonPage = scene => ({...scene, lesson: true, late: true, ...(stream?.cue ? {cue: true} : {})});
   const api = {
     available: Boolean(complete),
@@ -730,6 +743,24 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       const previous = row.turn?.scene ?? row.scene;
       const followUp = hasGallery(previous) && continuesGallery(ask);
       const paged = requested > PAGE_PICTURES || followUp;
+      const putAlbum = items => {
+        if (!items.some(item => item.img)) return;
+        const turn = row.turnNo ?? 0;
+        if (row.album?.turn !== turn) {
+          row.album = {...newAlbum((scripted && row.notes.title) || row.scene.title || previous.title, requested || PAGE_PICTURES, true), turn};
+          if (followUp) for (const zone of canvasOf(row).zones) {
+            for (const {name, img} of pictureSubjects(zone)) {
+              row.album.seen.add(img); row.album.seen.add(name);
+            }
+          }
+        }
+        const before = row.scene;
+        appendAlbum(row, row.album, items);
+        if (before === row.scene) return;
+        ops++; firstOpMs ??= now() - started;
+        drawn.push({op:'put', block:row.scene.blocks[0]});
+        onOp({op:'sync', ...stateOf(row)});
+      };
       const parser = createLineParser(raw => {
         if (controller.signal.aborted || ops >= MAX_OPS) return;
         // A map or place cards are made from the call's own lookups, by the ids the illustrator names (never its coordinates).
@@ -745,20 +776,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             const refined = stream.refine(normalizeOp(part), {said, trigger, raw:part, unscripted});
             if (refined?.block?.items) items.push(...refined.block.items);
           }
-          if (!items.some(item => item.img)) return;
-          const turn = row.turnNo ?? 0;
-          if (row.album?.turn !== turn) {
-            row.album = {...newAlbum((scripted && row.notes.title) || row.scene.title || previous.title, requested || PAGE_PICTURES, true), turn};
-            if (followUp) for (const zone of canvasOf(row).zones) {
-              for (const query of scenePictures(zone)) row.album.queries.add(query);
-            }
-          }
-          const before = row.scene;
-          appendAlbum(row, row.album, items);
-          if (before === row.scene) return;
-          ops++; firstOpMs ??= now() - started;
-          drawn.push({op:'put', block:row.scene.blocks[0]});
-          onOp({op:'sync', ...stateOf(row)});
+          putAlbum(items);
           return;
         }
         let op = stream ? stream.refine(normalizeOp(raw), {said, trigger, raw, unscripted}) : normalizeOp(raw);
@@ -964,7 +982,9 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             ...(stream && placeShelf?.digest?.(id).length ? {places: placeShelf.digest(id)} : {}),
             ...(stream && shelf ? {assets: shelf.digest(id), photos: shelf.photoFacts?.(id, [...scenePictures(row.scene)]) ?? [], ...(mayDraw(row, scripted, shelf, id) ? {make: true} : {}), ...(row.scene.blocks.some(block => block.t === 'work') ? {workshop: true} : {})} : {}),
             ...(stream ? {recent: row.recent ?? [], page: {id: zoneId(row.scene), room: Math.max(0, PAGE_BLOCKS - row.scene.blocks.length)}, canvas: (row.zones ?? []).filter(zone => zone.serial !== row.scene.serial).map(zoneDigest)} : {})})}];
-        for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal}, hedgeMs) : complete({messages, signal: controller.signal}))) {
+        const album = paged && scripted && ahead && namedAlbum(row.notes, requested);
+        if (album) { if (!controller.signal.aborted) putAlbum(album); }
+        else for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal}, hedgeMs) : complete({messages, signal: controller.signal}))) {
           if (controller.signal.aborted) break;
           parser.feed(chunk);
         }

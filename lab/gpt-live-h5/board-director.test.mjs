@@ -782,3 +782,34 @@ test('gallery notes do not swallow plain lists or partially illustrated lists', 
   await board.run({owner:'a',trigger:'assistant_end',turns:[{role:'assistant',text:script}]});
   assert.deepEqual(board.scene('a').blocks.flatMap(b=>b.items.map(i=>i.h)),['准备好','兰花','注意遮阴']);
 });
+
+test('inline gallery keeps twelve named photos after a greeting, without a second writer or duplicate follow-ups', async () => {
+  const {createLessonWriter} = await import('./board-lesson.mjs');
+  const {CANVAS_SCRIPT_INSTRUCTIONS} = await import('./board-cue.mjs');
+  const {createPageFollower} = await import('./board-client.mjs');
+  const provider = scripted();
+  const director = createBoardDirector({stream:await cuePage(), defers:()=>true, ...provider});
+  const voice = createLessonWriter({director, ...provider, scriptInstructions:CANVAS_SCRIPT_INSTRUCTIONS});
+  assert.match(voice.hintRules, /〔图集：加一张/u);
+  const owner = 'inline';
+  const names = '梅花 兰花 菊花 桃花 荷花 杏花 杜鹃 茶花 玫瑰 茉莉 牡丹 月季 水仙 芍药 海棠'.split(' ');
+  const tell = async (ask, subjects, view) => {
+    const user = {role:'user', text:ask};
+    await director.run({owner,trigger:'user',turns:[user]});
+    const lines = [{say:'好，我们来看。'}, ...subjects.map(h => ({say:h+'在花园里。', show:'图集：加一张 '+h+'（搜 '+h+' '+view+'）'}))];
+    for (const part of [lines.slice(0,2), lines]) {
+      voice.narrate({owner, ask, lines:part, partial:part !== lines});
+      await director.run({owner,trigger:'assistant_end',turns:[user,{role:'assistant',text:part.map(l=>l.say).join('')}]});
+    }
+    return lines.map(l=>l.say).join('');
+  };
+  const text = await tell('用十二张照片讲解花卉',names.slice(0,12),'特写');
+  const state = director.state(owner), follower = createPageFollower();
+  assert.deepEqual(state.canvas.zones.map(z=>z.blocks[0].items.length), [6,6]);
+  const page = index => follower.page({...state,text,index}).serial;
+  assert.equal(page(text.indexOf('杜鹃')), state.canvas.zones[0].serial);
+  assert.equal(page(text.indexOf('杜鹃')+2), state.scene.serial);
+  await tell('再来几张。',[names[0],...names.slice(12)],'实拍');
+  assert.deepEqual(director.canvas(owner).zones.flatMap(z=>z.blocks[0].items.map(i=>i.h)),names);
+  assert.equal(provider.calls.length, 0);
+});
