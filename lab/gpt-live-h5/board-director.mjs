@@ -6,7 +6,7 @@ import {BOARD_LIMITS, PAGE_BLOCKS, applyOp, createLineParser, emptyScene, heroPh
 import {clauseOf, clauses} from './board-clause.mjs';
 import {appendFile, mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
-import {continuesGallery, hasGallery, pictureQuantity, PHOTO_BATCH} from './board-photo.mjs';
+import {continuesGallery, hasGallery, pictureQuantity, PHOTO_BATCH, PHOTO_PAGE} from './board-photo.mjs';
 
 export const BOARD_TRIGGERS = Object.freeze(['user', 'assistant_progress', 'assistant_end', 'evidence']);
 // Results of these lookups are facts the picture may show. Command output,
@@ -15,7 +15,7 @@ const EVIDENCE_TOOLS = new Set(['web_search', 'web_fetch', 'memory_search', 'fei
 const MAX_EVIDENCE = 4, EVIDENCE_CHARS = 3000, MAX_OPS = 24, OWNER_TTL_MS = 30 * 60000;
 // The photographs of one page drawn from V's own words. Each is a search (about one a second, a
 // monthly allowance), and a phone's page has no room for more.
-export const PAGE_PICTURES = 6;
+export const PAGE_PICTURES = PHOTO_PAGE;
 
 export const BOARD_INSTRUCTIONS = `你是 V 的「画面导演」。V 正在和用户语音通话，用户的耳朵在听 V，眼睛看着通话屏幕上的一页手账：V 一边讲，一边在上面写字、贴便签、贴照片，用笔圈重点。你不说话，只负责决定这一页上此刻放什么，让用户比只听更快看懂，也看得有意思。
 
@@ -509,8 +509,15 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
     gallery(id,title,items){
       const row = owner(id);
       row.controller?.abort();
-      appendAlbum(row, newAlbum(title, PHOTO_BATCH), items.map(({name, query}) => ({h:name, img:query, q:name})));
-      row.heldAt=now();row.heldUntil=row.heldAt+12000;row.makingTurn=row.turnNo;
+      const album = newAlbum(title, PHOTO_BATCH), turn = row.turnNo;
+      const append = batch => {
+        if (row.turnNo !== turn || (album.serial && album.serial !== row.scene.serial)) return false;
+        appendAlbum(row, album, batch.map(({name, query}) => ({h:name, img:query, q:name})));
+        row.heldAt = now(); row.heldUntil = row.heldAt + 12000; row.makingTurn = turn;
+        return true;
+      };
+      append(items);
+      return append;
     },
     /**
      * A page made outside the director (places recommended in the call, board-places.mjs): it goes up as a new
@@ -730,7 +737,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         // Only explicit albums and follow-ups bypass the ordinary six-picture
         // budget. Refine each chunk separately so its original voice cues survive.
         if (stream && !retired && paged && raw?.op === 'put' && raw.block?.t === 'list' &&
-            (raw.block.look === 'gallery' || (scripted && galleryInNotes(row.notes))) && Array.isArray(raw.block.items)) {
+            raw.block.look === 'gallery' && Array.isArray(raw.block.items) && raw.block.items.every(item => item?.img)) {
           if (trigger === 'user') return; // don't shelve a second, guessed copy
           const items = [];
           for (let at = 0; at < Math.min(raw.block.items.length, PHOTO_BATCH); at += PAGE_PICTURES) {

@@ -771,3 +771,14 @@ test('a narrated album grows from partial notes; a fresh follow-up starts a new 
   assert.deepEqual(board.canvas(owner).zones.flatMap(z => [...scenePictures(z)]),names);
   assert.equal(board.scene(owner).more,undefined);
 });
+
+test('gallery notes do not swallow plain lists or partially illustrated lists', async () => {
+  const board = createBoardDirector({stream:await cuePage(), ...scripted(lines(
+    {op:'put',block:{id:'plain',t:'list',items:[{h:'准备好',cue:0}]}},
+    {op:'put',block:{id:'mixed',t:'list',items:[{h:'兰花',img:'兰花',cue:1},{h:'注意遮阴',cue:2}]}}
+  ))});
+  const script = '准备好以后，再看看兰花，尤其注意遮阴。';
+  board.note('a',{ask:'用十二张照片讲讲花',title:'花',script,lines:[{show:'图集：花'}]});
+  await board.run({owner:'a',trigger:'assistant_end',turns:[{role:'assistant',text:script}]});
+  assert.deepEqual(board.scene('a').blocks.flatMap(b=>b.items.map(i=>i.h)),['准备好','兰花','注意遮阴']);
+});

@@ -561,7 +561,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
 // For an explicit request to look at photographs, collect the image bytes
 // before naming the pictures. The same finder serves those bytes to the canvas.
 // Quantity is independent of intent: a lesson with photos stays a lesson.
-export const PHOTO_BATCH = 24;
+export const PHOTO_PAGE = 6, PHOTO_BATCH = 4 * PHOTO_PAGE;
 const quantity = /([1-9]\d*|[一两二三四五六七八九]?十[一二三四五六七八九]?|[一两二三四五六七八九])\s*[张幅]/u;
 export function pictureQuantity(words = '') {
   const n = quantity.exec(words)?.[1];
@@ -573,9 +573,11 @@ export function pictureQuantity(words = '') {
 }
 export function photoCount(words = '', continuing = false) {
   // Resolve an omitted noun only for a quantity following a gallery.
-  const normalized = String(words).replace(quantity, '几张');
-  const elliptical = continuing && /几张[吧呢。！？\s]*$/u.test(normalized) && asksOnlyToFind(normalized + '图片');
-  if ((!elliptical && !asksOnlyToFind(normalized)) || /开播|直播|不要找|不用找|别找/u.test(words)) return 0;
+  const normalized = String(words).replace(quantity, '几张').trim();
+  const elliptical = continuing && /^(?:再|多)(?:来|找|看|换)几张[吧呢。！？!?\s]*$/u.test(normalized);
+  const counted = /(?:来|看)几张(?:照片|相片|图片|图|海报|壁纸|截图)/u.test(normalized);
+  if (!(elliptical || asksOnlyToFind(words) || (counted && asksOnlyToFind(normalized))) ||
+      /开播|直播|不要找|不用找|别找/u.test(words)) return 0;
   return pictureQuantity(words) || 3;
 }
 export const continuesGallery = words => Boolean(photoCount(words, true) &&
@@ -601,9 +603,24 @@ export function createPhotoGallery({complete,find,director}){
     const plan=JSON.parse(raw.slice(raw.indexOf('{'),raw.lastIndexOf('}')+1));
     const seen=new Set(more?previous.flatMap(p=>[p.name,p.query,p.hash]):[]), items=[];
     const planned=Array.isArray(plan.subjects)?plan.subjects.slice(0,count+3):[];
+    // Publish the first full page without waiting for slower later searches.
+    // The director only accepts continuations of this same page and turn.
+    let published = 0, append;
+    const publish = () => {
+      signal?.throwIfAborted();
+      const batch = items.slice(published);
+      if (!batch.length) return true;
+      if (!published) append = director.gallery(owner, String(plan.title || '照片').slice(0,30), batch);
+      else if (!append(batch)) return false;
+      published = items.length;
+      prior.delete(owner);
+      prior.set(owner,[...history,...items].slice(-48));
+      if (prior.size > 64) prior.delete(prior.keys().next().value);
+      return true;
+    };
     while(items.length<count && planned.length){
       signal?.throwIfAborted();
-      const batch=planned.splice(0,Math.min(6,count-items.length));
+      const batch=planned.splice(0,Math.min(PHOTO_PAGE,count-items.length));
       const hits=await Promise.all(batch.map(async item=>{
         const name=clean(item?.name).slice(0,40), query=Array.from(clean(item?.query)).slice(0,40).join('');
         if(!name || !query || seen.has(name) || seen.has(query))return null;
@@ -611,11 +628,11 @@ export function createPhotoGallery({complete,find,director}){
         return photo?.bytes?.length ? {name,query,hash:createHash('sha256').update(photo.bytes).digest('hex')} : null;
       }));
       for(const hit of hits)if(hit && ![hit.hash,hit.name,hit.query].some(k=>seen.has(k))){items.push(hit);[hit.hash,hit.name,hit.query].forEach(k=>seen.add(k));}
+      if (items.length - published >= PHOTO_PAGE && !publish()) return null;
     }
     signal?.throwIfAborted();
     if(!items.length)return {say:'这次没有找到能显示的照片。'};
-    prior.delete(owner);prior.set(owner,[...history,...items].slice(-48));if(prior.size>64)prior.delete(prior.keys().next().value);
-    director.gallery(owner,String(plan.title||'照片').slice(0,30),items);
+    if (!publish()) return null;
     return {say:'找到了'+items.length+'张，按顺序是'+items.map(p=>p.name).join('、')+'。'};
   };
   gallery.countFor = countFor;

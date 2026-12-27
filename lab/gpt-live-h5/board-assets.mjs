@@ -18,7 +18,8 @@ const OWNER_TTL_MS = 30 * 60000, MAX_ASSETS = 24;
 export const ASSET_ID = /^a[1-9]\d{0,2}$/u;
 // A photograph found for the board ("p3"): on the shelf so that V can name it as the picture to work from.
 export const SHELF_ID = /^[ap][1-9]\d{0,2}$/u;
-const MAX_PHOTOS = 16;
+// Eight retained pages of six photos. Only metadata, not extra image checks.
+const MAX_PHOTOS = 48;
 // A photograph found to be the wrong thing is replaced by the next one the search found, at most this many
 // times; then it is taken off the board. A call replaces at most MAX_SWAPS photographs in all.
 const MAX_TRIES = 3, MAX_SWAPS = 12;
@@ -298,6 +299,11 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
     const ordinal = words.match(/第\s*([一二三四五六七八九十]|\d{1,2})\s*(?:张|个|幅)/u);
     if (ordinal) {
       const n = /\d/u.test(ordinal[1]) ? Number(ordinal[1]) : '一二三四五六七八九十'.indexOf(ordinal[1]) + 1;
+      // In a photo-only view the caller counts in screen order, not download order.
+      if (value.visible?.length && value.visible.every(id => id.startsWith('p'))) {
+        const photo = value.photos.find(item => item.id === value.visible[n - 1]);
+        if (photo && usable(photo)) return photo;
+      }
       const list = made.length >= n ? made : here;
       if (list[n - 1]) return list[n - 1];
     }
@@ -328,10 +334,16 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
   // second in the line (ids go by when each photograph arrived, which is no order the caller can see).
   const photosLine = (value, owner) => {
     if (!value.photos.length) return '';
-    let here = [];
-    try { const scene = director?.state?.(owner)?.scene; here = scene ? [...scenePictures(scene)].map(query => value.photos.find(photo => photo.query === query)).filter(Boolean) : []; } catch { here = []; }
+    // The voice may still be on the first page of a preloaded album, or
+    // the caller may have scrolled back. Prefer the client's display order.
+    let here = value.visible?.map(id => value.photos.find(photo => photo.id === id)).filter(Boolean) ?? [];
+    if (!value.visible) {
+      const scene = director?.state?.(owner)?.scene;
+      if (scene) here = [...scenePictures(scene)].map(query => value.photos.find(photo => photo.query === query)).filter(Boolean);
+    }
     // (One that is not what it was searched for is said to be so, with what it really shows: not a picture to work from.)
-    const others = value.photos.filter(photo => !here.includes(photo)).slice(-Math.max(0, 8 - here.length)), say = photo => `${photo.id}「${photo.name}」${photo.gone ? '（搜错了，没找到对的，已撤下）' : photo.fits === false ? `（搜错了，图里其实是：${photo.see || '别的东西'}${photo.replacing ? '；正在换一张' : ''}）` : photo.swapped ? `（已换过${photo.see ? `，现在图里是：${photo.see}` : ''}）` : ''}`;
+    const others = here.length >= 8 ? [] : value.photos.filter(photo => !here.includes(photo)).slice(here.length - 8);
+    const say = photo => `${photo.id}「${photo.name}」${photo.gone ? '（搜错了，没找到对的，已撤下）' : photo.fits === false ? `（搜错了，图里其实是：${photo.see || '别的东西'}${photo.replacing ? '；正在换一张' : ''}）` : photo.swapped ? `（已换过${photo.see ? `，现在图里是：${photo.see}` : ''}）` : ''}`;
     return here.length
       ? `这一页上搜到的照片（按画面上的先后，可当参考图）：${here.map(say).join('、')}。${others.length ? `之前页上的：${others.map(say).join('、')}。` : ''}`
       : `搜到的照片（可当参考图）：${others.map(say).join('、')}。`;

@@ -629,6 +629,7 @@ export function spokenProgress(scene, spoken, index) {
     // Prepared albums read the exact labels. Similar views can share the
     // first four characters: that prefix must not turn to the last page.
     const named = block.id === 'photos' && item.q && item.q === item.h;
+    if (named && !all.includes(loose(item.q))) continue;
     const quote = named ? loose(item.q) : anchorOf(item, all);
     // (Only a piece with nothing of V's words to hang on — its quote is not there and neither are its name or number —
     // is looked for in other words: every piece that hung on something before hangs on the same thing.)
