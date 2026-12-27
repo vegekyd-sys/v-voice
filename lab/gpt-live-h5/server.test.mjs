@@ -617,18 +617,30 @@ test('native reference upload is owner-bound and goes directly to the selected p
 for (const model of ['seedrealtime', 'ultra', 'gpt-live-12']) {
   test(model + ': a still attachment is also an editable reference; live frames never enter the shelf',async t=>{
     const added=[],uploads=[],owner='visual-call';
+    const {createCameraHandover}=await import('../realtime-direct-tools/camera-handover.mjs');
+    const {deliverCameraFrame}=await import('../realtime-direct-tools/live-frame.mjs');
+    const attempts=[];
+    let ready=false;
+    const {bridge}=createCameraHandover({primary:{close(){}},openVision:()=>({
+      async connect(){await new Promise(resolve=>setTimeout(resolve,20));ready=true;},
+      sendImage(){attempts.push(ready);return ready;},
+    })});
+    t.after(()=>bridge.close());
     const directVoice={models:()=>[{id:model,directVision:true,available:true}],
       reserve:async()=>({voiceSessionId:owner,provider:model,transport:'gateway-relay'}),
-      sendImage:()=>true,dispose:async()=>{},close:async()=>{},has:()=>true};
+      sendImage:(_,bytes,meta)=>model==='ultra' ? deliverCameraFrame({bridge,state:{},traits:{}},bytes,meta) : true,
+      dispose:async()=>{},close:async()=>{},has:()=>true};
     const f=await fixture(t,{directVoice,enableGptLive12:true,board:{available:true},boardAssets:{add:(id,item)=>{added.push({id,item});return {id:'a1'};},pick(){}},
       director:{uploadReference:async bytes=>{uploads.push(bytes);return 'https://example.test/test-card.jpg';}}});
     assert.equal((await f.request('session',{model})).status,200);
     const jpg=Buffer.from([255,216,255,217]);
     assert.equal((await fetch(f.url+'/api/reference-image?call=another&still=1&attachment=1',{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:jpg})).status,409);
     const send=async flag=>(await fetch(f.url+'/api/reference-image?call='+owner+flag,{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:jpg})).json();
-    assert.equal((await send('&still=1')).direct,true);
-    assert.equal(uploads.length,0);
+    // The very first request must exercise the cold vision handover.
     assert.deepEqual(await send('&attachment=1&still=1'),{id:'a1',direct:true,referenceSaved:true});
+    if(model==='ultra')assert.deepEqual(attempts,[true]);
+    assert.equal((await send('&still=1')).direct,true);
+    assert.equal(added.length,1);
     assert.equal(added[0].id,owner);assert.equal(added[0].item.describe,false);assert.deepEqual(uploads,[jpg]);
   });
 }

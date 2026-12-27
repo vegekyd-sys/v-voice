@@ -471,6 +471,21 @@ p, h1, h2, h3 { margin: 0; }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.photo-bubble {
+  display: block; width: fit-content; max-width: 78%; padding: 0; overflow: hidden;
+  border-radius: 18px 18px 5px 18px; background: var(--lav);
+  box-shadow: 0 2px 8px #40315110;
+}
+.photo-bubble img { display: block; max-width: min(100%, 184px); max-height: min(23vh, 200px); }
+.photo-preview { margin: auto; border: 0; padding: 0; border-radius: 16px; background: transparent; }
+.photo-preview::backdrop { background: #161221ca; backdrop-filter: blur(8px); }
+.photo-preview button { display:block; padding:0; }
+.photo-preview img { display:block; max-width:100%; max-height:86vh; max-height:86dvh; }
+.earlier .photo-bubble img { max-height: 42px; }
+.photo-receipt { display:flex; align-items:center; margin: 4px 3px 0; gap: 12px; color:#786c83; font-size:12px; }
+.photo-receipt button { min-height: 40px; font-size:14px; color:var(--pen); }
+.photo-receipt button:last-child { color:#786c83; }
+.photo-turn[data-status="failed"] .photo-receipt span { color:#ad4757; }
 .turn.assistant .turn-text { max-width: 100%; overflow-wrap: anywhere; color: var(--ink); }
 .turns.now .turn.assistant .turn-text { font-size: 17.5px; line-height: 1.72; }
 .fold-label {

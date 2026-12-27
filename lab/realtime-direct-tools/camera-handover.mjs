@@ -40,8 +40,13 @@ export function createCameraHandover({primary, openVision, quiet = () => true, c
     timer = setTimer(() => { timer = null; check(); }, pace.checkMs);
     timer.unref?.();
   };
+  function finishFrame(accepted) {
+    const pending = frame;
+    frame = null;
+    pending?.finish?.(accepted);
+  }
   const dropVision = why => {
-    const old = vision; vision = null; visionReady = false; recent = []; recentBytes = 0; frame = null;
+    const old = vision; vision = null; visionReady = false; recent = []; recentBytes = 0; finishFrame(false);
     for (const [id, owner] of owners) if (owner === old) owners.delete(id);
     try { old?.close(); } catch {}
     log({stage: 'camera-handover', step: 'vision-closed', why});
@@ -90,23 +95,41 @@ export function createCameraHandover({primary, openVision, quiet = () => true, c
       }
     },
     sendImage(jpeg, options) {
-      if (closed || late()) return false;
+      // The late-frame guard is for an old live stream, not an explicit
+      // shutter tap after stopping sharing. Never replace an unacknowledged still.
+      const still = options?.still === true;
+      if (closed || (!still && late()) || frame?.finish) return false;
       lastFrameAt = now();
-      frame = {jpeg, options};
+      if (visionReady) return vision.sendImage?.(jpeg, options) === true;
       if (!vision) {
         const opened = vision = openVision(primary.recentTurns?.(pace.turns) ?? [], {proactive});
         log({stage: 'camera-handover', step: 'vision-opening'});
-        Promise.resolve(opened.connect()).then(() => {
+        let connecting;
+        try { connecting = opened.connect(); }
+        catch { dropVision('connect-failed'); return false; }
+        Promise.resolve(connecting).then(() => {
           if (vision !== opened || closed) return;
           visionReady = true;
           // The frame it opened for came before it was ready: it is shown now (12-13: a camera opened on a still scene
           // sent nothing more, and the seeing voice said to point the camera at the thing).
-          if (frame) opened.sendImage?.(frame.jpeg, frame.options);
+          if (frame) {
+            let accepted = false;
+            try { accepted = opened.sendImage?.(frame.jpeg, frame.options) === true; }
+            finally { finishFrame(accepted); }
+          }
           log({stage: 'camera-handover', step: 'vision-ready'});
           check();
-        }, () => { if (vision === opened) dropVision('connect-failed'); });
+        }).catch(() => { if (vision === opened) dropVision('connect-failed'); });
       }
       schedule();
+      frame = {jpeg, options};
+      // A live frame can be replaced by the next tick. A photo has one
+      // request: hold its receipt until the seeing voice actually accepts it.
+      if (still) return new Promise(resolve => {
+        const deadline = setTimer(() => dropVision('photo-timeout'), pace.offMs);
+        deadline.unref?.();
+        frame.finish = accepted => { clearTimer(deadline); resolve(accepted); };
+      });
       return vision.sendImage?.(jpeg, options) === true;
     },
     // The phone's playback is the call's, whichever voice it is of: Ultra hears of it while held too, or it would wait
@@ -147,7 +170,7 @@ export function createCameraHandover({primary, openVision, quiet = () => true, c
       return active.completeBackgroundTool(id, result, options);
     },
     close() {
-      closed = true; clearTimer(timer); timer = null;
+      closed = true; finishFrame(false); clearTimer(timer); timer = null;
       try { vision?.close(); } catch {}
       return primary.close();
     },

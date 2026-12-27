@@ -260,3 +260,15 @@ test('short captions use the live participant, final speaker and the sentence un
   assert.equal(callCaption(state,rows,null,true).label,'V');
   assert.equal(callCaption(state,rows,null).label,'说话人 B');
 });
+
+test('photos stay in capture order between the original line and a later reply, outside the transcript', () => {
+  const photo = (key, after) => ({key, after, role:'user', photo:true, complete:true});
+  const empty = {history:[], current:[]};
+  assert.equal(splitTurns(empty, [photo('first')]).now[0].key, 'first');
+  const history = [{key:'hello', role:'assistant', at:1}, {key:'reply', role:'assistant', at:2}];
+  const photos = [photo('a','hello'), photo('b','hello')];
+  const {earlier, now} = splitTurns({history, current:[]}, photos);
+  assert.deepEqual(earlier.map(r=>r.key), ['hello']);
+  assert.deepEqual(conversationItems(now).map(r=>r.key), ['a','b','reply']);
+  assert.equal(history.length, 2);
+});

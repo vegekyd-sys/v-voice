@@ -80,10 +80,11 @@ mountCallUi(document,view,{
     async uploadReference(file, question, onPrepared) {
       const callID = owner;
       const live = () => current?.active && owner === callID;
+      let inline = false;
       try {
-        view.message('正在添加图片');
+        if (!onPrepared) view.message('正在添加图片');
         const photo = file instanceof File ? await photoJpeg(file) : file;
-        onPrepared?.(photo);
+        if (onPrepared) { onPrepared(photo); inline = true; }
         const encoded = await encodePhoto(photo);
         // Returning from a picker can precede the foreground / connected
         // snapshot. Wait before the first POST; never replay an uncertain ACK.
@@ -106,10 +107,10 @@ mountCallUi(document,view,{
           if (!live()) return false;
           view.set(s => ({composer: {...s.composer, open: false}}));
           view.message(receipt.message, 'success');
-        } else view.message(receipt.referenceSaved === false ? '可以问这张图，暂未存入素材' : view.get().models.some(m=>m.id===view.get().model && m.directVision) ? '照片已添加，可以直接问' : '参考图已放到画布上', 'success');
+        } else if (!inline || receipt.referenceSaved === false) view.message(receipt.referenceSaved === false ? '可以问这张图，暂未存入素材' : view.get().models.some(m=>m.id===view.get().model && m.directVision) ? '照片已添加，可以直接问' : '参考图已放到画布上', 'success');
         return true;
       } catch (error) {
-        if (live()) view.message(error.message || '添加图片失败，请重试。', 'problem');
+        if (!inline && live()) view.message(error.message || '添加图片失败，请重试。', 'problem');
         return false;
       }
     },

@@ -362,7 +362,11 @@ import VVoiceCore
         try await until { try await web.evaluateJavaScript("window.stills.length === 1 && atob(window.stills[0].jpeg).length <= 262144") as? Bool == true }
         if direct {
             try await until { (try await self.stats()["uploadedPhotoBytes"] as? Int ?? 0) > 0 }
-            try await until { try await web.evaluateJavaScript("window.stills[0].attachment === true && document.querySelector('#steerText').value === '这是什么？'") as? Bool == true }
+            try await until { try await web.evaluateJavaScript("""
+                window.stills[0].attachment === true && document.querySelector('#steerText').value === '这是什么？' &&
+                document.querySelectorAll('.turn.user.photo-turn').length === 1 &&
+                document.querySelector('.photo-turn[data-status=sent] .photo-bubble img')?.naturalWidth > 0
+                """) as? Bool == true }
             _ = try await web.evaluateJavaScript("document.querySelector('#steerForm').requestSubmit()")
         }
         try await until { !(try await self.stats()["supplements"] as? [[String: Any]] ?? []).isEmpty }
