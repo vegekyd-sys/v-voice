@@ -585,6 +585,9 @@ test('explicit albums: quantities, two follow-ups, held sync and playback across
   assert.equal(page(say.indexOf('杜鹃') + 2), scene.serial);
   assert.equal(page(0), scene.serial);
   assert.equal(writer.wantsPhotos('再来几张','b'), false);
+  assert.equal(writer.wantsPhotos('再来三张不同的。',owner), true);
+  assert.equal(writer.wantsPhotos('再来三张不同的。','b'), false);
+  assert.equal(writer.wantsPhotos('再来三张不同的门票',owner), false);
   assert.equal(writer.wantsPhotos('讲讲光合作用',owner), false);
   for (const ask of ['再来几张', '再来三张']) {
     assert.equal(writer.wantsPhotos(ask,owner), true);

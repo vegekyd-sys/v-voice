@@ -2,7 +2,7 @@
 // it on the caller's screen. It runs beside the voice model, never in its
 // audio path, and has no tools, permissions or say in what V does. Its output
 // is validated line by line (board-scene.mjs) before anything reaches a page.
-import {BOARD_LIMITS, PAGE_BLOCKS, applyOp, createLineParser, emptyScene, heroPhoto, loose, normalizeOp, pictureSubjects, placeSummary, sceneDigest, scenePictures, zoneDigest, zoneId} from './board-scene.mjs';
+import {BOARD_LIMITS, PAGE_BLOCKS, applyOp, createLineParser, emptyScene, heroPhoto, loose, normalizeOp, pictureSubjects, quoteHead, placeSummary, sceneDigest, scenePictures, zoneDigest, zoneId} from './board-scene.mjs';
 import {clauseOf, clauses} from './board-clause.mjs';
 import {appendFile, mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -84,7 +84,29 @@ const evidenceText = result => {
   try { return JSON.stringify(result); } catch { return ''; }
 };
 
-/** Build the user message for one run. Everything in it is conversation data. */
+// If the narrator has already supplied exact names, search terms and timing,
+// a second writer can only lose or reorder them. Leave mixed/freeform notes to it.
+function namedAlbum(notes, requested) {
+  const items = [];
+  let prior = '';
+  for (const {say = '', show} of notes.lines ?? []) {
+    const before = prior;
+    prior += loose(say);
+    if (!show) continue;
+    const match = /^图集[：:]\s*加一张\s*(.{1,32}?)\s*[（(]搜\s*(.{1,40}?)[）)]$/u.exec(show);
+    if (!match || !match[2].trim() || !say.includes(match[1])) return null;
+    if (items.some(item => item.h === match[1] || item.img === match[2])) return null;
+    // “海豚” on page two can have occurred inside “白海豚” on page one.
+    // Include the lead-in only for an ambiguous name, never an earlier match.
+    const [, h, img] = match, name = loose(h);
+    const at = prior.indexOf(name, before.length);
+    const q = before.includes(name) ? prior.slice(Math.max(0, at - 2), at + name.length) : h;
+    if (!name || (q !== h && before.includes(quoteHead(q)))) return null;
+    items.push({h, img, q});
+  }
+  return items.length && (notes.partial || !requested || items.length === requested) ? items : null;
+}
+
 /** A lesson's script that asks for a picture to be drawn (a line's hint reads「现画：…」). */
 const drawsInNotes = notes => (notes?.lines ?? []).some(line => /现画/u.test(String(line?.show ?? '')));
 /** A lesson's script that shows photographs: a line's hint names a photo, a pictured item or a page of pictures
@@ -730,6 +752,22 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       const previous = row.turn?.scene ?? row.scene;
       const followUp = hasGallery(previous) && continuesGallery(ask);
       const paged = requested > PAGE_PICTURES || followUp;
+      const putAlbum = items => {
+        if (!items.some(item => item.img)) return;
+        const turn = row.turnNo ?? 0;
+        if (row.album?.turn !== turn) {
+          row.album = {...newAlbum((scripted && row.notes.title) || row.scene.title || previous.title, requested || PAGE_PICTURES, true), turn};
+          if (followUp) for (const zone of canvasOf(row).zones) {
+            for (const query of scenePictures(zone)) row.album.queries.add(query);
+          }
+        }
+        const before = row.scene;
+        appendAlbum(row, row.album, items);
+        if (before === row.scene) return;
+        ops++; firstOpMs ??= now() - started;
+        drawn.push({op:'put', block:row.scene.blocks[0]});
+        onOp({op:'sync', ...stateOf(row)});
+      };
       const parser = createLineParser(raw => {
         if (controller.signal.aborted || ops >= MAX_OPS) return;
         // A map or place cards are made from the call's own lookups, by the ids the illustrator names (never its coordinates).
@@ -745,20 +783,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             const refined = stream.refine(normalizeOp(part), {said, trigger, raw:part, unscripted});
             if (refined?.block?.items) items.push(...refined.block.items);
           }
-          if (!items.some(item => item.img)) return;
-          const turn = row.turnNo ?? 0;
-          if (row.album?.turn !== turn) {
-            row.album = {...newAlbum((scripted && row.notes.title) || row.scene.title || previous.title, requested || PAGE_PICTURES, true), turn};
-            if (followUp) for (const zone of canvasOf(row).zones) {
-              for (const query of scenePictures(zone)) row.album.queries.add(query);
-            }
-          }
-          const before = row.scene;
-          appendAlbum(row, row.album, items);
-          if (before === row.scene) return;
-          ops++; firstOpMs ??= now() - started;
-          drawn.push({op:'put', block:row.scene.blocks[0]});
-          onOp({op:'sync', ...stateOf(row)});
+          putAlbum(items);
           return;
         }
         let op = stream ? stream.refine(normalizeOp(raw), {said, trigger, raw, unscripted}) : normalizeOp(raw);
@@ -964,7 +989,9 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             ...(stream && placeShelf?.digest?.(id).length ? {places: placeShelf.digest(id)} : {}),
             ...(stream && shelf ? {assets: shelf.digest(id), photos: shelf.photoFacts?.(id, [...scenePictures(row.scene)]) ?? [], ...(mayDraw(row, scripted, shelf, id) ? {make: true} : {}), ...(row.scene.blocks.some(block => block.t === 'work') ? {workshop: true} : {})} : {}),
             ...(stream ? {recent: row.recent ?? [], page: {id: zoneId(row.scene), room: Math.max(0, PAGE_BLOCKS - row.scene.blocks.length)}, canvas: (row.zones ?? []).filter(zone => zone.serial !== row.scene.serial).map(zoneDigest)} : {})})}];
-        for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal}, hedgeMs) : complete({messages, signal: controller.signal}))) {
+        const album = paged && scripted && ahead && namedAlbum(row.notes, requested);
+        if (album) { if (!controller.signal.aborted) putAlbum(album); }
+        else for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal}, hedgeMs) : complete({messages, signal: controller.signal}))) {
           if (controller.signal.aborted) break;
           parser.feed(chunk);
         }

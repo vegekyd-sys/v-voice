@@ -574,7 +574,7 @@ export function pictureQuantity(words = '') {
 export function photoCount(words = '', continuing = false) {
   // Resolve an omitted noun only for a quantity following a gallery.
   const normalized = String(words).replace(quantity, '几张').trim();
-  const elliptical = continuing && /^(?:再|多)(?:来|找|看|换)几张[吧呢。！？!?\s]*$/u.test(normalized);
+  const elliptical = continuing && /^(?:再|多)(?:来|找|看|换)几张(?:不同的|不一样的|别的)?[吧呢。！？!?\s]*$/u.test(normalized);
   const counted = /(?:来|看)几张(?:照片|相片|图片|图|海报|壁纸|截图)/u.test(normalized);
   if (!(elliptical || asksOnlyToFind(words) || (counted && asksOnlyToFind(normalized))) ||
       /开播|直播|不要找|不用找|别找/u.test(words)) return 0;

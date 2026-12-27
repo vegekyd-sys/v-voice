@@ -229,6 +229,13 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-gallery.20261227.2',date:'2026-12-27',
+    title:'多图讲解跟着话音翻页',status:'released',
+    items:[
+      'Ultra 讲一组照片时，开场白不再挤掉最后一张。接着说「再来三张不同的」，会尽量避开前面讲过的图。',
+    ],
+  },
+  {
     version:'voice-gallery.20261227.1',date:'2026-12-27',
     title:'讲解图片可以翻页了',status:'released',
     items:[
