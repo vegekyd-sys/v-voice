@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-gallery-inline-20261227",
-  "version": "voice-gallery.20261227.2",
-  "entryCommit": "0421822b85261dbcf8f6f01d3b05b7bcf4d054fb",
-  "deviceEntryCommit": "0421822b85261dbcf8f6f01d3b05b7bcf4d054fb",
-  "filesSha256": "8dfebe07f745575195b82125f7f2e31b3df7937a48ae552f6daab59e03a99a00",
-  "registration": "voice-gallery-inline-20261227/release.json",
-  "previousEntryCommit": "665cd55327ed6e506fb0481645b5a1961cdf37b1",
+  "release": "voice-gallery-agent-20261227",
+  "version": "voice-gallery.20261227.3",
+  "entryCommit": "0508aeae847ad0804b5aa3ff8499c1e4c72c7762",
+  "deviceEntryCommit": "0508aeae847ad0804b5aa3ff8499c1e4c72c7762",
+  "filesSha256": "6cc6dc7080535b1dae2b67f711f9594f6bc1f9e5a4ed03d85f2f6cf4b3356732",
+  "registration": "voice-gallery-agent-20261227/release.json",
+  "previousEntryCommit": "0421822b85261dbcf8f6f01d3b05b7bcf4d054fb",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-27T17:07:34+08:00",
-  "runtimeDifference": "内联多图讲解保留末图，图名和提示对应时复用分页，追加允许同一对象换视角。"
+  "validatedAt": "2026-12-27T18:34:28+08:00",
+  "runtimeDifference": "讲解按内容选图，列表、步骤、时间线与图集按页展示；Ultra 纯图集可朗读展示名。"
 }
