@@ -2477,6 +2477,13 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .camera-top { top:14px; }
 .camera-actions { bottom:18px; justify-content:center; flex-direction:column; gap:10px; }
 .photo-camera .camera-hint { margin:0; max-width:100%; padding:6px 12px; border-radius:14px; color:#51435d; background:rgba(255,251,255,.9); font-size:13px; line-height:1.4; text-align:center; }
+/* With the composer open a short phone can leave less than 200 px
+   for the viewfinder. Keep the lens and shutter hit targets clear. */
+@container (max-height: 250px) or (max-width: 188px) {
+  .photo-camera .camera-hint { display: none; }
+  .photo-camera .camera-top { top: 6px; left: 6px; right: 6px; gap: 4px; }
+  .photo-camera .camera-actions { bottom: 6px; }
+}
 .photo-camera button { cursor:pointer; color:inherit; border:0; font:inherit; }
 .photo-camera button:focus-visible { outline:3px solid #ae4774; outline-offset:3px; }
 .photo-camera :is(.camera-round,.camera-share,.camera-message) { color:#51435d; background:rgba(255,251,255,.93); border:1px solid #ffffffb8; border-radius:999px; box-shadow:0 2px 12px #49325420; }
