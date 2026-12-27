@@ -5,6 +5,15 @@ export function autoSharedPhoto(scene, {seeingVoice}) {
   return !seeingVoice && block?.t === 'photo' ? block.query : null;
 }
 
+// Leave headroom for duplex audio. Try a second quality before reducing
+// resolution on dense scenes. Only a camera-owned JPEG can skip the redraw.
+const STILL = {edge:1280, edges:[1280, 1024, 768, 512], qualities:[0.8, 0.62], maxBytes:256 * 1024};
+export async function stillJpeg(source, aspect = 0) {
+  const picture = await cameraPicture(source);
+  try { return await encodeFrame(picture, 'detail', {aspect, size:STILL}); }
+  finally { picture.close(); }
+}
+
 // A single still image. Redrawing it also drops camera metadata before upload.
 export async function photoJpeg(file) {
   const url = URL.createObjectURL(file);
@@ -12,7 +21,7 @@ export async function photoJpeg(file) {
     const image = new Image();
     image.src = url;
     await image.decode();
-    return await frameJpeg(image, image.naturalWidth, image.naturalHeight);
+    return await stillJpeg(image);
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -93,7 +102,7 @@ export async function encodeFrame(picture, kind = 'live', {aspect = 0, size = FR
   const {sx, sy, sw, sh} = coverCrop(width, height, aspect);
   // The App's own frame already is the whole picture, small enough and encoded once on the phone: sent as it is
   // (another encode only loses detail).
-  if (kind === 'detail' && blob?.type === 'image/jpeg' && sw === width && sh === height && Math.max(width, height) <= size.edge && blob.size <= size.maxBytes) return blob;
+  if (kind === 'detail' && blob?.size && blob.type === 'image/jpeg' && sw === width && sh === height && Math.max(width, height) <= size.edge && blob.size <= size.maxBytes) return blob;
   const canvas = document.createElement('canvas');
   // (`edges` with `fit`: the largest that fits, else the smallest of them, never something smaller: liveFrameSize.)
   let smallest = null;
@@ -104,8 +113,8 @@ export async function encodeFrame(picture, kind = 'live', {aspect = 0, size = FR
     canvas.getContext('2d').drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
     for (const quality of size.qualities) {
       const out = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
-      if (out && out.size <= size.maxBytes) return out;
-      if (out && (!smallest || out.size < smallest.size)) smallest = out;
+      if (out?.size && out.size <= size.maxBytes) return out;
+      if (out?.size && (!smallest || out.size < smallest.size)) smallest = out;
     }
   }
   if (size.fit && smallest) return smallest;

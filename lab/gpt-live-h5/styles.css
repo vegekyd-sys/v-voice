@@ -2420,6 +2420,13 @@ html[data-tv-layout="full"] .board{mask-image:none;-webkit-mask-image:none}
 /* The shot that is on screen now, written on the board in the lesson's hand. */
 .improv-cue { min-height: 1.6em; max-width: 30em; margin: 0; font-family: var(--hand); font-size: 20px; font-weight: 600; line-height: 1.5; color: #4a3a56; text-align: center; animation: board-in .5s ease-out both; }
 .improv-cue:empty { animation: none; }
+.photo-options {
+  display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 8px;
+  border-radius: 24px; background: #fffbff; color: var(--ink); font-size: 14px;
+  box-shadow: 0 3px 18px #4d35601a;
+}
+.photo-options button { min-height: 44px; padding: 0 10px; color: var(--pen); font-weight: 600; }
+.photo-options button:last-child { color: var(--ink); font-weight: 400; }
 .reference-picker { position: relative; cursor: pointer; }
 .composer .reference-picker { flex: 0 0 auto; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--ink); cursor: pointer; }
 .composer .reference-picker:hover { background: #4d35600f; }

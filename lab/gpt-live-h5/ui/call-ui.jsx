@@ -248,23 +248,38 @@ function Controls({state, actions, onHeight, children, camera, onCamera, cameraH
   const input = useRef(null), box = useRef(null);
   const [adding, setAdding] = useState(null);
   const pendingPhoto = useRef(null), sending = useRef(false);
-  // Mobile browsers and the App use the system camera. Desktops use a video-only preview.
-  const systemCamera = state.nativeSettings || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
-    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const album = useRef(null);
+  const [sources, setSources] = useState(false);
+  const [retry, setRetry] = useState(null);
   const {open, enabled} = state.composer;
   const directVision = state.models?.some(m => m.id === state.model && m.directVision) && state.directVision;
   const liveCamera = directVision && (!state.nativeSettings || state.nativeCamera);
   const canUsePhotos = (directVision || state.referenceUpload) && state.model !== 'gpt-live';
+  // iOS's system camera can interrupt the call's audio session before a file
+  // even exists. Keep attachment capture video-only, distinct from sharing.
+  const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const inCallCamera = state.nativeSettings ? state.nativeCamera : Boolean(navigator.mediaDevices?.getUserMedia);
+  const chooseSource = cameraHost && inCallCamera && (state.nativeSettings || ios);
+  const systemCamera = !inCallCamera && (state.nativeSettings || ios || /Android/i.test(navigator.userAgent));
+  const attaching = camera === 'attachment';
+  const sharing = liveCamera && !attaching;
+  const unconfirmed = retry && retry.owner === actions.cameraOwner?.();
+  const cameraLabel = attaching ? '取消拍照' : liveCamera ? (camera ? '关闭相机分享' : '分享相机') : PHOTO_LABEL;
+  useEffect(() => { setSources(false); }, [open,enabled,camera]);
   async function addPhoto(file, ask = false) {
     if (!file || pendingPhoto.current || !input.current) return;
     const field = input.current, draft = open ? field.value : '';
     // (Not "这是什么？": a model without the camera took that as a request for a lesson, seconds more before it answered.)
     const defaultQuestion = directVision ? '请看我刚拍的这张照片，告诉我画面里有什么。' : '你看看我拍的这张照片。';
-    const upload = actions.uploadReference(file, ask ? draft.trim() || defaultQuestion : undefined);
+    const owner = actions.cameraOwner?.();
+    let prepared;
+    setRetry(null);
+    const upload = actions.uploadReference(file, ask ? draft.trim() || defaultQuestion : undefined, photo => { prepared = photo; });
     pendingPhoto.current = {upload, ask};
     setAdding(ask ? 'camera' : 'gallery');
     try {
       const sent = await upload;
+      if (!ask && !sent && prepared && owner && owner === actions.cameraOwner?.() && input.current === field) setRetry({owner, photo:prepared});
       if (ask && sent && field.value === draft) field.value = '';
     } finally { pendingPhoto.current = null; setAdding(null); }
   }
@@ -295,7 +310,7 @@ function Controls({state, actions, onHeight, children, camera, onCamera, cameraH
   const submit = async event => {
     event.preventDefault();
     const field = input.current, text = field.value.trim(), photo = pendingPhoto.current;
-    if (!text || photo?.ask || sending.current) return;
+    if (!text || photo?.ask || unconfirmed || attaching || sending.current) return;
     sending.current = true;
     try {
       if (photo && !await photo.upload) return;
@@ -304,17 +319,35 @@ function Controls({state, actions, onHeight, children, camera, onCamera, cameraH
   };
   return (
     <div className="controls" ref={box}>
+      {open && active && canUsePhotos && !attaching && (
+        sources && chooseSource && enabled ? <div className="photo-options" role="group" aria-label="图片来源">
+          <button type="button" onClick={() => { setSources(false); onCamera('attachment'); }}>{camera ? '停止分享并拍照' : '拍照添加'}</button>
+          <button type="button" onClick={() => { setSources(false); album.current?.click(); }}>从相册选择</button>
+          <button type="button" onClick={() => setSources(false)}>取消</button>
+        </div> : unconfirmed && <div className="photo-options" role="status">
+          <span>未确认送达</span>
+          <button type="button" disabled={!enabled} onClick={() => void addPhoto(retry.photo)}>重试上传</button>
+          <button type="button" onClick={() => setRetry(null)}>放弃</button>
+        </div>
+      )}
       <form id="steerForm" className="composer" data-open={String(open && active)} onSubmit={submit}
         onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); actions.compose(false); } }}>
         {canUsePhotos && (
-          <label className="reference-picker" title="添加图片">
-            <input aria-label="添加图片" type="file" accept="image/jpeg,image/png,image/webp" disabled={!enabled || adding} onChange={pick(false)}/>
-            <Icon><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-6 4 6"/></Icon>
-          </label>
+          <>
+            <input ref={album} hidden aria-label="选择图片文件" type="file" accept="image/jpeg,image/png,image/webp" disabled={!enabled || adding} onChange={pick(false)}/>
+            <button type="button" className="reference-picker" title="添加图片" aria-label="添加图片" aria-expanded={chooseSource ? sources : undefined}
+              disabled={!enabled || adding || attaching} onClick={() => {
+                if (!chooseSource) return album.current?.click();
+                input.current?.blur();
+                setSources(!sources);
+              }}>
+                <Icon><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-6 4 6"/></Icon>
+            </button>
+          </>
         )}
         <label className="sr-only" htmlFor="steerText">补充内容</label>
         <input id="steerText" ref={input} placeholder="补充给 V 的文字…" maxLength={2000} autoComplete="off" disabled={!enabled} />
-        <button id="steer" type="submit" aria-label="发送补充内容" disabled={!enabled || adding === 'camera'}><Icon d="m3 3 19 8-9 3-3 9-7-20Zm9 10L22 3" /></button>
+        <button id="steer" type="submit" aria-label="发送补充内容" disabled={!enabled || adding === 'camera' || attaching || unconfirmed}><Icon d="m3 3 19 8-9 3-3 9-7-20Zm9 10L22 3" /></button>
       </form>
       <div id="callPill" className="pill" aria-label="通话控制">
         {active && (
@@ -322,12 +355,12 @@ function Controls({state, actions, onHeight, children, camera, onCamera, cameraH
             <Icon><rect x="2" y="5" width="20" height="14" rx="3" /><path d="M6 9h1m3 0h1m3 0h1m3 0h1M6 12h1m3 0h1m3 0h1m3 0h1M7 16h10" /></Icon>
           </button>
         )}
-        {active && canUsePhotos && (systemCamera && !liveCamera && (state.nativeSettings || !navigator.mediaDevices?.getUserMedia)
+        {active && canUsePhotos && (systemCamera && !liveCamera
           ? <label className="reference-picker" title={PHOTO_LABEL}>
               <input aria-label={PHOTO_LABEL} type="file" accept="image/*" capture="environment" disabled={!enabled || adding} onChange={pick(true)} />
               {PHOTO_ICON}
             </label>
-          : <button type="button" aria-label={liveCamera ? (camera ? "关闭相机分享" : "分享相机") : PHOTO_LABEL} title={liveCamera ? (camera ? "关闭相机分享" : "分享相机") : PHOTO_LABEL} disabled={!enabled || adding} aria-pressed={Boolean(camera)} onClick={() => onCamera(!camera)}>{liveCamera ? CAMERA_ICON : PHOTO_ICON}</button>
+          : <button type="button" aria-label={cameraLabel} title={cameraLabel} disabled={!enabled || adding} aria-pressed={Boolean(camera)} onClick={() => onCamera(!camera)}>{liveCamera ? CAMERA_ICON : PHOTO_ICON}</button>
         )}
         {active && (
           <button id="mute" type="button" aria-pressed={state.muted} aria-label={state.muted ? '打开麦克风' : '静音麦克风'} onClick={() => actions.mute()}>
@@ -337,7 +370,11 @@ function Controls({state, actions, onHeight, children, camera, onCamera, cameraH
         <button id="stop" className="hangup" type="button" aria-label={state.stopLabel} title={state.stopLabel} onClick={actions.hangup}><Icon d={HANG} /></button>
       </div>
       {children}
-      {camera && cameraHost?.current && active && canUsePhotos && enabled && createPortal(<Camera owner={actions.cameraOwner?.()} nativePreview={liveCamera && state.nativeSettings ? actions.nativePreview : undefined} onFrame={liveCamera ? actions.cameraFrame : undefined} onShareEnd={liveCamera ? actions.cameraOff : undefined} setProactive={liveCamera && modelTraits(state.model).proactiveSpeech ? actions.setProactive : undefined} result={liveCamera ? cameraResult : undefined} onPhoto={photo => void addPhoto(photo, true)} onClose={() => onCamera(false)} />,cameraHost.current)}
+      {camera && cameraHost?.current && active && canUsePhotos && enabled && createPortal(<Camera
+        key={attaching ? "attachment" : "camera"} attachment={attaching} owner={actions.cameraOwner?.()} nativePreview={state.nativeSettings && state.nativeCamera ? actions.nativePreview : undefined}
+        onFrame={sharing ? actions.cameraFrame : undefined} onShareEnd={sharing ? actions.cameraOff : undefined}
+        setProactive={sharing && modelTraits(state.model).proactiveSpeech ? actions.setProactive : undefined}
+        result={sharing ? cameraResult : undefined} onPhoto={photo => void addPhoto(photo, !attaching)} onClose={() => onCamera(false)} />,cameraHost.current)}
       {state.muted && <span className="sr-only" role="status">麦克风已静音</span>}
     </div>
   );
@@ -840,7 +877,7 @@ function CallPage({view, actions, options}) {
   useEffect(() => { if (!inCall || state.cameraForeground === false || state.reading || !state.composer.enabled) setCameraOpen(false); }, [inCall,state.cameraForeground,state.reading,state.composer.enabled]);
   const showCamera = open => {
     if (open && state.reading) document.getElementById('readerBack')?.click();
-    if (open) { historyBeforeCamera.current = history; setHistory(false); }
+    if (open) { if (!cameraOpen) historyBeforeCamera.current = history; setHistory(false); }
     else setHistory(historyBeforeCamera.current);
     setCameraOpen(open);
   };
@@ -998,7 +1035,7 @@ function CallPage({view, actions, options}) {
                   <SpokenCaption line={line} />
                 </button>
               : <Conversation now={now} actions={actions} photos={!wide && history && scene ? <ConversationPhotos scene={scene} canvas={state.boardCanvas} loadPhoto={options.loadBoardPhoto} works={{...state.boardAssets,...options.boardWorks,viewPhoto}} /> : null} state={state} options={options} history={wide || history} setHistory={setHistory} onOverflow={latchOverflow} wide={wide} />}
-            {!state.reading && <Controls key={state.callStartedAt} state={state} actions={actions} camera={cameraVisible} cameraHost={cameraHost} cameraResult={cameraResult} onCamera={showCamera} onHeight={setControlsHeight}>{callInfo}</Controls>}
+            {!state.reading && <Controls key={state.callStartedAt} state={state} actions={actions} camera={cameraVisible && cameraOpen} cameraHost={cameraHost} cameraResult={cameraResult} onCamera={showCamera} onHeight={setControlsHeight}>{callInfo}</Controls>}
           </aside>
         )}
       </main>

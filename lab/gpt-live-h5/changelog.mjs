@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-photo.20261227.1',date:'2026-12-27',
+    title:'通话中拍照添加图片',status:'released',
+    items:[
+      '支持通话内相机的 iPhone 可在「添加图片」里直接拍照。按下快门才发送一张照片，保留已输入的文字。',
+      '照片先在本地压小再上传。没收到确认时，可以在本通电话里重试，不用重新拍照。',
+    ],
+  },
+  {
     version:'voice-gallery.20261227.3',date:'2026-12-27',
     title:'讲解按内容配图',status:'released',
     items:[
