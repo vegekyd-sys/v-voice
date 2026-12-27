@@ -1302,11 +1302,13 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
         if (nativeVision) {
           const still = url.searchParams.get('still')==='1';
-          const attachment = still && url.searchParams.get('attachment') === '1' && referenceAllowed(binding);
+          // An explicit photo is not a late stream frame, even on a call
+          // without an asset shelf. Storage is authorized separately below.
+          const attachment = still && url.searchParams.get('attachment') === '1';
           if(!still&&cameraEpoch!==active.cameraEpoch)return json(res,409,{error:'已停止共享画面'});
           const sent = await directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,attachment,kind:still ? 'live' : frameKind,uploadMs:Date.now()-receivedAt});
           if (!sent || context.active!==active || (!still&&cameraEpoch!==active.cameraEpoch)) return json(res,409,{error:'画面尚未送达，请稍后重试'});
-          if (!attachment) return json(res,200,{id:'camera-frame',direct:true});
+          if (!attachment || !referenceAllowed(binding)) return json(res,200,{id:'camera-frame',direct:true});
           // Only explicit chat attachments go on the asset shelf for later edits.
           // Their pixels already belong to the live model; skip the image describer.
           try {

@@ -614,6 +614,23 @@ test('native reference upload is owner-bound and goes directly to the selected p
 });
 
 
+test('Ultra: a deliberate attachment after sharing stops does not require or grant reference storage', async t=>{
+  const owner='no-shelf-call', frames=[];
+  const directVoice={models:()=>[{id:'ultra',directVision:true,available:true}],
+    reserve:async()=>({voiceSessionId:owner,provider:'ultra',transport:'gateway-relay'}),
+    sendImage:(_,bytes,{still,attachment})=>{frames.push({still,attachment});return true;},
+    dispose:async()=>{},close:async()=>{},has:()=>true};
+  const f=await fixture(t,{directVoice});
+  assert.equal((await f.request('session',{model:'ultra'})).status,200);
+  for(const flag of ['&attachment=1&still=1','&still=1','&attachment=1']){
+    const res=await fetch(f.url+'/api/reference-image?call='+owner+flag,{method:'POST',
+      headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:Buffer.from([255,216,255,217])});
+    assert.equal(res.status,200);
+    assert.deepEqual(await res.json(),{id:'camera-frame',direct:true});
+  }
+  assert.deepEqual(frames,[{still:true,attachment:true},{still:true,attachment:false},{still:false,attachment:false}]);
+});
+
 for (const model of ['seedrealtime', 'ultra', 'gpt-live-12']) {
   test(model + ': a still attachment is also an editable reference; live frames never enter the shelf',async t=>{
     const added=[],uploads=[],owner='visual-call';
