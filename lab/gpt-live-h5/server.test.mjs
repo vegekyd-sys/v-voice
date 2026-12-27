@@ -620,8 +620,8 @@ for (const model of ['seedrealtime', 'ultra', 'gpt-live-12']) {
     const {createCameraHandover}=await import('../realtime-direct-tools/camera-handover.mjs');
     const {deliverCameraFrame}=await import('../realtime-direct-tools/live-frame.mjs');
     const attempts=[];
-    let ready=false;
-    const {bridge}=createCameraHandover({primary:{close(){}},openVision:()=>({
+    let ready=false,clock=0;
+    const {bridge}=createCameraHandover({now:()=>clock,primary:{close(){}},openVision:()=>({
       async connect(){await new Promise(resolve=>setTimeout(resolve,20));ready=true;},
       sendImage(){attempts.push(ready);return ready;},
     })});
@@ -636,9 +636,15 @@ for (const model of ['seedrealtime', 'ultra', 'gpt-live-12']) {
     const jpg=Buffer.from([255,216,255,217]);
     assert.equal((await fetch(f.url+'/api/reference-image?call=another&still=1&attachment=1',{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:jpg})).status,409);
     const send=async flag=>(await fetch(f.url+'/api/reference-image?call='+owner+flag,{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:jpg})).json();
-    // The very first request must exercise the cold vision handover.
+    // A deliberate attachment just after stopping the camera must open
+    // vision even though stale frames from that camera are still barred.
+    bridge.cameraOff();
     assert.deepEqual(await send('&attachment=1&still=1'),{id:'a1',direct:true,referenceSaved:true});
-    if(model==='ultra')assert.deepEqual(attempts,[true]);
+    if(model==='ultra'){
+      assert.match((await send('&still=1')).error,/尚未送达/);
+      assert.deepEqual(attempts,[true]);
+      clock+=3000;
+    }
     assert.equal((await send('&still=1')).direct,true);
     assert.equal(added.length,1);
     assert.equal(added[0].id,owner);assert.equal(added[0].item.describe,false);assert.deepEqual(uploads,[jpg]);

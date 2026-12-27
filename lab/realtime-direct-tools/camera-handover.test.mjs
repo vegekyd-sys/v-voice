@@ -208,8 +208,9 @@ test('Ultra: the first attachment waits for one accepted send, not a live frame 
     sendImage:(jpeg,options)=>{shown.push([String(jpeg),options.still]);return true;},
   })});
   const call = {bridge, state:{}, traits:{}};
-  const send = () => deliverCameraFrame(call,Buffer.from('chosen'),{still:true});
+  const send = () => deliverCameraFrame(call,Buffer.from('chosen'),{still:true,attachment:true});
   bridge.cameraOff();
+  assert.equal(deliverCameraFrame(call,Buffer.from('stale'),{still:true}),false);
   const receipt = send();
   assert.equal(typeof receipt.then,'function');
   assert.equal(bridge.sendImage(Buffer.from('late')),false);

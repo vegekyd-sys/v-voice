@@ -98,7 +98,8 @@ export function createCameraHandover({primary, openVision, quiet = () => true, c
       // The late-frame guard is for an old live stream, not an explicit
       // shutter tap after stopping sharing. Never replace an unacknowledged still.
       const still = options?.still === true;
-      if (closed || (!still && late()) || frame?.finish) return false;
+      const attachment = still && options.attachment === true;
+      if (closed || (!attachment && late()) || frame?.finish) return false;
       lastFrameAt = now();
       if (visionReady) return vision.sendImage?.(jpeg, options) === true;
       if (!vision) {

@@ -152,6 +152,7 @@ export function deliverCameraFrame({id,bridge,state,traits,frames,keepFrame,last
   }
   // RTP waits for transmission; a still may wait for Ultra's seeing
   // voice to connect. Pass its receipt through to the awaiting HTTP route.
-  if(rtp || still)return bridge?.sendImage?.(jpeg,{still})??false;
+  if(rtp)return bridge?.sendImage?.(jpeg,{still})??false;
+  if(still)return bridge?.sendImage?.(jpeg,options.attachment===true ? {still,attachment:true} : {still})??false;
   return bridge?.sendImage?.(jpeg,{still})===true||kind==='detail';
 }
