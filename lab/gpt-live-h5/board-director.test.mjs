@@ -809,7 +809,25 @@ test('inline gallery keeps twelve named photos after a greeting, without a secon
   const page = index => follower.page({...state,text,index}).serial;
   assert.equal(page(text.indexOf('杜鹃')), state.canvas.zones[0].serial);
   assert.equal(page(text.indexOf('杜鹃')+2), state.scene.serial);
-  await tell('再来几张。',[names[0],...names.slice(12)],'实拍');
+  await tell('再来几张。',[names[0],...names.slice(12)],'特写');
   assert.deepEqual(director.canvas(owner).zones.flatMap(z=>z.blocks[0].items.map(i=>i.h)),names);
+  await tell('再来三张不同的。',names.slice(0,3),'全景');
+  assert.deepEqual(director.scene(owner).blocks[0].items.map(i=>i.img),['梅花 全景','兰花 全景','菊花 全景']);
   assert.equal(provider.calls.length, 0);
+});
+
+test('when a later name was already said, use the local context rather than its first mention', async () => {
+  const {createPageFollower} = await import('./board-client.mjs');
+  const names = ['白海豚','鲸鱼','鲨鱼','海豹','海狮','水母','海豚'];
+  const items = names.map((h,cue)=>({h,img:h,cue}));
+  const provider = scripted(lines({op:'put',block:{id:'g',t:'list',look:'gallery',items}}));
+  const board = createBoardDirector({stream:await cuePage(), ...provider});
+  const notes = names.map(h=>({say:h+'在海里生活。',show:'图集：加一张 '+h+'（搜 '+h+'）'}));
+  const text = notes.map(n=>n.say).join('');
+  board.note('c',{ask:'用七张图片讲解',title:'海洋',script:text,lines:notes});
+  await board.run({owner:'c',trigger:'assistant_end',turns:[{role:'assistant',text}]});
+  const state = board.state('c'), follow = createPageFollower();
+  assert.equal(provider.calls.length,0);
+  assert.equal(follow.page({...state,text,index:5}).serial,state.canvas.zones[0].serial);
+  assert.equal(follow.page({...state,text,index:text.length}).serial,state.scene.serial);
 });

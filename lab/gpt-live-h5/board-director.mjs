@@ -2,7 +2,7 @@
 // it on the caller's screen. It runs beside the voice model, never in its
 // audio path, and has no tools, permissions or say in what V does. Its output
 // is validated line by line (board-scene.mjs) before anything reaches a page.
-import {BOARD_LIMITS, PAGE_BLOCKS, applyOp, createLineParser, emptyScene, heroPhoto, loose, normalizeOp, pictureSubjects, placeSummary, sceneDigest, scenePictures, zoneDigest, zoneId} from './board-scene.mjs';
+import {BOARD_LIMITS, PAGE_BLOCKS, applyOp, createLineParser, emptyScene, heroPhoto, loose, normalizeOp, pictureSubjects, quoteHead, placeSummary, sceneDigest, scenePictures, zoneDigest, zoneId} from './board-scene.mjs';
 import {clauseOf, clauses} from './board-clause.mjs';
 import {appendFile, mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -84,16 +84,25 @@ const evidenceText = result => {
   try { return JSON.stringify(result); } catch { return ''; }
 };
 
-/** Build the user message for one run. Everything in it is conversation data. */
 // If the narrator has already supplied exact names, search terms and timing,
 // a second writer can only lose or reorder them. Leave mixed/freeform notes to it.
 function namedAlbum(notes, requested) {
   const items = [];
-  for (const {say, show} of notes.lines ?? []) {
+  let prior = '';
+  for (const {say = '', show} of notes.lines ?? []) {
+    const before = prior;
+    prior += loose(say);
     if (!show) continue;
     const match = /^图集[：:]\s*加一张\s*(.{1,32}?)\s*[（(]搜\s*(.{1,40}?)[）)]$/u.exec(show);
-    if (!match || !match[2].trim() || !say?.includes(match[1])) return null;
-    items.push({h: match[1], img: match[2], q: match[1]});
+    if (!match || !match[2].trim() || !say.includes(match[1])) return null;
+    if (items.some(item => item.h === match[1] || item.img === match[2])) return null;
+    // “海豚” on page two can have occurred inside “白海豚” on page one.
+    // Include the lead-in only for an ambiguous name, never an earlier match.
+    const [, h, img] = match, name = loose(h);
+    const at = prior.indexOf(name, before.length);
+    const q = before.includes(name) ? prior.slice(Math.max(0, at - 2), at + name.length) : h;
+    if (!name || (q !== h && before.includes(quoteHead(q)))) return null;
+    items.push({h, img, q});
   }
   return items.length && (notes.partial || !requested || items.length === requested) ? items : null;
 }
@@ -329,9 +338,9 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
   const appendAlbum = (row, album, items) => {
     const added = [];
     for (const item of items) {
-      if (album.count >= album.limit) break;
-      if (!item.img || album.seen.has(item.img) || album.seen.has(item.h)) continue;
-      album.count++; album.seen.add(item.h); album.seen.add(item.img);
+      if (album.names.size >= album.limit) break;
+      if (!item.img || album.names.has(item.h) || album.queries.has(item.img)) continue;
+      album.names.add(item.h); album.queries.add(item.img);
       added.push(item);
     }
     while (added.length) {
@@ -353,7 +362,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       if (album.lesson) fetchAhead(row.scene);
     }
   };
-  const newAlbum = (title, limit, lesson = false) => ({title, limit, lesson, count:0, seen:new Set()});
+  const newAlbum = (title, limit, lesson = false) => ({title, limit, lesson, names:new Set(), queries:new Set()});
   const lessonPage = scene => ({...scene, lesson: true, late: true, ...(stream?.cue ? {cue: true} : {})});
   const api = {
     available: Boolean(complete),
@@ -749,9 +758,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         if (row.album?.turn !== turn) {
           row.album = {...newAlbum((scripted && row.notes.title) || row.scene.title || previous.title, requested || PAGE_PICTURES, true), turn};
           if (followUp) for (const zone of canvasOf(row).zones) {
-            for (const {name, img} of pictureSubjects(zone)) {
-              row.album.seen.add(img); row.album.seen.add(name);
-            }
+            for (const query of scenePictures(zone)) row.album.queries.add(query);
           }
         }
         const before = row.scene;
