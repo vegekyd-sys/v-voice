@@ -150,7 +150,9 @@ export function deliverCameraFrame({id,bridge,state,traits,frames,keepFrame,last
     bridge?.holdFrame?.(jpeg);
     return !rtp&&kind==='detail';
   }
-  // Confirm a video frame only after encoding and sending its RTP packets.
+  // RTP waits for transmission; a still may wait for Ultra's seeing
+  // voice to connect. Pass its receipt through to the awaiting HTTP route.
   if(rtp)return bridge?.sendImage?.(jpeg,{still})??false;
+  if(still)return bridge?.sendImage?.(jpeg,options.attachment===true ? {still,attachment:true} : {still})??false;
   return bridge?.sendImage?.(jpeg,{still})===true||kind==='detail';
 }

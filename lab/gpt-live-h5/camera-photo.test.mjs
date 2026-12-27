@@ -150,3 +150,28 @@ test('encodeFrame with fit takes the largest size that fits, else the smallest i
     await assert.rejects(encodeFrame(picture, 'live', {size: {...size, maxBytes: 1000, fit: false}}), /画面太大/u);
   } finally { globalThis.document = previous; }
 });
+
+test('stills fit the call uplink, preserve aspect and never emit an oversized or empty JPEG', async () => {
+  const {stillJpeg} = await import('./camera-photo.mjs');
+  const previous = globalThis.document, sizes = [];
+  let bytes = [410000, 280000, 230000];
+  globalThis.document = {createElement: () => ({
+    getContext: () => ({drawImage() {}}),
+    toBlob(done, type) {
+      assert.equal(type, 'image/jpeg');
+      sizes.push([this.width, this.height]);
+      done({type, size:bytes.shift() ?? 0});
+    },
+  })};
+  try {
+    const image = {naturalWidth:3024, naturalHeight:4032};
+    assert.equal((await stillJpeg(image)).size, 230000);
+    assert.deepEqual(sizes, [[960,1280],[960,1280],[768,1024]]);
+    bytes = [1234];
+    await stillJpeg({videoWidth:640,videoHeight:480}, 0.75);
+    assert.deepEqual(sizes.at(-1), [360,480]);
+    bytes = Array(8).fill(256 * 1024 + 1);
+    await assert.rejects(stillJpeg(image));
+    await assert.rejects(stillJpeg(image));
+  } finally { globalThis.document = previous; }
+});

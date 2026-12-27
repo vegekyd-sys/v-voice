@@ -78,14 +78,16 @@ if (document.querySelector) mountCallUi(document, view, {
       try { const {on: next} = await api('proactive', {voiceSessionId: owner, on: on === true}); return call === active ? next === true : null; }
       catch { return null; }
     },
-    uploadReference: async (file, question) => {
+    uploadReference: async (file, question, onPrepared) => {
       const active = call;
       if (!active?.voiceSessionId || !file || active.referenceUpload) return false;
-      setStatus('正在添加图片');
+      let inline = false;
+      if (!onPrepared) setStatus('正在添加图片');
       const upload = (async () => {
         // The desktop shutter already returns a bounded JPEG. System pickers return a File: always made a bounded
         // JPEG here (a phone's original was several MB over the call's uplink before anything could look at it).
         const photo = file instanceof File ? await photoJpeg(file) : file;
+        if (onPrepared) { onPrepared(photo); inline = true; }
         if (photo.size > 8 * 1024 * 1024) throw Error('请选择小于 8 MB 的图片');
         if (call !== active) return false;
         const url = new URL(apiUrl('reference-image'), document.baseURI);
@@ -99,10 +101,10 @@ if (document.querySelector) mountCallUi(document, view, {
         if (!response.ok || !receipt?.id) throw Error(receipt?.error || '添加图片失败');
         if (call !== active) return false;
         if (!active.directVision || receipt.referenceSaved) active.boardAssets?.poke?.();
-        setStatus(question ? '照片已添加，正在提问' : receipt.referenceSaved === false ? '可以问这张图，暂未存入素材' : active.directVision ? '照片已添加，可以直接问' : '参考图已放到画布上', {tone: 'success'});
+        if (!inline || receipt.referenceSaved === false) setStatus(question ? '照片已添加，正在提问' : receipt.referenceSaved === false ? '可以问这张图，暂未存入素材' : active.directVision ? '照片已添加，可以直接问' : '参考图已放到画布上', {tone: 'success'});
         return true;
       })().catch(error => {
-        if (call === active) setStatus(error.message || '添加图片失败', {tone: 'problem'});
+        if (!inline && call === active) setStatus(error.message || '添加图片失败', {tone: 'problem'});
         return false;
       });
       active.referenceUpload = upload;

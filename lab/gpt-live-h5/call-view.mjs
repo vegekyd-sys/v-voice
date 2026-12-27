@@ -136,8 +136,15 @@ function voiceStatus(state, now) {
  * said to V. Side talk V did not take up (notForV, listenOnly) stays inside V's turn, so a
  * lesson keeps its place on screen instead of dropping into the quiet history.
  */
-export function splitTurns(snapshot) {
+export function splitTurns(snapshot, photos = []) {
   const rows = orderedTranscriptRows(snapshot);
+  // Native snapshots use call start + row index, not wall-clock time.
+  // Anchor a photo to the last visible line without changing the transcript.
+  for (let i = photos.length - 1; i >= 0; i--) {
+    const photo = photos[i];
+    const index = photo.after ? rows.findLastIndex(row => row.key === photo.after) + 1 : 0;
+    rows.splice(index, 0, photo);
+  }
   let start = rows.findLastIndex(row => row.role === 'user' && !row.notForV && !row.listenOnly);
   if (start < 0) start = rows.findLastIndex(row => row.role === 'user');
   if (start < 0) start = Math.max(0, rows.length - 1);

@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {frameJpeg, cameraPicture, encodeFrame, pictureSignature, createFramePlanner} from '../camera-photo.mjs';
+import {stillJpeg, cameraPicture, encodeFrame, pictureSignature, createFramePlanner} from '../camera-photo.mjs';
 
 function FlipIcon() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 10a9 9 0 0 1 15-5l2 2M20 3v4h-4M21 14a9 9 0 0 1-15 5l-2-2M4 21v-4h4"/></svg>;
@@ -60,7 +60,7 @@ function CameraResult({result}) {
   </button>;
 }
 
-export function Camera({onPhoto, onClose, onFrame, onShareEnd, nativePreview, owner, setProactive, result}) {
+export function Camera({attachment, onPhoto, onClose, onFrame, onShareEnd, nativePreview, owner, setProactive, result}) {
   const video = useRef(null), canvas = useRef(null), latest = useRef(null), nextDevice = useRef(null);
   const lastFrameRequest = useRef(0), currentCamera = useRef('');
   const close = useRef(onClose), capturePending = useRef(false), generation = useRef(0);
@@ -202,18 +202,18 @@ export function Camera({onPhoto, onClose, onFrame, onShareEnd, nativePreview, ow
   // What is taken, as a photo or a live frame, is what the viewfinder shows: the middle of the camera's
   // picture in the viewfinder's own shape (it fills the frame, object-fit: cover).
   const shape = () => { const box = section.current?.getBoundingClientRect(); return box?.width && box?.height ? box.width / box.height : 0; };
-  const cropped = async blob => { const bitmap = await createImageBitmap(blob); try { return await frameJpeg(bitmap,bitmap.width,bitmap.height,{aspect:shape()}); } finally { bitmap.close?.(); } };
-  const frame = () => nativePreview ? latest.current && cropped(latest.current) : frameJpeg(video.current,video.current.videoWidth,video.current.videoHeight,{aspect:shape()});
+  const nativeFrame = async () => {
+    const jpeg = await nativePreview.frame(owner,currentCamera.current);
+    if (!jpeg) throw Error('没有拍到画面');
+    return new Blob([Uint8Array.from(atob(jpeg),c=>c.charCodeAt(0))],{type:'image/jpeg'});
+  };
   // What is shared is mostly small live frames (640 px), paced by how the uplink copes; a picture that has
   // stopped moving goes once more as a sharp frame for reading what is in it, then only a thumbnail now and
   // then while it stays the same (createFramePlanner). The shutter still takes a full photo.
   // On the App the picture shared is taken from the camera at that moment: the preview copy refreshes once
   // a second, and a frame up to a second old showed the model what had just been taken away (12/02 22:47).
   const freshNative = async () => {
-    try {
-      const jpeg = await nativePreview.frame(owner,currentCamera.current);
-      if (jpeg) latest.current = new Blob([Uint8Array.from(atob(jpeg),c=>c.charCodeAt(0))],{type:'image/jpeg'});
-    } catch {}
+    try { latest.current = await nativeFrame(); } catch {}
     return latest.current;
   };
   useEffect(() => {
@@ -258,8 +258,9 @@ export function Camera({onPhoto, onClose, onFrame, onShareEnd, nativePreview, ow
     capturePending.current = true;
     const current = generation.current;
     try {
-      const jpeg = await frame();
-      if (jpeg && generation.current === current) { onPhoto(jpeg); onClose(); }
+      // A shutter must never send the cached preview if this request fails.
+      const jpeg = await stillJpeg(nativePreview ? await nativeFrame() : video.current, shape());
+      if (jpeg && generation.current === current && !document.hidden) { onPhoto(jpeg); onClose(); }
     } catch { if (generation.current === current) setError('没有拍到照片，请重试'); }
     finally { capturePending.current = false; }
   }
@@ -285,7 +286,7 @@ export function Camera({onPhoto, onClose, onFrame, onShareEnd, nativePreview, ow
     {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <span className="sr-only" role="status">正在打开相机</span>}
     {!onFrame && <div className="camera-actions">
       {/* Photo mode (the model in this call takes photos, not the live camera): what to do, said the inviting way. */}
-      <p className="camera-hint">给 V 拍张照，让 V 看看你在看什么</p>
+      <p className="camera-hint">{attachment ? '仅发送按下快门时的照片' : '给 V 拍张照，让 V 看看你在看什么'}</p>
       <button className="camera-shutter" type="button" onClick={capture} disabled={!ready} aria-label="拍一张发给 V" title="拍一张发给 V"><span/></button>
     </div>}
   </section>;
