@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-gallery-agent-20261227",
-  "version": "voice-gallery.20261227.3",
-  "entryCommit": "0508aeae847ad0804b5aa3ff8499c1e4c72c7762",
-  "deviceEntryCommit": "0508aeae847ad0804b5aa3ff8499c1e4c72c7762",
-  "filesSha256": "6cc6dc7080535b1dae2b67f711f9594f6bc1f9e5a4ed03d85f2f6cf4b3356732",
-  "registration": "voice-gallery-agent-20261227/release.json",
-  "previousEntryCommit": "0421822b85261dbcf8f6f01d3b05b7bcf4d054fb",
+  "release": "voice-photo-20261227",
+  "version": "voice-photo.20261227.1",
+  "entryCommit": "a5bd91dd051f84590d1a65394d131d68d3fe613d",
+  "deviceEntryCommit": "a5bd91dd051f84590d1a65394d131d68d3fe613d",
+  "filesSha256": "d6af573394b3406508703d1c969ff71f03f7ac8243afb2b312d0e621c0ff055e",
+  "registration": "voice-photo-20261227/release.json",
+  "previousEntryCommit": "0508aeae847ad0804b5aa3ff8499c1e4c72c7762",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-27T18:34:28+08:00",
-  "runtimeDifference": "讲解按内容选图，列表、步骤、时间线与图集按页展示；Ultra 纯图集可朗读展示名。"
+  "validatedAt": "2026-12-27T22:12:14+08:00",
+  "runtimeDifference": "通话内单张拍照、本地压缩与对话照片气泡；Ultra 首张等待看图接收后确认。"
 }
