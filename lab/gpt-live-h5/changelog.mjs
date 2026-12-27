@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-gallery.20261227.1',date:'2026-12-27',
+    title:'讲解图片可以翻页了',status:'released',
+    items:[
+      '想多看几张时，可以指定数量，比如「找十二张花的照片」。图集每页最多六张，讲到下一组时自动翻页，也可以手动翻回去。',
+      '看完图集说「再来几张」，V 会接着找，尽量避开已经看过的图。',
+    ],
+  },
+  {
     version:'voice-session-model.20261226.1',date:'2026-12-26',
     title:'电话里的后台任务跟随会话模型',status:'released',
     items:[

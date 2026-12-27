@@ -554,3 +554,77 @@ test('a site whose pictures were found wrong more often than right ranks lower f
   await other.find('甲 宝可梦'); await other.confirm('甲 宝可梦');
   assert.match((await other.find('乙 宝可梦')).from.join(' '), /games\.example/u);
 });
+
+test('explicit albums: quantities, two follow-ups, held sync and playback across pages', async () => {
+  const {createPhotoGallery, photoCount} = await import('./board-photo.mjs');
+  const {createBoardDirector} = await import('./board-director.mjs');
+  const {createLessonWriter} = await import('./board-lesson.mjs');
+  const {normalizeCanvas, scenePictures} = await import('./board-scene.mjs');
+  const {createPageFollower} = await import('./board-client.mjs');
+  for (const [ask, n] of [['找12张花的图片',12], ['找十二张花的图片',12], ['来二十张照片',20],
+    ['找99张照片',24], ['再来几张',0], ['生成12张海报',0], ['用12张图讲解花',0]]) {
+    assert.equal(photoCount(ask), n, ask);
+  }
+  const names = '梅花 兰花 菊花 桃花 荷花 杏花 杜鹃 茶花 玫瑰 茉莉 牡丹 月季 水仙 芍药 海棠 紫藤 鸢尾 百合'.split(' ');
+  const director = createBoardDirector({complete:async function* () {}});
+  const plans = [names.slice(0,12), [names[0], '同图', ...names.slice(12,15)], [names[12], '同图', ...names.slice(15)]];
+  let searches = 0;
+  const photoGallery = createPhotoGallery({director, complete:async function* () {
+    yield JSON.stringify({title:'花', subjects:plans.shift().map(name => ({name, query:name}))});
+  }, find:async query => { searches++; return {bytes:Buffer.from(query === '同图' ? names[1] : query)}; }});
+  const writer = createLessonWriter({director, photoGallery, complete:async function* () {}});
+  const owner = 'a';
+  const {say} = await writer.prepare({owner, ask:'找十二张花的图片'});
+  let sync;
+  await director.run({owner, trigger:'assistant_end', turns:[{role:'assistant', text:say}], onOp:value => { sync = value; }});
+  const canvas = normalizeCanvas(sync.canvas), scene = canvas.zones.at(-1);
+  assert.deepEqual(canvas.zones.map(page => scenePictures(page).size), [6,6]);
+  const follow = createPageFollower();
+  const page = index => follow.page({scene, canvas, text:say, index}).serial;
+  assert.equal(page(say.indexOf('杜鹃')), canvas.zones[0].serial);
+  assert.equal(page(say.indexOf('杜鹃') + 2), scene.serial);
+  assert.equal(page(0), scene.serial);
+  assert.equal(writer.wantsPhotos('再来几张','b'), false);
+  assert.equal(writer.wantsPhotos('讲讲光合作用',owner), false);
+  for (const ask of ['再来几张', '再来三张']) {
+    assert.equal(writer.wantsPhotos(ask,owner), true);
+    assert.match((await writer.prepare({owner, ask})).say, /找到了3张/u);
+  }
+  assert.deepEqual(director.canvas(owner).zones.flatMap(page => [...scenePictures(page)]), names);
+  assert.equal(searches, 20);
+  const views = names.slice(0, 12).map(name => '公园花展' + name);
+  director.gallery(owner, '花展', views.map(name => ({name, query:name})));
+  const next = director.state(owner), reader = createPageFollower();
+  for (const text of [views.slice(0,6).join('、'), views.join('、')]) {
+    assert.equal(reader.page({...next, text, index:6}).serial, next.scene.serial - 1);
+  }
+  assert.equal(reader.page({...next, text:views.join('、'), index:48}).serial, next.scene.serial);
+});
+
+test('a gallery does not turn ticket counts or generation into photo searches', async () => {
+  const {photoCount} = await import('./board-photo.mjs');
+  for (const words of ['帮我查一下电影票还有几张','找出剩余的门票有几张','来12张票和路线图','不要找图','再画三张','再生成十二张图片']) {
+    assert.equal(photoCount(words, true),0,words);
+  }
+  assert.equal(photoCount('再来十二张。',true),12);
+});
+
+test('page one is ready before the second search batch; an interruption does not reopen it', async () => {
+  const {createPhotoGallery} = await import('./board-photo.mjs');
+  const {createBoardDirector} = await import('./board-director.mjs');
+  const director = createBoardDirector({complete:async function*(){}});
+  const subjects = Array.from({length:12},(_,i)=>({name:'花'+i,query:'花'+i}));
+  const ac = new AbortController();
+  const gallery = createPhotoGallery({director,complete:async function*(){yield JSON.stringify({subjects});},
+    find:async query=>{
+      if (query === '花6') {
+        assert.equal(director.scene('a').blocks[0].items.length,6);
+        ac.abort();
+      }
+      return {bytes:Buffer.from(query)};
+    }});
+  await assert.rejects(gallery({owner:'a',ask:'找十二张花的照片',signal:ac.signal}),{name:'AbortError'});
+  assert.equal(director.canvas('a').zones.length,1);
+  const {spokenProgress} = await import('./board-scene.mjs');
+  assert.deepEqual(spokenProgress(director.scene('a'),'谢谢，接下来聊别的。',8).ahead,[]);
+});

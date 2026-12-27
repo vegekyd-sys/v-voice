@@ -6,6 +6,7 @@ import {BOARD_LIMITS, PAGE_BLOCKS, applyOp, createLineParser, emptyScene, heroPh
 import {clauseOf, clauses} from './board-clause.mjs';
 import {appendFile, mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
+import {continuesGallery, hasGallery, pictureQuantity, PHOTO_BATCH, PHOTO_PAGE} from './board-photo.mjs';
 
 export const BOARD_TRIGGERS = Object.freeze(['user', 'assistant_progress', 'assistant_end', 'evidence']);
 // Results of these lookups are facts the picture may show. Command output,
@@ -14,7 +15,7 @@ const EVIDENCE_TOOLS = new Set(['web_search', 'web_fetch', 'memory_search', 'fei
 const MAX_EVIDENCE = 4, EVIDENCE_CHARS = 3000, MAX_OPS = 24, OWNER_TTL_MS = 30 * 60000;
 // The photographs of one page drawn from V's own words. Each is a search (about one a second, a
 // monthly allowance), and a phone's page has no room for more.
-export const PAGE_PICTURES = 6;
+export const PAGE_PICTURES = PHOTO_PAGE;
 
 export const BOARD_INSTRUCTIONS = `你是 V 的「画面导演」。V 正在和用户语音通话，用户的耳朵在听 V，眼睛看着通话屏幕上的一页手账：V 一边讲，一边在上面写字、贴便签、贴照片，用笔圈重点。你不说话，只负责决定这一页上此刻放什么，让用户比只听更快看懂，也看得有意思。
 
@@ -310,6 +311,36 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
   const stateOf = row => ({scene: row.scene, ...(stream || row.zones?.length ? {canvas: canvasOf(row)} : {})});
   // A page with something on it goes onto the canvas beside the others when V moves to another.
   const shelvePage = row => { row.zones ??= []; if (row.scene.blocks.length) row.zones = [...row.zones.filter(zone => zone.serial !== row.scene.serial), row.scene].sort((a, b) => a.serial - b.serial).slice(-7); };
+  // Split before list normalization (ten items), and link only pages of this
+  // answer. The client follows the chain from its first page as V speaks.
+  const appendAlbum = (row, album, items) => {
+    const added = [];
+    for (const item of items) {
+      if (album.names.size >= album.limit) break;
+      if (!item.img || album.names.has(item.h) || album.queries.has(item.img)) continue;
+      album.names.add(item.h); album.queries.add(item.img);
+      added.push(item);
+    }
+    while (added.length) {
+      const last = album.serial === row.scene.serial ? row.scene.blocks.find(b => b.id === 'photos') : null;
+      const grow = last && last.items.length < PAGE_PICTURES;
+      if (!grow) {
+        const from = album.serial;
+        shelvePage(row);
+        row.pages = Math.max(row.pages ?? 0, row.scene.serial, ...row.zones.map(z => z.serial)) + 1;
+        row.scene = {...emptyScene(), serial: row.pages, rev: row.scene.rev, title: album.title,
+          ...(from ? {from: 'z' + from, more: true} : {}), ...(album.lesson ? {lesson: true, late: true, ...flags} : {})};
+        album.serial = row.pages;
+      }
+      const group = grow ? [...last.items] : [];
+      group.push(...added.splice(0, PAGE_PICTURES - group.length));
+      const op = normalizeOp({op:'put', block:{id:'photos', t:'list', look:'gallery',
+        items:group.map((item, index) => ({...item, id:'i' + (index + 1)}))}});
+      row.scene = applyOp(row.scene, op);
+      if (album.lesson) fetchAhead(row.scene);
+    }
+  };
+  const newAlbum = (title, limit, lesson = false) => ({title, limit, lesson, names:new Set(), queries:new Set()});
   const lessonPage = scene => ({...scene, lesson: true, late: true, ...(stream?.cue ? {cue: true} : {})});
   const api = {
     available: Boolean(complete),
@@ -476,11 +507,17 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
     },
     /** Put a prepared picture (a lesson) on a call's board and keep the director's hands off it for `holdMs`. */
     gallery(id,title,items){
-      const row=owner(id);row.controller?.abort();shelvePage(row);
-      row.pages=Math.max(row.pages??0,row.scene.serial,...(row.zones??[]).map(z=>z.serial))+1;
-      const block=normalizeOp({op:'put',block:{id:'photos',t:'list',look:'gallery',items:items.map(p=>({h:p.name,img:p.query}))}}).block;
-      row.scene={...emptyScene(),serial:row.pages,rev:row.scene.rev+1,title,blocks:[block]};
-      row.heldAt=now();row.heldUntil=row.heldAt+12000;row.makingTurn=row.turnNo;
+      const row = owner(id);
+      row.controller?.abort();
+      const album = newAlbum(title, PHOTO_BATCH), turn = row.turnNo;
+      const append = batch => {
+        if (row.turnNo !== turn || (album.serial && album.serial !== row.scene.serial)) return false;
+        appendAlbum(row, album, batch.map(({name, query}) => ({h:name, img:query, q:name})));
+        row.heldAt = now(); row.heldUntil = row.heldAt + 12000; row.makingTurn = turn;
+        return true;
+      };
+      append(items);
+      return append;
     },
     /**
      * A page made outside the director (places recommended in the call, board-places.mjs): it goes up as a new
@@ -569,7 +606,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       // speaking again (after the lesson has started) ends the hold.
       if (row.heldUntil > now()) {
         if (trigger === 'user' && now() - row.heldAt > 4000) row.heldUntil = 0;
-        else { if (clientRev !== row.scene.rev) onOp({op: 'sync', scene: row.scene}); return report('lesson', {rev: row.scene.rev}); }
+        else { if (clientRev !== row.scene.rev) onOp({op: 'sync', ...stateOf(row)}); return report('lesson', {rev: row.scene.rev}); }
       }
       // While a thing is being made (asked for this turn, or earlier and not yet done) the made
       // thing is the picture: V's words about making it are not drawn, and no page is opened
@@ -688,10 +725,42 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         const done = seen.filter(Boolean);
         return done.length ? {pins: done.reduce((sum, item) => sum + item.pins, 0), shots: done.reduce((sum, item) => sum + item.shots, 0), ...(done.some(item => item.failed) ? {failed: done.filter(item => item.failed).length} : {}), ms: now() - begun} : null;
       };
+      const ask = turns?.findLast(turn => turn?.role === 'user')?.text || (scripted ? row.notes.ask : '');
+      const requested = pictureQuantity(ask);
+      const previous = row.turn?.scene ?? row.scene;
+      const followUp = hasGallery(previous) && continuesGallery(ask);
+      const paged = requested > PAGE_PICTURES || followUp;
       const parser = createLineParser(raw => {
         if (controller.signal.aborted || ops >= MAX_OPS) return;
         // A map or place cards are made from the call's own lookups, by the ids the illustrator names (never its coordinates).
         if (raw?.op === 'put' && ['map', 'places'].includes(raw.block?.t)) { raw = placeShelf?.expand?.(id, raw) ?? null; if (!raw) return; }
+        // Only explicit albums and follow-ups bypass the ordinary six-picture
+        // budget. Refine each chunk separately so its original voice cues survive.
+        if (stream && !retired && paged && raw?.op === 'put' && raw.block?.t === 'list' &&
+            raw.block.look === 'gallery' && Array.isArray(raw.block.items) && raw.block.items.every(item => item?.img)) {
+          if (trigger === 'user') return; // don't shelve a second, guessed copy
+          const items = [];
+          for (let at = 0; at < Math.min(raw.block.items.length, PHOTO_BATCH); at += PAGE_PICTURES) {
+            const part = {...raw, block:{...raw.block, items:raw.block.items.slice(at, at + PAGE_PICTURES)}};
+            const refined = stream.refine(normalizeOp(part), {said, trigger, raw:part, unscripted});
+            if (refined?.block?.items) items.push(...refined.block.items);
+          }
+          if (!items.some(item => item.img)) return;
+          const turn = row.turnNo ?? 0;
+          if (row.album?.turn !== turn) {
+            row.album = {...newAlbum((scripted && row.notes.title) || row.scene.title || previous.title, requested || PAGE_PICTURES, true), turn};
+            if (followUp) for (const zone of canvasOf(row).zones) {
+              for (const query of scenePictures(zone)) row.album.queries.add(query);
+            }
+          }
+          const before = row.scene;
+          appendAlbum(row, row.album, items);
+          if (before === row.scene) return;
+          ops++; firstOpMs ??= now() - started;
+          drawn.push({op:'put', block:row.scene.blocks[0]});
+          onOp({op:'sync', ...stateOf(row)});
+          return;
+        }
         let op = stream ? stream.refine(normalizeOp(raw), {said, trigger, raw, unscripted}) : normalizeOp(raw);
         if (!op || retired) return;
         // A photograph said to be wrong is replaced on the call's shelf (the page is told when the next one is in).
