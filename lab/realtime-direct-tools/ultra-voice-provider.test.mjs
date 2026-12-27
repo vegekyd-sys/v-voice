@@ -281,6 +281,38 @@ test('picture hints are split from the words: each closes a line, a leading titl
   assert.deepEqual(open.flush(), [{say: '好的。', show: ''}]);
 });
 
+test('a names-only album speaks its labels, not queries, and keeps notes in spoken order', async () => {
+  const noted = [];
+  const h = harness({tools: [SEARCH], options: {boardNotes: n => noted.push(n)}, replies: [[
+    {type:'text', text:'〔标题：海洋〕〔图集：加一张 海'},
+    {type:'text', text:'豚（搜 dolphin 海面）〕\n〔图集：加一张 鲸鱼（搜 whale）〕'},
+  ]]});
+  await h.bridge.connect();
+  h.say('再多找一点图片，每张只说名字');
+  await settle();
+  assert.deepEqual(noted.map(n => n.lines.map(l => l.say)), [['海豚。','鲸鱼。']]);
+  assert.equal(noted[0].title, '海洋');
+  assert.equal(noted[0].lines[0].show, '图集：加一张 海豚（搜 dolphin 海面）');
+  assert.equal(h.transcripts.find(t => t.role==='assistant' && t.final).text, '海豚。鲸鱼。');
+  assert.ok(h.audio.length);
+  h.bridge.close();
+});
+
+test('silence, mixed instructions, unfinished hints and existing narration stay untouched', async () => {
+  const note = '〔图集：加一张 海豚（搜 dolphin）〕';
+  for (const text of ['〔标题：海洋〕', note+'〔draw：圆〕', note+'〔图集：加', note+'海豚。', '〔图集：加一张 <tag>（搜 dolphin）〕']) {
+    const h = createHintSplitter();
+    h.push(text);
+    assert.deepEqual(h.album(), []);
+  }
+  const h = harness({tools:[SEARCH],options:{boardNotes:()=>{}},replies:[[{type:'text',text:'…'+note}]]});
+  await h.bridge.connect();
+  h.say('我想看');
+  await settle();
+  assert.equal(h.audio.length, 0);
+  h.bridge.close();
+});
+
 test('with a board that takes hints, Ultra writes them; they reach the board and are never said', async () => {
   const noted = [];
   const h = harness({tools: [SEARCH], options: {boardNotes: notes => noted.push(notes)},

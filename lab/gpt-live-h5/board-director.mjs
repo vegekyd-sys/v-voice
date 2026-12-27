@@ -3,6 +3,7 @@
 // audio path, and has no tools, permissions or say in what V does. Its output
 // is validated line by line (board-scene.mjs) before anything reaches a page.
 import {BOARD_LIMITS, PAGE_BLOCKS, applyOp, createLineParser, emptyScene, heroPhoto, loose, normalizeOp, pictureSubjects, quoteHead, placeSummary, sceneDigest, scenePictures, zoneDigest, zoneId} from './board-scene.mjs';
+import {albumPicture} from './board-album.mjs';
 import {clauseOf, clauses} from './board-clause.mjs';
 import {appendFile, mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -92,12 +93,13 @@ function namedAlbum(notes, requested) {
     const before = prior;
     prior += loose(say);
     if (!show) continue;
-    const match = /^图集[：:]\s*加一张\s*(.{1,32}?)\s*[（(]搜\s*(.{1,40}?)[）)]$/u.exec(show);
-    if (!match || !match[2].trim() || !say.includes(match[1])) return null;
-    if (items.some(item => item.h === match[1] || item.img === match[2])) return null;
+    const picture = albumPicture(show);
+    if (!picture || !say.includes(picture.h)) return null;
+    const {h, img} = picture;
+    if (items.some(item => item.h === h || item.img === img)) return null;
     // “海豚” on page two can have occurred inside “白海豚” on page one.
     // Include the lead-in only for an ambiguous name, never an earlier match.
-    const [, h, img] = match, name = loose(h);
+    const name = loose(h);
     const at = prior.indexOf(name, before.length);
     const q = before.includes(name) ? prior.slice(Math.max(0, at - 2), at + name.length) : h;
     if (!name || (q !== h && before.includes(quoteHead(q)))) return null;

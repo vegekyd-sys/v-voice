@@ -19,6 +19,7 @@ import {observeRoom,roomUtterances,recognitionClock,tentativeSpeech,riseAcrossPa
 // and decides whether to take over from the playing line through conversation-floor.mjs.
 
 import {extractResultSummary, speakableResult} from '../gpt-live-h5/result-presentation.mjs';
+import {albumPicture} from '../gpt-live-h5/board-album.mjs';
 import {createSpeechEvidence} from './speech-evidence.mjs';
 import {correctionDelay} from './conversation-floor.mjs';
 import {ConversationTools} from './conversation-tools.mjs';
@@ -86,7 +87,7 @@ export const ULTRA_BOARD_HINT_RULES = `# 画面提示
 /** Bound the report supplied as context, independently of the length of the answer. */
 const RESULT_CHARS = 8000;
 export const ULTRA_BOARD_HINT_FRAME = `# 画面提示
-屏幕上有一页手账，画面作者按你说的话来画。只要你的回答不止一两句——讲解、讲故事、介绍几样东西、找图给对方看、出主意、讨论——就在每句话的句号后面紧跟一个〔画面提示〕，写这句话说出来时屏幕上该出现什么。方括号里的字不会念出来，只给画面作者看。没有提示，画面只能把你的话一句句抄成条目。例子：「电车和油车差在补能。〔versus：电车/油车，补能：家里慢充 / 三分钟加满〕」。下面是画面提示的写法，和专门写讲稿的人用的一样：`;
+屏幕上有一页手账，画面作者按你说的话来画。只要你的回答不止一两句——讲解、讲故事、介绍几样东西、找图给对方看、出主意、讨论——就在每句话的句号后面紧跟一个〔画面提示〕，写这句话说出来时屏幕上该出现什么。方括号里的字不会念出来，只给画面作者看。没有提示，画面只能把你的话一句句抄成条目。例子：「电车和油车差在补能。〔versus：电车/油车，补能：家里慢充 / 三分钟加满〕」。只说名字也要先在括号外说出名字，如「海豚。〔图集：加一张 海豚（搜 海豚 实拍）〕」，不能只写提示。下面是画面提示的写法，和专门写讲稿的人用的一样：`;
 
 const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 // What makes a piece of text worth saying: a letter, a digit or a Han character.
@@ -178,17 +179,30 @@ export function createSpeechChunker({firstMin = 4, min = 10, long = 40, max = 12
  */
 export function createHintSplitter() {
   let speech = '', inside = false, hint = '', title = '';
-  const lines = [];
+  const lines = [], unspoken = [];
   const close = () => {
     const show = clean(hint).replace(/^画面提示\s*[：:]\s*/u, ''), say = clean(unmark(speech));
     if (!lines.length && !SPEAKABLE.test(say) && /^标题\s*[：:]/u.test(show)) title = show.replace(/^标题\s*[：:]\s*/u, '').slice(0, 40);
     else if (SPEAKABLE.test(say)) lines.push({say, show: show.slice(0, 200)});
     else if (lines.length && show) lines.at(-1).show = clean(`${lines.at(-1).show} ${show}`).slice(0, 200);
+    else if (show) unspoken.push(show);
     speech = ''; hint = '';
   };
   return {
     get inside() { return inside; },
     get title() { return title; },
+    // Only a complete, otherwise silent album can supply missing captions.
+    // A title, diagram, half-written hint or mixed reply is not a spoken line.
+    album() {
+      if (inside || speech.trim() || lines.length || !unspoken.length) return [];
+      const captions = [];
+      for (const show of unspoken) {
+        const name = albumPicture(show)?.h;
+        if (!name || !SPEAKABLE.test(name) || /[<>〔〕【】]|https?:/iu.test(name)) return [];
+        captions.push({say: name + '。', show});
+      }
+      return captions;
+    },
     get lines() { return lines.slice(); },
     push(text) {
       let said = '';
@@ -2522,8 +2536,15 @@ export class UltraVoiceBridge {
       pieces=[...fallback.push(rest),...fallback.flush()];
     }
     text += rest;
+    const album = this.boardNotes && !text.trim() && !failure && !dashed && !thought.leaked &&
+      !calls && !acknowledgement && !response.following && !response.behind ? hints.album() : [];
+    if (album.length) {
+      text = album.map(line => line.say).join('');
+      const speech = createSpeechChunker();
+      pieces = [...speech.push(text), ...speech.flush()];
+    }
     for (const piece of pieces) response.speech.add(piece);
-    const lines = dashed ? [] : hints.flush();
+    const lines = dashed ? [] : album.length ? album : hints.flush();
     if (!failure && !dashed) notes(lines, false);
     // A long answer written without hints was drawn a sentence at a time, as a list (a 12-12 probe: one answer in four).
     // Ultra is reminded once, for the answers after it.
