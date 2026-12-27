@@ -204,7 +204,7 @@ test('the illustrator is told to judge what an answer is about: pictures for a s
     assert.equal(text.split('# 先看题材').length, 2);
   }
   assert.match(CUE_INSTRUCTIONS, /有 notes 时跳过这一节/u, 'a script\'s page follows its author\'s notes, as before');
-  assert.match(CUE_INSTRUCTIONS, /整页不放照片/u);
-  assert.match(CUE_INSTRUCTIONS, /加起来最多 6 张/u);
+  assert.match(CUE_INSTRUCTIONS, /可以不配/u);
+  assert.match(CUE_INSTRUCTIONS, /系统自动分页/u);
   assert.match(CUE_INSTRUCTIONS, /"unscripted":true/u);
 });
