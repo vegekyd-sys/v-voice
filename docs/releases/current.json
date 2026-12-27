@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-session-model-20261226",
-  "version": "voice-session-model.20261226.1",
-  "entryCommit": "04e758247a85943ea1aa3dfe2de1698d03896739",
-  "deviceEntryCommit": "04e758247a85943ea1aa3dfe2de1698d03896739",
-  "filesSha256": "664be2948af103ac48ea39da759bda921fcb34199d344e7f3099567bc1b26151",
-  "registration": "voice-session-model-20261226/release.json",
-  "previousEntryCommit": "11431b48484c39279a8eeaebdde1fe4b4966e571",
+  "release": "voice-gallery-inline-20261227",
+  "version": "voice-gallery.20261227.2",
+  "entryCommit": "0421822b85261dbcf8f6f01d3b05b7bcf4d054fb",
+  "deviceEntryCommit": "0421822b85261dbcf8f6f01d3b05b7bcf4d054fb",
+  "filesSha256": "8dfebe07f745575195b82125f7f2e31b3df7937a48ae552f6daab59e03a99a00",
+  "registration": "voice-gallery-inline-20261227/release.json",
+  "previousEntryCommit": "665cd55327ed6e506fb0481645b5a1961cdf37b1",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-26T21:49:34+08:00",
-  "runtimeDifference": "电话中新派的后台任务跟随绑定会话的模型。群选择 Ultra 时使用 Fireworks Nexus 订阅。切换模型不影响在途任务和前台接听。停止前已完成的任务保留结果。"
+  "validatedAt": "2026-12-27T17:07:34+08:00",
+  "runtimeDifference": "内联多图讲解保留末图，图名和提示对应时复用分页，追加允许同一对象换视角。"
 }

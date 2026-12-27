@@ -1,0 +1,32 @@
+{
+  "version": "voice-gallery.20261227.2",
+  "verifiedAt": "2026-12-27T17:07:34+08:00",
+  "sourceCommit": "0421822b85261dbcf8f6f01d3b05b7bcf4d054fb",
+  "mergePRs": [
+    493
+  ],
+  "previousRunningCommit": "665cd55327ed6e506fb0481645b5a1961cdf37b1",
+  "filesSha256": "8dfebe07f745575195b82125f7f2e31b3df7937a48ae552f6daab59e03a99a00",
+  "iosShellRevision": "8b5d6e7cf9eea02ef1c414aad4e4e277f9f679fb1f5fa153a133ca08f7c07391",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-27 17:07:04 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-27 17:07:10 CST"
+    }
+  },
+  "validation": [
+    "两节点运行提交、文件摘要、共用页面修订一致，已恢复接入。网页运行文件逐项与产物匹配，Gateway 身份和配置未变。",
+    "正式 HTTPS 首页打开、关闭更新日志，核对七项资源；候选 Chrome 手机与桌面视口使用模拟图源验证 12+3+3 翻页、普通讲解及无图讲解。",
+    "独立复审及自动测试覆盖名称重叠和重复追加；隔离 Ultra 真实模型回放分别讲解花卉与鸟类，模拟 ASR/TTS，非线上通话。"
+  ],
+  "notVerified": [
+    "真实通话语音、外网图片命中率、真机与固件体验未验。"
+  ]
+}
