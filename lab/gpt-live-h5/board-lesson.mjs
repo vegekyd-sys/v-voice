@@ -457,14 +457,14 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
     think,
     /** A task's result is about to be told: the page takes it as a new subject (board-director.mjs `subject`). */
     subject: owner => director?.subject?.(owner),
-    wantsPhotos: words=>Boolean(photoGallery && photoCount(words)),
+    wantsPhotos: (words, owner) => Boolean(photoGallery && (photoGallery.countFor?.(owner, words) ?? photoCount(words))),
     /** Returns the script to speak, or null when no lesson could be written. `ask` is the caller's own words. */
     /**
      * `picture` ({bytes, type}): what the caller's camera shows now, when the call's voice model is looking at it
      * (live-frame.mjs). The writer is given it beside the request: what "this" is, is in the picture.
      */
     async prepare({owner, topic, audience = '', ask = '', reference = '', signal, quiet = false, result = false, assets = [], make = false, picture = null, conversation = '', call = '', earlier = '', background = '', memory = '', web = '', onPart = null} = {}) {
-      if(photoGallery && !result && photoCount(ask))return photoGallery({owner,ask,topic,signal});
+      if(photoGallery && !result && (photoGallery.countFor?.(owner, ask) ?? photoCount(ask)))return photoGallery({owner,ask,topic,signal});
       const started = now();
       if (quiet) { hushed.add(owner); if (hushed.size > 500) hushed.delete(hushed.values().next().value); }
       // With the streaming illustrator the writer only writes the script and

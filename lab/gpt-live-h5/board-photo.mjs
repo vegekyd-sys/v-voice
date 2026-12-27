@@ -560,17 +560,42 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
 
 // For an explicit request to look at photographs, collect the image bytes
 // before naming the pictures. The same finder serves those bytes to the canvas.
-export function photoCount(words='') {
-  if(!asksOnlyToFind(words) || /开播|直播|不要找|不用找|别找/u.test(words))return 0;
-  const n=/([1-9]\d*|[一两二三四五六七八九])\s*[张幅]/u.exec(words)?.[1];
-  return Math.min(8,Number(n)||('一二三四五六七八九'.indexOf(n?.replace('两','二'))+1)||3);
+// Quantity is independent of intent: a lesson with photos stays a lesson.
+export const PHOTO_BATCH = 24;
+const quantity = /([1-9]\d*|[一两二三四五六七八九]?十[一二三四五六七八九]?|[一两二三四五六七八九])\s*[张幅]/u;
+export function pictureQuantity(words = '') {
+  const n = quantity.exec(words)?.[1];
+  if (!n) return 0;
+  if (Number(n)) return Math.min(PHOTO_BATCH, Number(n));
+  const digit = c => c ? '一二三四五六七八九'.indexOf(c.replace('两', '二')) + 1 : 0;
+  const [tens, units] = n.split('十');
+  return Math.min(PHOTO_BATCH, units === undefined ? digit(tens) : (digit(tens) || 1) * 10 + digit(units));
 }
+export function photoCount(words = '', continuing = false) {
+  // Resolve an omitted noun only for a quantity following a gallery.
+  const normalized = String(words).replace(quantity, '几张');
+  const elliptical = continuing && /几张[吧呢。！？\s]*$/u.test(normalized) && asksOnlyToFind(normalized + '图片');
+  if ((!elliptical && !asksOnlyToFind(normalized)) || /开播|直播|不要找|不用找|别找/u.test(words)) return 0;
+  return pictureQuantity(words) || 3;
+}
+export const continuesGallery = words => Boolean(photoCount(words, true) &&
+  (!photoCount(words) || /再|其他|其它|另外|换一批|不同|多来几张/u.test(words)));
+export const hasGallery = scene => scene?.blocks?.some(block => block.t === 'list' &&
+  (block.look === 'gallery' || block.id === 'photos') && block.items.some(item => item.img));
+
 export function createPhotoGallery({complete,find,director}){
   const prior=new Map();
-  return async ({owner,ask,topic,signal})=>{
-    const count=photoCount(ask), previous=prior.get(owner)??[];
-    const more=/再|其他|其它|另外|换一批|不同/u.test(ask);
-    const messages=[{role:'system',content:'为真实照片搜索列出具体拍摄对象。返回 JSON {"title":"简短中文主题","subjects":[{"name":"中文图名","query":"精确搜索词"}]}。按用户主题给出足量不同对象或视角，含两个备选。不要虚构。补充图片时避开上一批。仅输出 JSON。'},{role:'user',content:JSON.stringify({ask,topic,count,previous:more?previous.map(p=>p.name):[]})}];
+  const countFor = (owner, ask) => photoCount(ask, hasGallery(director.scene?.(owner)));
+  const gallery = async ({owner,ask,topic,signal})=>{
+    const count = countFor(owner, ask);
+    if (!count) return null;
+    const more = continuesGallery(ask);
+    const pages = more ? director.canvas?.(owner)?.zones ?? [] : [];
+    const shown = pages.flatMap(page => page.blocks.flatMap(block => block.t === 'list' ?
+      block.items.filter(item => item.img).map(item => ({name: item.h, query: item.img})) : []));
+    const history = more ? prior.get(owner) ?? [] : [];
+    const previous = [...history, ...shown];
+    const messages=[{role:'system',content:'为真实照片搜索列出具体拍摄对象。返回 JSON {"title":"简短中文主题","subjects":[{"name":"中文图名","query":"精确搜索词"}]}。按用户主题给出 count 个不同对象或视角，另加三个备选。不要虚构。补充图片时延续主题，避开 previous 里的图。仅输出 JSON。'},{role:'user',content:JSON.stringify({ask,topic,count,...(more ? {previousTitle:director.scene?.(owner)?.title} : {}),previous:[...new Set(previous.map(p=>p.name))].slice(-48)})}];
     let raw='';
     for await(const part of complete({messages,signal}))raw+=part;
     const plan=JSON.parse(raw.slice(raw.indexOf('{'),raw.lastIndexOf('}')+1));
@@ -578,9 +603,9 @@ export function createPhotoGallery({complete,find,director}){
     const planned=Array.isArray(plan.subjects)?plan.subjects.slice(0,count+3):[];
     while(items.length<count && planned.length){
       signal?.throwIfAborted();
-      const batch=planned.splice(0,count-items.length);
+      const batch=planned.splice(0,Math.min(6,count-items.length));
       const hits=await Promise.all(batch.map(async item=>{
-        const name=String(item?.name??'').trim().slice(0,40), query=Array.from(clean(item?.query)).slice(0,40).join('');
+        const name=clean(item?.name).slice(0,40), query=Array.from(clean(item?.query)).slice(0,40).join('');
         if(!name || !query || seen.has(name) || seen.has(query))return null;
         const photo=await find(query,{signal});
         return photo?.bytes?.length ? {name,query,hash:createHash('sha256').update(photo.bytes).digest('hex')} : null;
@@ -589,8 +614,10 @@ export function createPhotoGallery({complete,find,director}){
     }
     signal?.throwIfAborted();
     if(!items.length)return {say:'这次没有找到能显示的照片。'};
-    prior.delete(owner);prior.set(owner,[...(more?previous:[]),...items].slice(-32));if(prior.size>64)prior.delete(prior.keys().next().value);
+    prior.delete(owner);prior.set(owner,[...history,...items].slice(-48));if(prior.size>64)prior.delete(prior.keys().next().value);
     director.gallery(owner,String(plan.title||'照片').slice(0,30),items);
     return {say:'找到了'+items.length+'张，按顺序是'+items.map(p=>p.name).join('、')+'。'};
   };
+  gallery.countFor = countFor;
+  return gallery;
 }

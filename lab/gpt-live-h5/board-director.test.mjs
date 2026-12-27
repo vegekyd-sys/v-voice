@@ -728,3 +728,46 @@ test('a picture already on the page is shown again in a diagram that needs it, n
   assert.deepEqual(blocks.f.nodes.map(item => item.img), ['哲尔尼亚斯 官方立绘', '伊裴尔塔尔', '基格尔德'], 'every node of the flow keeps its picture');
   assert.deepEqual(blocks.m.items.map(item => item.img), [undefined, undefined], 'a second list of the same things is not pictured again');
 });
+
+test('a requested twelve-photo explanation splits before list normalization; redraws retain cues without duplicates', async () => {
+  const {scenePictures, normalizeCanvas} = await import('./board-scene.mjs');
+  const {createPageFollower} = await import('./board-client.mjs');
+  const names = '梅花 兰花 菊花 桃花 荷花 杏花 杜鹃 茶花 玫瑰 茉莉 牡丹 月季'.split(' ');
+  const gallery = items => ({op:'put',block:{id:'g',t:'list',look:'gallery',items}});
+  const items = names.map((h, cue) => ({h,img:h,cue}));
+  const speech = names.map(h => h + '很美。').join('');
+  for (const reply of [lines(gallery(items)), lines(gallery(items.slice(0,6)), gallery(items.slice(6)))]) {
+    const board = createBoardDirector({stream:await cuePage(), ...scripted(reply, reply)});
+    for (const trigger of ['assistant_progress','assistant_end']) {
+      await board.run({owner:'c', trigger, turns:[{role:'user',text:'用十二张图片讲讲花'}, {role:'assistant',text:speech}]});
+      const canvas = normalizeCanvas(board.canvas('c')), scene = canvas.zones.at(-1);
+      assert.deepEqual(canvas.zones.map(page => scenePictures(page).size), [6,6]);
+      assert.deepEqual(canvas.zones.flatMap(page => [...scenePictures(page)]), names);
+      assert.ok(canvas.zones.every(page => page.blocks[0].items.every(item => item.q)));
+      const follow = createPageFollower();
+      const page = index => follow.page({scene, canvas, text:speech, index}).serial;
+      assert.equal(page(speech.indexOf('杜鹃')), canvas.zones[0].serial);
+      assert.equal(page(speech.indexOf('茶花')), scene.serial);
+    }
+  }
+});
+
+test('a narrated album grows from partial notes; a fresh follow-up starts a new page and skips old searches', async () => {
+  const {scenePictures} = await import('./board-scene.mjs');
+  const names = '梅花 兰花 菊花 桃花 荷花 杏花 杜鹃 茶花 玫瑰 茉莉 牡丹 月季 水仙 芍药 海棠'.split(' ');
+  const gallery = list => lines({op:'put',block:{id:'g',t:'list',look:'gallery',items:list.map((h,cue) => ({h,img:h,cue}))}});
+  const board = createBoardDirector({stream:await cuePage(), ...scripted(gallery(names.slice(0,2)),gallery(names.slice(0,12)),
+    lines({op:'none'}),gallery([names[0],...names.slice(12)]))});
+  const owner = 'c';
+  for (const length of [2,12]) {
+    const script = names.slice(0,length).map(name => name + '在花园里。').join('');
+    board.note(owner,{ask:'用12张图片讲讲花',title:'花',script,partial:length === 2,lines:[{show:'图集：花'}]});
+    await board.run({owner,trigger:'assistant_end',turns:[{role:'assistant',text:script}]});
+    assert.deepEqual(board.canvas(owner).zones.flatMap(z => [...scenePictures(z)]),names.slice(0,length));
+  }
+  const user = {role:'user',text:'再来几张'};
+  await board.run({owner,trigger:'user',turns:[user]});
+  await board.run({owner,trigger:'assistant_end',turns:[user,{role:'assistant',text:'再来看看水仙、芍药和海棠这三种花。'}]});
+  assert.deepEqual(board.canvas(owner).zones.flatMap(z => [...scenePictures(z)]),names);
+  assert.equal(board.scene(owner).more,undefined);
+});

@@ -626,7 +626,10 @@ export function spokenProgress(scene, spoken, index) {
   // (Where the last piece was found in V's words: a quote said in other words is looked for after it first.)
   let cursor = 0;
   for (const block of scene.blocks) for (const item of focusTargets(block, scene)) {
-    const quote = anchorOf(item, all);
+    // Prepared albums read the exact labels. Similar views can share the
+    // first four characters: that prefix must not turn to the last page.
+    const named = block.id === 'photos' && item.q && item.q === item.h;
+    const quote = named ? loose(item.q) : anchorOf(item, all);
     // (Only a piece with nothing of V's words to hang on — its quote is not there and neither are its name or number —
     // is looked for in other words: every piece that hung on something before hangs on the same thing.)
     const own = item.q ? loose(item.q) : '';
@@ -646,7 +649,7 @@ export function spokenProgress(scene, spoken, index) {
     // The quote counts once V has started saying it, not only when finished.
     // First occurrence: a later mention of the same words ("Server Hello
     // Done") must not pull the mark back to an item V has left.
-    const found = heard.indexOf(quoteHead(quote));
+    const found = heard.indexOf(named ? quote : quoteHead(quote));
     if (found < 0) { ahead.push(`${block.id}/${item.id}`); continue; }
     // When V comes back to an item and says its words again in full, the mark
     // comes back too. Only the full words count for a return, so "Server
