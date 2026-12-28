@@ -2461,6 +2461,49 @@ test('a receipt between two opening audio packets preserves both before the answ
   assert.deepEqual(finalSpeech(h),['我查一下。','晴天。']);
 });
 
+test('D keeps a third playback read for the settled revision without acting on old decisions',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const mode of ['hold','continue','closed','other reply','older revision']) {
+    const b=Object.create(UltraVoiceBridge.prototype), held=[], gates=[];
+    let id='r1';
+    Object.assign(b,{workspace:{},enableAgentFloor:true,clientPlaying:true,history:[],finalEnd:0,playingSince:10,
+      asrClock:{mic:t=>t},now:Date.now,evidence:{at:()=>2300,between:()=>({voice:true})},
+      request:{agentYield:true,spokenSoFar:()=>({responseId:id,said:'A',ahead:'B'}),
+        previewYield:target=>target===id && held.push(target)},
+      chat:async function*(req){
+        const g=Promise.withResolvers();gates.push({...g,req});
+        yield {type:'text',text:await g.promise};
+      }});
+    const flush=()=>new Promise(resolve=>setImmediate(resolve));
+    b.playbackDraft('one',500,1450);
+    b.playbackDraft('one two',500,1510);
+    b.playbackDraft('one two three',500,1640);
+    assert.equal(gates.length,2);
+    for(const g of gates)g.resolve('L');
+    await flush();
+    assert.deepEqual(held,[]);
+    t.mock.timers.tick(250);
+    b.playbackDraft('newest',500,1990);
+    t.mock.timers.tick(299);
+    assert.equal(gates.length,2);
+    if(mode==='closed')b.cancelRead();
+    if(mode==='other reply')id='r2';
+    t.mock.timers.tick(1);
+    if(mode==='closed'||mode==='other reply')assert.equal(gates.length,2);
+    else {
+      assert.equal(gates.length,3);
+      assert.match(gates[2].req.messages.at(-1).content,/newest/);
+      if(mode==='older revision')b.playbackDraft('change',500,2110);
+      gates[2].resolve(mode==='continue'?'K':'L');
+    }
+    await flush();
+    t.mock.timers.tick(500);
+    assert.deepEqual(held,mode==='hold'?['r1']:[],mode);
+    assert(gates.length<=3);
+    b.cancelRead();
+  }
+});
+
 test('playback hints: only a current voiced, non-echo, unequivocal decision can affect its own reply',async()=>{
   for(const mode of ['L','K','U','malformed','retired','revised','echo','ambiguous','unvoiced','cancelled','disabled','old']){
     const b=Object.create(UltraVoiceBridge.prototype), gate=Promise.withResolvers(), held=[], probes=[];

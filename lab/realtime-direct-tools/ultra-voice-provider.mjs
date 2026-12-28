@@ -763,11 +763,12 @@ export class UltraVoiceBridge {
   }
 
   cancelRead() {
+    clearTimeout(this.reading?.timer);
     this.reading?.controller.abort();
     this.reading=null;
   }
 
-  playbackDraft(text,from,to) {
+  playbackDraft(text,from,to,settled=false) {
     if (!this.request.agentYield || this.closed || this.held || !this.agentFloor || !this.clientPlaying || !this.evidence || !this.asrClock) return;
     const start=this.asrClock.mic(from), end=this.asrClock.mic(to), at=this.evidence.at();
     const key=words(text);
@@ -784,10 +785,25 @@ export class UltraVoiceBridge {
     job.latest=key;
     // Do not queue a correction behind an unfinished syllable. At most
     // two simultaneous reads; only the newest draft may cause a hold.
-    if (job.pending>=2){job.next=[text,from,to];return;}
+    if (job.pending>=2){job.next=[text,from,to,settled];return;}
     job.next=null;
     if (job.last===key || job.count>=3 ||
         !this.evidence.between(start,end).voice) return;
+    // Keep two immediate reads. In D, reserve the last one for a pause
+    // between revisions. Otherwise all three can be stale before even the
+    // first clause ends. No additional inference, no hold on a stale vote.
+    if (this.workspace && job.count===2 && !settled) {
+      if (job.queued===key) return;
+      clearTimeout(job.timer);
+      job.queued=key;
+      job.timer=setTimeout(()=>{
+        job.queued=null;
+        if (this.reading===job && job.latest===key && this.request.spokenSoFar?.()?.responseId===id)
+          this.playbackDraft(text,from,to,true);
+      },300);
+      job.timer.unref?.();
+      return;
+    }
     job.count++;job.last=key;job.pending++;
     const {recent}=overlapContext(this.history,position,this.room);
     const signal=AbortSignal.any([job.controller.signal,AbortSignal.timeout(1200)]);
