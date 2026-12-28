@@ -142,10 +142,11 @@ export class QwenAsrStream {
     this.timer = setTimeout(() => this.fail('setup timeout'), this.setupTimeoutMs);
     try {
       const socket = this.socket = this.makeSocket();
-      socket.on('error', () => this.fail('connection failed'));
-      socket.on('close', () => {
+      socket.on('error', e => this.fail('connection failed',
+        ['ECONNRESET','EPIPE','EAI_AGAIN','ENETUNREACH','ETIMEDOUT'].includes(e?.code)));
+      socket.on('close', code => {
         if (this.state === 'closed') return;
-        if (this.state === 'opening') return this.fail('closed before setup');
+        if (this.state === 'opening') return this.fail('closed before setup',code===1006);
         this.state = 'closed';
         this.live?.close();
         this.onClose?.();
@@ -321,10 +322,13 @@ export class QwenAsrStream {
     this.send(this.endFrame());
   }
 
-  fail(reason) {
+  fail(reason, transient=false) {
     if (this.state === 'closed') return;
     const opening = this.state === 'opening';
     const error = Error('Qwen ASR ' + reason);
+    // Only transport failure before a service session exists. Never carry
+    // opaque socket errors, API messages or server URLs into diagnostics.
+    if (opening && this.live && !this.configured && transient) error.retryOpening=true;
     this.close(error);
     if (!opening) this.onError?.(error);
   }

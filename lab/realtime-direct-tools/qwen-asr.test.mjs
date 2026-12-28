@@ -296,6 +296,48 @@ test('one Ultra session can revise French, withdraw a draft and switch to Japane
   assert.equal(wire.socket.closed,true);
 });
 
+test('a D call retries one lost opening link on the same model, never a rejection or an established session',async t=>{
+  for (const mode of ['reset','dropped','twice','cancel','ordinary','auth','configuration','unexpected','provider']) {
+    const wires=[],notices=[];
+    const call=new LiveCall(callbacks=>{
+      const wire=live(callbacks);
+      wires.push(wire);
+      return wire.stream;
+    },{speechEvidence:{at:()=>0},retryOpening:mode!=='ordinary',onDiagnostic:e=>notices.push(e)});
+    t.after(()=>call.close());
+    const ready=call.connect();
+    assert.equal(ready,call.connect());
+    const reset=w=>w.socket.emit('error',Object.assign(Error('do not log'),{code:'ECONNRESET'}));
+    if(mode==='configuration')wires[0].send('session.created',{session:{model:LIVE_TRANSLATE}});
+    if(mode==='dropped')wires[0].socket.emit('close',1006);
+    else if(mode==='auth')wires[0].socket.emit('error',Error('Unexpected server response: 403'));
+    else if(mode==='provider')wires[0].send('error',{message:'do not log'});
+    else if(mode==='unexpected')wires[0].send('session.created',{session:{model:'other'}});
+    else reset(wires[0]);
+    if(mode==='cancel')call.close();
+    if(['reset','dropped','twice'].includes(mode)){
+      await Promise.resolve();
+      assert.equal(wires.length,2);
+      assert.equal(wires[0].socket.closed,true);
+      assert.equal(wires[0].sent.length,0);
+      assert.deepEqual(notices,[{stage:'ultra-asr-qwen',kind:'opening-retry'}]);
+      if(mode==='twice'){
+        reset(wires[1]);
+        await assert.rejects(ready,/connection failed/);
+      }else{
+        await wires[1].start();
+        assert.equal(await ready,call);
+        assert.equal(wires[0].connection().url,wires[1].connection().url);
+      }
+      assert.equal(wires.length,2);
+    }else{
+      await assert.rejects(ready,/Qwen ASR/);
+      assert.equal(wires.length,1,mode);
+      assert.equal(notices.length,0);
+    }
+  }
+});
+
 function live(options={}) {
   const x=harness({...options,model:LIVE_TRANSLATE});
   const send=(type,data={})=>x.socket.emit('message',Buffer.from(JSON.stringify({type,...data})));

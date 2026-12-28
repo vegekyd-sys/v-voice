@@ -77,7 +77,14 @@ export class LiveCall {
   }
 
   connect() {
-    return this.connection??=this.active.connect().then(()=>this);
+    return this.connection??=this.active.connect().catch(error=>{
+      if (this.closed || this.ending || !this.options.retryOpening || !error?.retryOpening) throw error;
+      // The failed link never got a session or audio. Stay on the same
+      // recognizer and microphone clock. Concurrent callers share one retry.
+      this.options.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'opening-retry'});
+      this.active=this.open(0);
+      return this.active.connect();
+    }).then(()=>this);
   }
 
   // An onset can precede its first word. Compare on the microphone clock
