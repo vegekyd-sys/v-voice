@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-photo-20261227",
-  "version": "voice-photo.20261227.1",
-  "entryCommit": "a5bd91dd051f84590d1a65394d131d68d3fe613d",
-  "deviceEntryCommit": "a5bd91dd051f84590d1a65394d131d68d3fe613d",
-  "filesSha256": "d6af573394b3406508703d1c969ff71f03f7ac8243afb2b312d0e621c0ff055e",
-  "registration": "voice-photo-20261227/release.json",
-  "previousEntryCommit": "0508aeae847ad0804b5aa3ff8499c1e4c72c7762",
+  "release": "voice-portrait-20261228",
+  "version": "voice-portrait.20261228.1",
+  "entryCommit": "86185ba97a0d60904590d765f56731e45e27831e",
+  "deviceEntryCommit": "86185ba97a0d60904590d765f56731e45e27831e",
+  "filesSha256": "37e1a7e7da2ced04884383a73e5915c2bbfa676063f9e398e05c0d683468661b",
+  "registration": "voice-portrait-20261228/release.json",
+  "previousEntryCommit": "a5bd91dd051f84590d1a65394d131d68d3fe613d",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-27T22:12:14+08:00",
-  "runtimeDifference": "通话内单张拍照、本地压缩与对话照片气泡；Ultra 首张等待看图接收后确认。"
+  "validatedAt": "2026-12-28T23:47:27+08:00",
+  "runtimeDifference": "Ultra 视频合影按说话时取帧，网页新拍提示已定格，续改沿用原片，补充脱敏成图回执。"
 }
