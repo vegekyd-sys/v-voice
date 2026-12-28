@@ -321,7 +321,7 @@ test('a D call retries one lost opening link on the same model, never a rejectio
       assert.equal(wires[0].socket.closed,true);
       assert.equal(wires[0].sent.length,0);
       assert.deepEqual(notices,[{stage:'ultra-asr-qwen',kind:'opening-retry',
-        category: mode==='dropped'?'closed-before-setup':'transport'}]);
+        category: mode==='dropped'?'ws-1006':'transport'}]);
       if(mode==='twice'){
         reset(wires[1]);
         await assert.rejects(ready,/connection failed/);
@@ -336,6 +336,34 @@ test('a D call retries one lost opening link on the same model, never a rejectio
       assert.equal(wires.length,1,mode);
       const category={auth:'http-403',configuration:'transport',unexpected:'unexpected-model',provider:'rejected'}[mode];
       assert.deepEqual(notices,category?[{stage:'ultra-asr-qwen',kind:'opening-failed',category}]:[]);
+    }
+  }
+});
+
+test('only a transport close before session creation gets a second link, never policy, overload or hangup',async t=>{
+  for (const code of [1000,1001,1005,1006,1011,1012,1002,1008,1013,4001]) {
+    for (const configured of [false,true]) {
+      const wires=[], events=[];
+      const call=new LiveCall(callbacks=>{
+        const wire=live(callbacks);
+        wires.push(wire);
+        return wire.stream;
+      },{speechEvidence:{at:()=>0},retryOpening:true,onDiagnostic:e=>events.push(e)});
+      t.after(()=>call.close());
+      const ready=call.connect();
+      if (configured) wires[0].send('session.created',{session:{model:LIVE_TRANSLATE}});
+      wires[0].socket.emit('close',code,'PRIVATE-CLOSE-REASON');
+      const retry=!configured && [1000,1001,1005,1006,1011,1012].includes(code);
+      if (retry) {
+        await Promise.resolve();
+        assert.equal(wires[0].sent.length,0);
+        await wires[1].start();
+        assert.equal(await ready,call);
+      } else await assert.rejects(ready,/closed before setup/);
+      assert.equal(wires.length,retry?2:1);
+      assert.equal(events[0].kind,retry?'opening-retry':'opening-failed');
+      assert.equal(events[0].category,(configured?'setup-ws-':'ws-')+(code>=4000?'other':code));
+      assert(!JSON.stringify(events).includes('PRIVATE'));
     }
   }
 });

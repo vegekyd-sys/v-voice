@@ -151,7 +151,14 @@ export class QwenAsrStream {
       });
       socket.on('close', code => {
         if (this.state === 'closed') return;
-        if (this.state === 'opening') return this.fail('closed before setup',code===1006);
+        if (this.state === 'opening') {
+          // A peer may end even a successful upgrade cleanly before creating
+          // an ASR session. Protocol, policy, capacity and application close
+          // codes are not transient. Never include the peer's reason text.
+          const status=Number.isInteger(code) && code>=1000 && code<=1015 ? code : 'other';
+          return this.fail('closed before setup',[1000,1001,1005,1006,1011,1012].includes(status),
+            (this.configured?'setup-ws-':'ws-')+status);
+        }
         this.state = 'closed';
         this.live?.close();
         this.onClose?.();
