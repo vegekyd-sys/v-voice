@@ -4955,6 +4955,20 @@ for (const [profile,options,allowed] of [
  }
 });
 
+test('the VLab project describes its own authority and leaves normal account policy alone',()=>{
+  const normal=directInstructions([], '', 'ultra');
+  const test=directInstructions([], '', 'ultra',{workspace:true,sharedProject:true});
+  assert.match(normal,/feishu_calendar/);
+  assert.doesNotMatch(normal,/VLab|show_app|\/workspace/);
+  assert.doesNotMatch(test,/feishu_calendar|lark_read|openclaw_agent_control|send_task_updates/);
+  for(const key of ['VLab','旁人','/workspace','work/','3D','show_app','shown=true','cancel_task','end_call']) assert.ok(test.includes(key),key);
+  assert.ok(test.length < normal.length);
+  const read=directInstructions([], '最近项目回执', 'ultra',{workspace:true,sharedProject:true});
+  assert.match(read,/最近项目回执/);
+  for(const opt of [{sessionBound:true,workspace:true},{unidentified:true,workspace:true},{}])
+    assert.doesNotMatch(directInstructions([], '', 'ultra',{...opt,sharedProject:true}),/VLab/);
+});
+
 test('a video call using a direct edit with only V still supplies the real camera frame just like create_visual',async t=>{
   const commands=[],lent=[];
   const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,lendFrame:fakeFrameLender(lent),

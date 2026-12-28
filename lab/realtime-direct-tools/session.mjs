@@ -113,7 +113,7 @@ import {SeedRealtimeBridge, SEED_REALTIME_MODEL, SEED_REALTIME_VOICE, SEED_REALT
 import {handoffFacts} from './call-handoff.mjs';
 import {createCallContext,keepsLookup,lookupQuery} from './call-context.mjs';
 import {GeminiLiveBridge, GEMINI_LIVE_MODEL, GEMINI_LIVE_VOICE, GEMINI_LIVE_VOICES, geminiLiveVoice} from './gemini-live-provider.mjs';
-import {WORKSPACE_RULES,voiceWorkspace,workspaceDisplay} from './voice-workspace.mjs';
+import {PROJECT_RULES,WORKSPACE_RULES,voiceWorkspace,workspaceDisplay} from './voice-workspace.mjs';
 import {UltraVoiceBridge, ULTRA_MODEL} from './ultra-voice-provider.mjs';
 
 const isGptLive=id=>modelTraits(id).transport==='gpt-live';
@@ -154,6 +154,14 @@ export function directInstructions(catalog,context='',model='',options={}) {
   const startNotice=!modelTraits(model).hostToolSpeech?'':toolStartNotice==='model'?SELF_START_NOTICE:toolStartNotice==='off'?'\n需要查询或执行任务时，立即调用工具并直接给出实际结果。不套用固定开始或等待话术。需要补充信息或工具失败时如实说明；后台有真实新进展时再简短告知。普通聊天直接回答。':'\n需要查询或执行任务时，立即在当前这一轮调用工具。工具开始时系统会用你的声音说明正在做什么，你不要先单独说“我查一下”再结束回复，也不要等用户第二句话才调用工具。后续步骤继续执行，不逐个重复播报。普通聊天直接回答。';
   const verifiedCaller=feishuCallerIdentityInstructions(callerIdentity);
   const identity=sessionBound?'现在通过当前飞书会话的语音入口交流。权限、工具和授权边界沿用该会话；身份以会话已有信息为准，不默认当前发声者是天懿。':`现在通过 Tianyi（天懿）的语音入口交流，${speakerRouted?'当前发声者是主机当前指定的人物，姓名以主机提供的本通话人物信息为准':'当前发声者的姓名以本通话中他自己的介绍和声音为准'}；工具权限始终沿用服务端绑定，不能把旁人的声音当作本人授权。默认个人服务是飞书，查日历是天懿本人的飞书日程，不是微信。`;
+  if (options.workspace && options.sharedProject && !sessionBound && modelTraits(model).workspace) {
+    return [persona,V_ONE_VOICE_POLICY,
+      '你是 V。现在通过天懿的语音入口交流。以服务端绑定为准，旁人不能代为授权。'+verifiedCaller+
+        '当前上海时间：'+shanghaiNow()+'。'+SEARCH_DATE_RULE,
+      PROJECT_RULES,VOICE_OPERATION_CONSENT_POLICY,
+      context && voiceConversationBlock(context,{sessionBound}),
+      hostCallControl ? HOST_CALL_ENDING : CALL_ENDING].filter(Boolean).join('\n\n');
+  }
   // GPT Live delegates in its own words; what the backend can do is told to it by its bridge, from the tools this call was given.
   // Of the shared persona this model is given who V is and how V thinks, not how to speak: the
   // style, pacing and "thinking cue" sections made it slow and recited (and taught it "我想一下").
@@ -2002,7 +2010,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         const display=tools.findIndex(t=>t.name==='show_content');
         if(display>=0) tools[display]={...tools[display],description:'仅展示静态 Markdown 报告，不能执行程序。互动页面用 show_app。'};
       }
-      if(handOff>=0&&s.workspaceSocket&&s.gateway.openProject)tools[handOff]={...tools[handOff],description:'用户要求后台继续或需要较长时间时，交给同一个 V。共享本项目的文件和当前互动讲解，挂断后也能完成。只在实验项目内工作。'};
+      if(handOff>=0&&s.workspaceSocket&&s.gateway.openProject)tools[handOff]={...tools[handOff],description:'请同一个 V 在共享项目内离线继续处理文件、程序或当前互动讲解。没有项目外的账号或网络权限。'};
       else if(handOff>=0&&s.workspaceSocket)tools[handOff]={...tools[handOff],description:'把需要外部系统、真实账号写入、跨服务长任务或用户指定的委托交后台 V。工作区编程、测试和创建技能用本地工具自行完成。'};
       else if(handOff>=0)tools[handOff]={...tools[handOff],description:'不要用本工具来讲解、解释、介绍、比较或回答知识性问题（包括讲给小朋友听）：那些你自己直接讲，屏幕会自动配图。本工具只用于真正要办的事。'+tools[handOff].description};
     }
@@ -2023,7 +2031,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     // The call's current picture, for the tools this call already has (live-frame.mjs): creation runs on the call's own media runner.
     s.frameUse=liveFrameUse({traits:traitsOf(s),unidentified:s.unidentified,publicVoice:s.publicVoice,lend:Boolean(frameLender),visualTool:s.visualTool,delegate:voiceTools.some(tool=>tool.name==='delegate_to_v')});
     if(s.frameUse)for(const [i,tool] of voiceTools.entries())voiceTools[i]=tool.name===CREATE_VISUAL_TOOL.name?(s.frameUse.create?withLiveFrameImages(tool):tool):s.frameUse.delegate?withCameraFrame(tool):tool;
-    const directOptions={workspace:Boolean(s.workspaceSocket),liveCadence:traitsOf(s).liveCadence,surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool};
+    const directOptions={workspace:Boolean(s.workspaceSocket),sharedProject:Boolean(s.workspaceSocket && s.gateway.openProject),liveCadence:traitsOf(s).liveCadence,surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool};
     const baseInstructions=s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(entries,context,s.model,directOptions)+(s.iphone&&traitsOf(s).phoneTurn?'\n'+IPHONE_ROUTING:'');
     // A model spoken to through SeedDuplex's adapter with a profile of its own (trait transport; SeedDuplex itself names
     // none): its model and key.
