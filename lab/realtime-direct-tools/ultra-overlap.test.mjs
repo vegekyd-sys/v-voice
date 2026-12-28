@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createOverlap} from './ultra-overlap.mjs';
 
-function harness({openRoom=true,paused=true,agentYield=false,answers=[]}={}) {
+function harness({openRoom=true,paused=true,agentYield=false,confirmYield=false,answers=[]}={}) {
   let tick=0;
   const sent=[],resumed=[],reports=[];
-  const overlap=createOverlap({openRoom,agentYield,paused:()=>paused,
+  const overlap=createOverlap({openRoom,agentYield,confirmYield,paused:()=>paused,
     chat:async function*({messages,tools}) {
       assert.deepEqual(tools,[]);
       assert.match(messages[0].content,/插话/u);
+      assert.match(messages[0].content,confirmYield ? /等待对方下一句/u : /这句话会和下一句合在一起处理/u);
       sent.push(messages.at(-1).content);
       yield {type:'text',text:await (answers.shift()??'U')};
     },now:()=>tick, recent:[],position:{responseId:'answer'},choices:[],
@@ -160,11 +161,19 @@ test('a reversible fast keep is not a final instruction to discard the utterance
     assert.equal(resumed.length,mode==='pending'?0:1);
   }
 });
+test('the standard phone preserves its prompt and single listen decision',async()=>{
+  const {overlap,sent}=harness({agentYield:true,answers:['L','R']});
+  await overlap.observe('the same audio',false);
+  overlap.close('the same audio');
+  assert.equal(await overlap.decide('the same audio',new AbortController().signal),'listen');
+  assert.equal(sent.length,1);
+});
+
 test('yielding to an unfinished speaker cannot consume the real end of their turn',async()=>{
   for (const [first, final, quiet, expected] of [
     ['L','R',false,'reply'], ['L','L',false,'listen'], ['L','R',true,'listen'], ['R','L',false,'reply']
   ]) {
-    const {overlap,sent}=harness({agentYield:true,answers:[first,final]});
+    const {overlap,sent}=harness({agentYield:true,confirmYield:true,answers:[first,final]});
     await overlap.observe('the same audio',quiet);
     overlap.close('the same audio');
     assert.equal(await overlap.decide('the same audio',new AbortController().signal),expected);

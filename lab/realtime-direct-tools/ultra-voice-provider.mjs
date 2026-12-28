@@ -823,7 +823,7 @@ export class UltraVoiceBridge {
 
   beginOverlap(position) {
     return createOverlap({chat:this.chat, position, ...overlapContext(this.history,position,this.room),
-      normalize:words, now:this.now,agentYield:this.request.agentYield===true,
+      normalize:words, now:this.now,agentYield:this.request.agentYield===true,confirmYield:Boolean(this.workspace),
       previewYield:id=>{
         if(this.agentFloor && this.input?.position===position && (this.earlyHold!==id || !this.request.pausedOnDevice?.()) &&
             this.request.previewYield?.(id))this.earlyHold=id;
