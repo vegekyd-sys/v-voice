@@ -7,6 +7,18 @@ import {LIVE_TRANSLATE, LiveTranscript, liveSettings} from './qwen-live-transcri
 
 export const QWEN_STREAMING = 'qwen-audio-3.1-asr-flash-streaming';
 
+// The realtime endpoint uses the same close code for unrelated refusals.
+// Preserve only a coarse category, never echo a reason or error identifier.
+function rejectionCategory(value) {
+  const code=String(value??'').slice(0,256);
+  if (/throttl|rate.?limit|quota|concurrent|too many requests/i.test(code)) return 'quota';
+  if (/auth|forbidden|access|api.?key|permission/i.test(code)) return 'auth';
+  if (/invalid|parameter|format|not found|unsupported/i.test(code)) return 'invalid';
+  if (/timeout|timed out/i.test(code)) return 'timeout';
+  if (/server|internal|unavailable|overload|busy/i.test(code)) return 'server';
+  return code?'rejected':'empty';
+}
+
 function endpoint(host, model) {
   // Only the Singapore Model Studio workspace endpoint may receive this key.
   if (typeof host !== 'string' || !/^ws-[a-z0-9-]{1,60}\.ap-southeast-1\.maas\.aliyuncs\.com$/.test(host))
@@ -149,7 +161,7 @@ export class QwenAsrStream {
         const transient=['ECONNRESET','EPIPE','EAI_AGAIN','ENETUNREACH','ETIMEDOUT'].includes(e?.code);
         this.fail('connection failed', transient, status ? 'http-'+status : transient ? 'transport' : 'socket');
       });
-      socket.on('close', code => {
+      socket.on('close', (code,reason) => {
         if (this.state === 'closed') return;
         if (this.state === 'opening') {
           // A peer may end even a successful upgrade cleanly before creating
@@ -157,7 +169,7 @@ export class QwenAsrStream {
           // codes are not transient. Never include the peer's reason text.
           const status=Number.isInteger(code) && code>=1000 && code<=1015 ? code : 'other';
           return this.fail('closed before setup',[1000,1001,1005,1006,1011,1012].includes(status),
-            (this.configured?'setup-ws-':'ws-')+status);
+            (this.configured?'setup-ws-':'ws-')+status+(status===1007?'-'+rejectionCategory(reason):''));
         }
         this.state = 'closed';
         this.live?.close();
@@ -223,13 +235,7 @@ export class QwenAsrStream {
 
   realtime(message,resolve) {
     const {type,session,response} = message;
-    if (type==='error') {
-      const code=String(message.error?.code??'');
-      const category=/throttl|rate.?limit|quota|concurrent/i.test(code)?'quota':
-        /server|internal|unavailable/i.test(code)?'server':
-        /auth|forbidden|access/i.test(code)?'auth':'rejected';
-      return this.fail('session rejected',false,category);
-    }
+    if (type==='error') return this.fail('session rejected',false,rejectionCategory(message.error?.code??'rejected'));
     if (type==='session.finished') {
       if (this.state==='running' && this.live.sentBytes && this.onRemoteEnd) {
         // A clean provider end is not a protocol error. Keep only unsent

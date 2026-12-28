@@ -341,7 +341,7 @@ test('a D call retries one lost opening link on the same model, never a rejectio
 });
 
 test('only a transport close before session creation gets a second link, never policy, overload or hangup',async t=>{
-  for (const code of [1000,1001,1005,1006,1011,1012,1002,1008,1013,4001]) {
+  for (const code of [1000,1001,1005,1006,1011,1012,1002,1007,1008,1013,4001]) {
     for (const configured of [false,true]) {
       const wires=[], events=[];
       const call=new LiveCall(callbacks=>{
@@ -352,7 +352,7 @@ test('only a transport close before session creation gets a second link, never p
       t.after(()=>call.close());
       const ready=call.connect();
       if (configured) wires[0].send('session.created',{session:{model:LIVE_TRANSLATE}});
-      wires[0].socket.emit('close',code,'PRIVATE-CLOSE-REASON');
+      wires[0].socket.emit('close',code,Buffer.from('Requests rate limit exceeded PRIVATE-CLOSE-REASON'));
       const retry=!configured && [1000,1001,1005,1006,1011,1012].includes(code);
       if (retry) {
         await Promise.resolve();
@@ -362,7 +362,7 @@ test('only a transport close before session creation gets a second link, never p
       } else await assert.rejects(ready,/closed before setup/);
       assert.equal(wires.length,retry?2:1);
       assert.equal(events[0].kind,retry?'opening-retry':'opening-failed');
-      assert.equal(events[0].category,(configured?'setup-ws-':'ws-')+(code>=4000?'other':code));
+      assert.equal(events[0].category,(configured?'setup-ws-':'ws-')+(code>=4000?'other':code===1007?'1007-quota':code));
       assert(!JSON.stringify(events).includes('PRIVATE'));
     }
   }
