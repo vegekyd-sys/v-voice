@@ -147,9 +147,16 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
       throw error;
     }
   }
+  function projectStatus() {
+    const last=[...tasks.values()].at(-1);
+    if (!last) return {ok:true,active:false,status:'none'};
+    return {ok:true,active:last.status==='running',status:last.status==='ok'?'completed':last.status,
+      ...(last.text && {summary:last.text.slice(0,280)}),...(last.error && {error:last.error})};
+  }
   return {
     labSession:sessionKey, openProject:projects.openProject,
-    labTools:new Set(['current_time','show_content','delegate_to_v','cancel_task','end_call',...reads]),
+    projectStatus,
+    labTools:new Set(['current_time','show_content','delegate_to_v','openclaw_agent_control','cancel_task','end_call',...reads]),
     get ready() {return client.ready;},
     stop() {client.stop();},
     async request(method,p={}) {
@@ -157,9 +164,9 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
       if (method==='tools.invoke') return lookup(p);
       if (method==='chat.history' && p.sessionKey===sessionKey) {
         // No lab transcripts or calls to the remote Gateway on the dial path.
-        const last=[...tasks.values()].at(-1);
-        const status=last?.status==='running'?'上一次电话委托还在后台处理。':
-          last?.status==='ok' && last.text ? '上一次电话的后台项目回执（历史资料）：'+last.text.slice(0,280) : '';
+        const last=projectStatus();
+        const status=last.active?'上一次电话委托还在后台处理。':
+          last.summary ? '上一次电话的后台项目回执（历史资料）：'+last.summary : '';
         return {messages:status?[{role:'assistant',content:[{type:'text',text:status}]}]:[]};
       }
       if (method==='voice.product.task.start') return start(p);

@@ -1684,6 +1684,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         if(call.name==='delegate_to_v'&&s.cancelCleanupFailed)throw Error('上一任务退出尚未确认，先重试取消');
         if(call.name==='send_task_updates'){result=taskUpdatesResult(await s.delivery.subscribe(),{hasTask:Boolean(s.delivery.hasTask||s.backgroundCallId||s.backend.snapshot()),canDelegate:Boolean(s.toolNames?.has('delegate_to_v'))});}
         if(call.name==='openclaw_agent_control'){
+          if(s.gateway.projectStatus && call.args.mode!=='status')throw Error('本项目控制接口只支持读取任务状态');
           if(call.args.mode==='cancel'){
             if(!s.backend.snapshot())result={ok:false,active:false,reason:'no_active_run',message:'当前没有可取消的后台任务。'};
             else {const proof=await cancel(s);result={...proof,ok:proof.cancelled===true};}
@@ -1700,6 +1701,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
             result={ok:true,active:false,status:'completed',instruction:'这件事后台已经做完了，结果正在整理，马上就讲给来电者。只用一句很短的话说做好了、马上讲；不要重新查，不要重新交后台，不要说没派下去或还没开始。'};
             audit({type:'backend.status-answered',voiceSessionId:s.id,callId:call.callId,lines:0,step:false,finished:true});
           }
+          else if(s.gateway.projectStatus)result=s.gateway.projectStatus();
           else {
             if(call.args.use_current_location&&!s.location)throw Error('当前终端不支持定位');
             frameReady(s,call.args);
@@ -1993,6 +1995,15 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const hostCallControl=!s.unidentified&&Boolean(speakerRouting?.controlsEnding?.(s.id));
     const nativeShortcuts=new Set(['read','exec','process','memory_search','web_search','web_fetch']);
     const tools=sessionTools(s).filter(t=>!s.workspaceSocket||!['read','exec','process'].includes(t.name)).filter(tool=>!s.lessonGuest||LESSON_GUEST_TOOLS.has(tool.name)).filter(tool=>tool.name===LESSON_TOOL.name||tool.name===PLAY_LESSON_TOOL.name?true:s.publicVoice?PUBLIC_CALL_TOOLS.has(tool.name)&&(!PUBLIC_SEARCH_TOOLS.has(tool.name)||allowedTools.has(tool.name)):s.unidentified?['show_content','end_call'].includes(tool.name):!s.actorScoped||!nativeShortcuts.has(tool.name)||allowedTools.has(tool.name));
+    if(s.gateway.projectStatus){
+      const control=tools.findIndex(t=>t.name==='openclaw_agent_control');
+      if(control>=0){
+        const t=tools[control];
+        const {text}=t.parameters.properties;
+        tools[control]={...t,description:'查询本项目当前或最近一次电话委托的状态和回执，包含挂断后继续的任务。仅支持 status。',
+          parameters:{...t.parameters,properties:{mode:{type:'string',enum:['status']},text}}};
+      }
+    }
     // (A lesson looks things up only with a tool this caller was given.)
     s.toolNames=new Set(tools.map(tool=>tool.name));
     // The lite backend's lookups (lite-backend.mjs): read-only tools this caller was given, never for a guest. What the call

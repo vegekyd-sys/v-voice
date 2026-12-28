@@ -282,12 +282,17 @@ test('VLab advertises a narrow, typed intersection and shares a lease across con
 
 test('two simultaneous submissions share the original receipt and never race a second run',async t=>{
   const {sent,rpc,event,gateway}=await transport(t);
+  assert.ok(gateway.labTools.has('openclaw_agent_control'));
+  assert.deepEqual(gateway.projectStatus(),{ok:true,active:false,status:'none'});
   const first=rpc('start',request), again=rpc('start',request);
   await assert.rejects(rpc('start',{...request,callId:'second'}));
   const result=await first;
   assert.deepEqual(await again,result);
   assert.equal(sent.length,1);
+  assert.deepEqual(gateway.projectStatus(),{ok:true,active:true,status:'running'});
   await event(result.runId);
+  assert.equal(gateway.projectStatus().status,'completed');
+  assert.match(gateway.projectStatus().summary,/暂停/);
   const history=await gateway.request('chat.history',{sessionKey});
   assert.match(history.messages[0].content[0].text,/暂停/);
   assert.doesNotMatch(JSON.stringify(history),/\.draft-|widgets\//);
