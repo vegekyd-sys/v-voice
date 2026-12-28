@@ -2530,3 +2530,31 @@ test('playback hints: only a current voiced, non-echo, unequivocal decision can 
     assert.deepEqual(b.history,[]);
   }
 });
+
+test('D can change recognizers before ready, never on the standard phone or after hangup',async()=>{
+  for(const mode of ['workspace','ordinary','ended','rejected','backup-failed']){
+    const counts=[], gate=Promise.withResolvers();
+    const backup={connect:async()=>{counts.push('connect');if(mode==='backup-failed')throw Error('unavailable');},
+      append:()=>counts.push('audio'),close:()=>counts.push('closed')};
+    const primary={connect:()=>gate.promise,close:()=>counts.push('retire'),
+      fallbackOnQuota:()=>{counts.push('check');return mode==='rejected'?null:backup;}};
+    const chat=()=>{};chat.withWorkspace=()=>chat;
+    const bridge=new UltraVoiceBridge({tools:[],instructions:'test',inputSampleRate:16000,
+      onDiagnostic:e=>counts.push(e.kind),onReady:()=>counts.push('ready')},{
+        chat,workspace:mode==='ordinary'?null:{close(){}},speak(){},createAsr:()=>primary});
+    const ready=bridge.connect();
+    bridge.sendAudio(Buffer.alloc(640));
+    if (mode==='ended') bridge.close();
+    gate.reject(Error('quota'));
+    if(mode==='workspace'){
+      await ready;bridge.sendAudio(Buffer.alloc(640));
+      assert.deepEqual(counts,['check','retire','connect','quota-fallback-volc','ready','audio']);
+    }else{
+      await assert.rejects(ready);
+      assert(!counts.includes('ready'));
+      assert.equal(counts.includes('connect'),mode==='backup-failed');
+      assert(!counts.includes('audio'));
+    }
+    bridge.close();
+  }
+});

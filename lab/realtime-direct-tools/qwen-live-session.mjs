@@ -178,7 +178,9 @@ export class LiveCall {
       this.awaitingEnd=this.active.live.lastEnd;
     this.checkedAt=now;
     if (!this.quiet(PREPARE_MS)) return this.cancelNext();
-    if (!this.next) void this.prepare();
+    if (!this.next) {
+      if (!this.options.allowStandby || this.options.allowStandby()) void this.prepare();
+    }
     else if (this.next.state==='running') this.switchIfQuiet();
   }
 

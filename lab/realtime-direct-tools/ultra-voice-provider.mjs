@@ -871,7 +871,15 @@ export class UltraVoiceBridge {
       onWithdraw: () => this.withdrawRecognition(),
       onDiagnostic: event => this.request.onDiagnostic?.(event),
       onError: () => this.fail(Error('语音识别连接失败')), onClose: () => { if (!this.closed) this.fail(Error('语音识别连接已关闭')); }});
-    await this.asr.connect();
+    try { await this.asr.connect(); }
+    catch (error) {
+      const backup=!this.closed && this.workspace && this.asr.fallbackOnQuota?.(error);
+      if (!backup) throw error;
+      this.asr.close();
+      this.asr=backup;
+      await backup.connect();
+      if (!this.closed) this.request.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'quota-fallback-volc'});
+    }
     if (this.closed) { this.asr.close(); throw Error('通话已结束'); }
     this.ready = true;
     this.openSpeech?.warm({opening:true});

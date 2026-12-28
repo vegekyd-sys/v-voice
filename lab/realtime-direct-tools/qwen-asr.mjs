@@ -11,9 +11,9 @@ export const QWEN_STREAMING = 'qwen-audio-3.1-asr-flash-streaming';
 // Preserve only a coarse category, never echo a reason or error identifier.
 function rejectionCategory(value) {
   const code=String(value??'').slice(0,256);
-  if (/throttl|rate.?limit|quota|concurrent|too many requests/i.test(code)) return 'quota';
   if (/auth|forbidden|access|api.?key|permission/i.test(code)) return 'auth';
   if (/invalid|parameter|format|not found|unsupported/i.test(code)) return 'invalid';
+  if (/throttl|rate.?limit|quota|concurrent|too many requests/i.test(code)) return 'quota';
   if (/timeout|timed out/i.test(code)) return 'timeout';
   if (/server|internal|unavailable|overload|busy/i.test(code)) return 'server';
   return code?'rejected':'empty';
@@ -43,23 +43,45 @@ export async function ultraAsrFromEnv(env) {
     const context=live && env.VOICE_ULTRA_CONTEXTUAL_LISTENING==='1';
     const guard=context && env.VOICE_ULTRA_GUARD_ENROLLMENT==='1';
     const mix=context && env.VOICE_ULTRA_PRESERVE_MIX==='1';
-    let wrap;
+    // Only D can opt in. The shared international endpoint admits ten opens
+    // per minute. Reserve at least half of those for real dials by skipping
+    // optional standbys after five recent D opens. Never delay a microphone.
+    const lab=env.VOICE_LAB_ASR_QUOTA_FALLBACK==='volc' && /^voice-d-[a-z0-9-]+$/.test(env.VOICE_LAB_NAME??'');
+    const opened=[];
+    const allowStandby=()=>{
+      while (opened.length && Date.now()-opened[0]>=60000) opened.shift();
+      return opened.length<5;
+    };
+    let wrap, fresh;
     if (live && env.VOICE_ULTRA_WORD_TIMING==='volc' && env.VOLCENGINE_ASR_API_KEY) {
       try {
         const {withTiming}=await import('./ultra-timing82.mjs');
         const {VolcAsrStream}=await import('../volc-speaker/volc-asr.mjs');
         const secondary=opts=>new VolcAsrStream({...opts,apiKey:env.VOLCENGINE_ASR_API_KEY});
         wrap=(primary,options,stats)=>withTiming({primary,secondary,options,stats});
+        if (lab) fresh=secondary;
       } catch { /* Do not make access to the main recognizer conditional on the witness. */ }
     }
     return {...(wrap?{timing:true}:{}),...(guard && mix && {pairedVoiceProbe:true}),createAsr:options => {
+      const candidate=Boolean(fresh && options.retryOpening && options.speechEvidence);
       const primary=handlers=>{
-        const create=callbacks=>new QwenAsrStream({...handlers, ...callbacks, model, host, apiKey, estimateLanguage});
-        return live && handlers.speechEvidence ? new LiveCall(create,handlers) : create();
+        const create=callbacks=>{
+          if (candidate) {
+            opened.push(Date.now());
+            if (opened.length>5) opened.shift();
+          }
+          return new QwenAsrStream({...handlers, ...callbacks, model, host, apiKey, estimateLanguage});
+        };
+        return live && handlers.speechEvidence ? new LiveCall(create,candidate?{...handlers,allowStandby}:handlers) : create();
       };
       if (!live || !options.speechEvidence) return primary(options);
       const stats=wrap && {};
       const asr=wrap ? wrap(primary,options,stats) : primary(options);
+      // A fresh full recognizer, never the word-timing witness. The bridge
+      // can only ask at dial time, before it accepts any microphone audio.
+      if (candidate) asr.fallbackOnQuota=error=>
+        ['quota','http-429','ws-1007-quota','setup-ws-1007-quota'].includes(error?.openingCategory)
+          ? fresh(options) : null;
       if (wrap) asr.timingStats=stats;
       if (context) asr.contextualListening=true;
       if (mix) asr.preserveMix=true;

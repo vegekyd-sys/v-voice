@@ -1151,3 +1151,44 @@ test('remote finish does not retain input across camera ownership or hangup',asy
     }
   }
 });
+
+test('D limits optional rotations across calls and offers a fresh Volc recognizer only on confirmed quota',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'voice-quota-'));
+  t.after(()=>rm(dir,{force:true,recursive:true}));
+  const path=join(dir,'fixture');
+  await writeFile(path,JSON.stringify(workspace));
+  const env={VOICE_ULTRA_ASR:LIVE_TRANSLATE,VOICE_QWEN_ASR_CONFIG:path,VOICE_ULTRA_WORD_TIMING:'volc',
+    VOLCENGINE_ASR_API_KEY:workspace.apiKey,VOICE_LAB_NAME:'voice-d-test',VOICE_LAB_ASR_QUOTA_FALLBACK:'volc'};
+  const options={speechEvidence:{},retryOpening:true,speakerInfo:true};
+  for(const disabled of [{VOICE_LAB_NAME:''},{VOICE_LAB_ASR_QUOTA_FALLBACK:''},{VOICE_ULTRA_WORD_TIMING:''},{VOLCENGINE_ASR_API_KEY:''}]) {
+    const asr=(await ultraAsrFromEnv({...env,...disabled})).createAsr(options);
+    assert.equal(asr.fallbackOnQuota,undefined);asr.close();
+  }
+  const factory=await ultraAsrFromEnv(env);
+  const ordinary=factory.createAsr({...options,retryOpening:false});
+  assert.equal(ordinary.fallbackOnQuota,undefined);ordinary.close();
+  for (let i=1;i<=6;i++){
+    const asr=factory.createAsr(options);
+    assert.equal(asr.options.allowStandby(),i<5);
+    for(const openingCategory of ['http-401','auth','ws-1007-auth','setup-ws-1007-invalid','socket','server','rejected'])
+      assert.equal(asr.fallbackOnQuota({openingCategory}),null);
+    for(const openingCategory of ['quota','http-429','setup-ws-1007-quota','ws-1007-quota']){
+      const secondary=asr.fallbackOnQuota({openingCategory});
+      assert.equal(secondary.nonstream,true);assert.equal(secondary.speakerInfo,true);
+      secondary.close();
+    }
+    asr.close();
+  }
+});
+
+test('skipping a standby keeps the microphone on the live recognizer without losing speech',async t=>{
+  const {call,sockets,push,phrase,checkAudio}=await liveCall(t);
+  call.options.allowStandby=()=>false;
+  push(5000,true);phrase(sockets[0]);push(7000);push(5000);
+  assert.equal(sockets.length,1);
+  checkAudio();
+  call.options.allowStandby=()=>true;
+  push(40);
+  assert.equal(sockets.length,2);
+  await sockets[1].start();checkAudio();
+});

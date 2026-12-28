@@ -161,7 +161,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         return enqueue({...owner,type:event.type,...safe});
       }
       if(event.stage==='ultra-asr-qwen'){
-        if(owner.provider!=='ultra'||!['started','usage','opening-retry','opening-failed','renewed','renewal-failed','drain-failed'].includes(event.kind))return false;
+        if(owner.provider!=='ultra'||!['started','usage','opening-retry','opening-failed','quota-fallback-volc','renewed','renewal-failed','drain-failed'].includes(event.kind))return false;
         const safe={stage:event.stage,kind:event.kind};
         if(['opening-retry','opening-failed','renewal-failed'].includes(event.kind) &&
           typeof event.category==='string' && /^(?:http-[45]\d\d|(?:setup-)?ws-(?:100\d|101[0-5]|other)|transport|socket|(?:(?:setup-)?ws-1007-)?(?:auth|quota|server|invalid|timeout|rejected|empty)|setup-timeout|unexpected-(?:session|model|task-end)|invalid-result|send-failed)$/.test(event.category))

@@ -28,6 +28,7 @@
 - 仅在专用 VLab 实例用独立 Voice 服务和私有入口。按 `vlab-dev/lab/README.md` 取得集成租约后创建项目。核对 `makaron` 实际工作区和 Gateway 进程所见的挂载一致。项目使用专属有限容量文件系统，禁止设备和提权，设置共享组与默认 ACL。不要改动上层目录权限。
 - 从同一提交生成 Voice 包和 `scripts/candidate/` 下的实验启动文件。后者不加入常规 Voice 发行包。用 `start-workspace.py --vlab-owner <租约所有者>` 启动独立沙箱。挂载单个项目，单独只读绑定 `widgets/`。沙箱没有网络、产品密钥和上层账户文件。
 - Web 用户只需能访问沙箱套接字和发布目录。将同一个 `widgets/` 挂到 `/run/<候选名称>-web/widgets`，用独立状态目录、讲解目录和服务凭据，运行 `start-vlab.mjs`。设置 `VOICE_LAB_NAME` 及匹配的 `VOICE_LAB_SESSION`，只允许 `agent:makaron:explicit:vlab-dev-<候选名称>-<后缀>`。入口和工作区都由服务端指定。
+- 共享识别额度时，D 可显式配置 `VOICE_LAB_ASR_QUOTA_FALLBACK=volc`，需要已有火山时间戳服务。参照[实时识别连接配额](https://www.alibabacloud.com/help/en/model-studio/rate-limit)，D 在一分钟内已建立或尝试五条连接后暂缓可选的备用连接，当前通话继续。仅在首次接通前收到明确限流时，关闭原连接并使用独立火山识别流，记录 `quota-fallback-volc`。不重放音频，不把该通计入千问速度对照。
 - 实验适配器使用 VLab 本机 Gateway 的 `chat.send` 且 `deliver=false`，只接收本项目任务，拒绝任意工具转发。后台仍使用 VLab 自身的 Agent 权限。不要把电话 Bash 的隔离范围当作后台权限范围。
 - `vlab-lease.py` 是 VLab 专用的本机租约服务。使用独立运行目录、独立所有者和受限套接字，按后台任务申请与释放租约。集成环境忙时拒绝新委托。普通语音和项目内编辑不占共享 Gateway 的集成租约。
 - 停止前确认没有通话和后台任务，依次停止专属 Web、临时隧道、沙箱与租约服务，再卸载项目并保留镜像。不要重启共享 Gateway。实验用的会话与租约适配器不能直接用于线上。
