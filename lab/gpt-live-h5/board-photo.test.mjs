@@ -631,3 +631,43 @@ test('page one is ready before the second search batch; an interruption does not
   const {spokenProgress} = await import('./board-scene.mjs');
   assert.deepEqual(spokenProgress(director.scene('a'),'谢谢，接下来聊别的。',8).ahead,[]);
 });
+
+test('a verified lab page can complete a cached or in-flight prefetch miss with one authorized search', async () => {
+  for (const concurrent of [true,false]) {
+    const query='黑枕黄鹂';
+    let asked=0, wikipedia=0;
+    const finder=createPhotoFinder({lookup,languages:['zh'],fetchImpl:async url=>{
+      if (url.includes('api.php')) { wikipedia++; return json(pages({title:query})); }
+      if (url==='https://birds.example/page') return html('<title>黑枕黄鹂</title><img alt="黑枕黄鹂" src="/bird.jpg">');
+      if (url==='https://birds.example/bird.jpg') return image(distinct());
+      throw Error('unexpected');
+    }});
+    const search=async term=>{asked++; assert.equal(term,query);return {results:[{url:'https://birds.example/page'}]};};
+    const pending=finder.find(query);
+    if (!concurrent) {
+      assert.equal(await pending,null);
+      assert.equal(await finder.find(query,{search}),null);
+      assert.equal(await finder.find(query,{search,completePrefetch:true,signal:AbortSignal.abort()}),null);
+    }
+    assert.equal(asked,0);
+    const lookupPage=()=>finder.find(query,{search,completePrefetch:true});
+    const [none,a,b]=await Promise.all([pending,lookupPage(),lookupPage()]);
+    assert.equal(none,null);
+    assert.equal(a?.host,'birds.example');
+    assert.equal(a,b);
+    assert.equal(await lookupPage(),a);
+    assert.equal(asked,1);
+    assert.equal(wikipedia,1);
+  }
+});
+
+test('a complete miss or an encyclopedia success never repeats a web search', async () => {
+  for (const found of [false,true]) {
+    let asked=0;
+    const finder=createPhotoFinder({lookup,languages:['zh'],fetchImpl:async url=>url===thumb?image():json(pages({title:'黄河',...(found&&{thumbnail:{source:thumb}})}))});
+    const search=async ()=>{asked++;return {results:[]};};
+    await finder.find('黄河');
+    for (let i=0;i<3;i++) assert.equal(Boolean(await finder.find('黄河',{search,completePrefetch:true})),found);
+    assert.equal(asked,found?0:1);
+  }
+});
