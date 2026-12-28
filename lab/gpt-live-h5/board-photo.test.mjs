@@ -671,3 +671,20 @@ test('a complete miss or an encyclopedia success never repeats a web search', as
     assert.equal(asked,found?0:1);
   }
 });
+
+test('a lab page may use the exact on-screen subject, never another label or a guessed keyword',async()=>{
+  const query='候鸟展馆 建筑 外观';
+  for(const subject of ['候鸟展馆','另一座建筑',query,undefined]){
+    const asked=[];
+    const finder=createPhotoFinder({lookup,languages:['zh'],fetchImpl:async url=>{
+      if(url===thumb)return image(distinct());
+      const title=new URL(url).searchParams.get('titles');
+      asked.push(title);
+      return json(pages({title,...(title==='候鸟展馆'?{thumbnail:{source:thumb}}:{})}));
+    }});
+    await finder.find(query);
+    const result=await finder.find(query,{completePrefetch:true,subject,search:async()=>({results:[]})});
+    assert.equal(Boolean(result),subject==='候鸟展馆');
+    assert.deepEqual(asked,subject==='候鸟展馆'?[query,subject]:[query]);
+  }
+});

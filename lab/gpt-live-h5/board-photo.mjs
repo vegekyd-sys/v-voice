@@ -435,7 +435,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     for (const attempt of tried) { const found = await attempt; if (found) return found; }
     return null;
   }
-  async function find(key, signal, searchNow, begin, webOnly) {
+  async function find(key, signal, searchNow, begin, prefetched, subject) {
     const started = now();
     await loadJudged();
     let value = await kept(key), failed = false, why = '';
@@ -446,12 +446,21 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     const encyclopedia = async () => { try { value = await wikipedia(key, signal); } catch { failed = true; } };
     const crowded = Boolean(braveKey) && bravePerSecond < 5 && braveQueue.length + (bravePumping ? 1 : 0) >= 2;
     if (crowded) { begin(); await encyclopedia(); }
-    if (!value && !webOnly) {
+    if (!value && !prefetched) {
       try { const got = await brave(key, signal, begin); value = got.value; if (!value) { why = got.why; if (got.transient) failed = true; } }
       catch (error) { failed = true; why = String(error?.message ?? error).slice(0, 80); }
     }
     begin();
-    if (!value && !crowded && !webOnly) await encyclopedia();
+    if (!value && !crowded && !prefetched) await encyclopedia();
+    // The board has a display name as well as a descriptive image query.
+    // Ask for an exact article only if the on-screen name is that query's
+    // subject. Never substitute a guess or a previously rejected picture.
+    if (!value && subject && key.startsWith(subject+' ') && subject.length>=2) {
+      try {
+        const named = await wikipedia(subject, signal);
+        if (named && !refused(key, named)) value = named;
+      } catch { failed = true; }
+    }
     // Scraping the pages V's search finds is the last resort of a service without an image search:
     // it is slow, and it is where site logos and unrelated pictures came from.
     if (!value && !braveKey) { try { value = await web(key, signal, searchNow); } catch { failed = true; } }
@@ -531,7 +540,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     /** The picture already held for a query (in memory or kept on disk), without looking for one: null when there is none. */
     async cached(query) { const key = clean(query); return key ? await held(key).catch(() => null) ?? null : null; },
     /** The picture for a query, or null when nothing suitable is found. */
-    async find(query, {signal, search: searchNow = search, completePrefetch = false} = {}) {
+    async find(query, {signal, search: searchNow = search, completePrefetch = false, subject} = {}) {
       const key = clean(query);
       if (!key) return null;
       // A speculative encyclopedia miss does not answer a later, authorized
@@ -544,8 +553,8 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
         if (!cache.get(key)?.partial) return flights.get(key) ?? null;
       }
       const hit = cache.get(key);
-      const webOnly = complete && hit?.partial && now() - hit.at < ttlMs;
-      if (webOnly) cache.delete(key);
+      const prefetched = complete && hit?.partial && now() - hit.at < ttlMs;
+      if (prefetched) cache.delete(key);
       else if (hit && now() - hit.at < ttlMs) return hit.value;
       if (pinned.has(key)) {
         if (!flights.has(key)) flights.set(key, (async () => {
@@ -565,7 +574,8 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
         const begin = () => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), timeoutMs); };
         begin.stop = () => clearTimeout(timer);
         signal?.addEventListener('abort', () => controller.abort(), {once: true});
-        flights.set(key, find(key, controller.signal, searchNow, begin, webOnly).catch(() => null).finally(() => { clearTimeout(timer); flights.delete(key); }));
+        const title = complete && subject ? clean(subject) : null;
+        flights.set(key, find(key, controller.signal, searchNow, begin, prefetched, title).catch(() => null).finally(() => { clearTimeout(timer); flights.delete(key); }));
       }
       return flights.get(key);
     },

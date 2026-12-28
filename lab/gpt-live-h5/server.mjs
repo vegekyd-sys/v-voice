@@ -1478,7 +1478,8 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const classroom = lessonRoutes && teach?.get?.(params.voiceSessionId)?.lesson;
         const found = classroom && Object.hasOwn(classroom.images ?? {},query)
           ? await lessonRoutes.picture(classroom,query) : await boardPhotos.find(query,{search,
-              completePrefetch:(active.gateway??gateway)?.labTools?.has('web_search')===true});
+              ...((active.gateway??gateway)?.labTools?.has('web_search') &&
+                {completePrefetch:true,subject:pictureName(pages,query)})});
         // 404: there is no such picture. 503: it could not be looked for just now (the image
         // search refused or timed out), so the page may ask again (11/20: a "show me more"
         // gallery lost pictures that were found the second time).
