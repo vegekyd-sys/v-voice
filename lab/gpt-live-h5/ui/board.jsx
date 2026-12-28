@@ -215,6 +215,10 @@ function Figure({value, on}) {
   return whole ? shown : em(value);
 }
 const sameTitle = (a, b) => Boolean(a && b && String(a).replace(/\s/gu, '') === String(b).replace(/\s/gu, ''));
+// A side question can retitle the *same* scene, even without a new serial.
+// Keep the original lesson heading when embedded, or the program's own
+// title when it was the first thing on a blank sheet.
+const sheetHeading = (scene, app) => app ? (!app.fromBlank && app.page?.title) || app.title : scene.title;
 const Heading = ({block}) => block.h ? <h3 className="board-h">{block.h}</h3> : null;
 
 function List({block, view, ordered}) {
@@ -1513,7 +1517,7 @@ function Sheet({scene, app, visible, spoken, loadPhoto, enlarge, caption = '', w
         data-side={blocks.some(block => SMALL.has(block.t) && block !== hero) && blocks.some(block => !SMALL.has(block.t) || block === hero) || undefined} data-lead={hero || modelled ? 'true' : undefined} data-cue={scene.cue || undefined}>
         {/* Nothing drawn yet: V's words, so the page is not empty while the picture is on its way. */}
         {/* (Not where the picture follows cues the model wrote: there it decides what shows first.) */}
-        {app && <BoardGuard retry={app.serial}><BoardApp app={app} visible={visible} titled={scene.title && !sameTitle(scene.title, app.title)} /></BoardGuard>}
+        {app && <BoardGuard retry={app.serial}><BoardApp app={app} visible={visible} titled={!sameTitle(sheetHeading(scene, app), app.title)} /></BoardGuard>}
         {app && blocks.length > 1 && <div className="board-widget-history">讲解记录</div>}
         {!app && !blocks.length && caption && !scene.cue && <p className="board-caption">{caption}</p>}
         {rows.map(row => row.length > 1
@@ -1686,7 +1690,7 @@ function Canvas({scene, app, hidden, tv, recordings = [], liveMedia, liveId, liv
   },[page.serial,scene.rev,works?.photos,works?.assets,liveId]);
   // A page that goes further into something on an earlier page is titled with where it came from.
   const parent = page.from ? pages.find(item => `z${item.serial}` === page.from) : null;
-  const title = page.title || (page === appPage && app.title);
+  const title = sheetHeading(page, page === appPage ? app : null);
   return (
     <section className="board" style={hidden ? {display:"none"} : undefined} data-tv-board={tv || undefined} data-pages={pages.length} aria-label={title ? `画面：${title}` : '画面'}>
       <header className="board-top">
