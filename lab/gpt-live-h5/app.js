@@ -69,6 +69,12 @@ if (document.querySelector) mountCallUi(document, view, {
       return response.ok && call === active && (await response.json()).direct === true;
     },
     cameraOwner: () => call?.voiceSessionId,
+    watchShutter: (owner, notify) => {
+      const active = call;
+      if (!active?.directVision || active.voiceSessionId !== owner) return;
+      active.onShutter = notify;
+      return () => { if (active.onShutter === notify) active.onShutter = null; };
+    },
     // The camera stopped sharing (camera.jsx): said at once, not left to be found from the frames stopping.
     cameraOff: owner => { const active = call; if (active?.directVision && active.voiceSessionId === owner) void api('camera-off', {voiceSessionId: owner}).catch(() => {}); },
     // 主动说话 while the camera is shared (camera.jsx): the setting the call now has, or null.
@@ -94,7 +100,12 @@ if (document.querySelector) mountCallUi(document, view, {
         url.searchParams.set('call', active.voiceSessionId);
         if (active.directVision) {
           url.searchParams.set('still','1');
-          if (!question) url.searchParams.set('attachment','1');
+          if (!question) {
+            url.searchParams.set('attachment','1');
+            // Capture source is a UI hint, not a permission. Retries with ambiguous blobs remain uploads.
+            if(file instanceof File)url.searchParams.set('captureSource','album');
+            else if(file?.fromViewfinder===true)url.searchParams.set('captureSource','shutter');
+          }
         }
         const response = await fetch(url, {method: 'POST', body: photo, headers: {'content-type': photo.type}});
         const receipt = await response.json();
@@ -1318,6 +1329,14 @@ async function startCall(options = {}) {
             else if(active.preview && active.preview.id===value.id && typeof value.text==='string'){
               active.preview.show(value.text);
               active.preview=null;
+            }
+            return;
+          }
+          if (value.type === 'camera.captured') {
+            if (value.voiceSessionId === active.voiceSessionId && Number.isSafeInteger(value.turn) &&
+                value.turn > (active.lastShutterTurn ?? 0)) {
+              active.lastShutterTurn = value.turn;
+              if (!document.hidden) active.onShutter?.(value.turn);
             }
             return;
           }

@@ -987,6 +987,13 @@ export class UltraVoiceBridge {
       u.additions?.source==='livetranslate' && u.additions.parallel===true);
     const after=parallel ? -1 : this.finalEnd;
     const packet=this.asrClock?.restore(raw,after) ?? raw;
+    if (this.held && !this.closed && this.request.onHeldFinal) {
+      for (const u of packet) {
+        if (u.definite!==true || !(u.end_time>this.finalEnd) || !Number.isFinite(u.start_time)) continue;
+        this.request.onHeldFinal({micAt:this.evidence?.at(),text:clean(u.text),start:u.start_time,end:u.end_time,
+          voice:this.voiced(u.start_time,u.end_time,true)?.voice});
+      }
+    }
     if (this.closed || this.held) { this.finalEnd = Math.max(this.finalEnd, ...packet.filter(u => u.definite === true && Number.isFinite(u.end_time)).map(u => u.end_time)); return; }
     const fresh=this.room?.remaining(packet,after,words) ?? packet;
     this.acceptUtterances(this.room?.assemble(fresh,after,

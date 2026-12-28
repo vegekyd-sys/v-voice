@@ -1,3 +1,4 @@
+import {mediaTrace} from '../../lib/voice-media-trace.mjs';
 import {mkdir,open} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import path from 'node:path';
@@ -332,6 +333,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // The call's camera picture lent to a tool (live-frame.mjs): which use, how old the frame was. Never the picture or its address.
     if(event.type==='call.live-frame'&&['create','delegate','lesson'].includes(event.use)&&Number.isFinite(event.ageMs))return enqueue({...owner,type:event.type,use:event.use,ageMs:Math.max(0,Math.round(event.ageMs)),still:event.still===true,sharp:event.sharp===true,...(Number.isInteger(event.bytes)?{bytes:event.bytes}:{})});
     // (Refused before submitting: the material check found the thing named missing, or the board found a reference wrong.)
+    if(event.type==='tool.media-cli'&&['attempt','spawned','superseded'].includes(event.phase)&&typeof event.callId==='string')
+      return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase,trace:mediaTrace(event.trace)});
     if(event.type==='tool.media-cli'&&['missing-material','refused'].includes(event.phase)&&typeof event.callId==='string')return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase});
     // (How long making and storing a picture took, its size and format, and how long the page took to
     // acknowledge it: numbers and one short word, never a path or an address.)
@@ -339,7 +342,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       const ms=value=>Number.isFinite(value)&&value>=0?Math.round(value):undefined;
       const timings=event.phase==='result'?{generateMs:ms(event.generateMs),storeMs:ms(event.storeMs),bytes:ms(event.bytes),format:/^[a-z]{2,5}$/u.test(event.format??'')?event.format:undefined}:{};
       return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase,
-        ...(event.phase==='result'?{ok:event.ok===true,exitCode:Number.isInteger(event.exitCode)?event.exitCode:null,...Object.fromEntries(Object.entries(timings).filter(([,value])=>value!==undefined))}:{}),
+        ...(event.phase==='result'?{...(event.trace?{trace:mediaTrace(event.trace)}:{}),ok:event.ok===true,exitCode:Number.isInteger(event.exitCode)?event.exitCode:null,...Object.fromEntries(Object.entries(timings).filter(([,value])=>value!==undefined))}:{}),
         ...(event.phase==='published'?{shown:event.shown===true,ackMs:ms(event.ackMs)??null}:{})});
     }
     // Task narration: which kind of line and the verified counts behind it. The

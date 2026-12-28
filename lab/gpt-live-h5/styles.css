@@ -2488,6 +2488,27 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .photo-camera[data-ready="false"]::before { opacity:1; animation:camera-glass 2.4s ease-in-out infinite; }
 @keyframes camera-glass { from { background-position:130% 0,0 0,0 0,0 0; } to { background-position:-30% 0,0 0,0 0,0 0; } }
 @media (prefers-reduced-motion: reduce) { .photo-camera::before { animation:none; } .photo-camera :is(canvas,img) { transition:none; } }
+/* Shutter: local to the lens; the controls and the result remain interactive. */
+.shot-cue, .shot-cue::before, .shot-corners { position:absolute; inset:0; pointer-events:none; }
+.shot-cue::before { content:""; background:radial-gradient(ellipse at center,#fffafa99,#fff); opacity:0;
+  animation:shot-light 235ms ease-out; }
+.shot-corners { inset:10% 7% 6%; color:#fff; filter:drop-shadow(0 1px 3px #26143255); animation:shot-focus 540ms ease-out both; }
+.shot-corners i { position:absolute; width:8%; aspect-ratio:1; border:solid; border-width:2px 0 0 2px; border-radius:9px 0 0; }
+.shot-corners i:nth-child(2) { right:0; transform:rotate(90deg); }
+.shot-corners i:nth-child(3) { bottom:0; right:0; transform:rotate(180deg); }
+.shot-corners i:nth-child(4) { bottom:0; left:0; transform:rotate(270deg); }
+.shot-stamp { position:absolute; top:16px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:6px;
+  white-space:nowrap; padding:7px 13px; font-size:13px; font-weight:600; line-height:18px; letter-spacing:.04em;
+  color:white; background:rgba(34,26,44,.82); border:1px solid #ffffff42; border-radius:99px;
+  box-shadow:0 3px 12px #1d112722; animation:shot-stamp 1150ms ease-out both; }
+@keyframes shot-light { 0% {opacity:0} 16% {opacity:.78} 100% {opacity:0} }
+@keyframes shot-focus { 0% {transform:scale(1.11);opacity:0} 28%,55% {transform:scale(1);opacity:1} 100% {transform:scale(.99);opacity:0} }
+@keyframes shot-stamp { 0%,6% {opacity:0;transform:translate(-50%,-4px) scale(.93)} 20%,80% {opacity:1;transform:translate(-50%,0)} 100% {opacity:0;transform:translate(-50%,-3px)} }
+@container (max-width:210px) { .shot-stamp { top:auto; bottom:12px; left:10px; padding:4px 8px; font-size:12px; transform:none; animation:none; } }
+@media (prefers-reduced-motion: reduce) {
+  .shot-cue::before, .shot-corners { display:none; animation:none; }
+  .shot-stamp { animation:none; }
+}
 .camera-top,.camera-actions { position:absolute; left:16px; right:16px; display:flex; align-items:center; gap:12px; }
 .camera-top { top:14px; }
 .camera-actions { bottom:18px; justify-content:center; flex-direction:column; gap:10px; }

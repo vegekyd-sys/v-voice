@@ -1,9 +1,11 @@
+import {videoReceipt,alternateFinal,videoAlbum,decideVideo,writeVideoPortrait} from './video-portrait.mjs';
+import {photoEdit,planPortrait} from './photo-edit.mjs';
 import {createMicDecoder,createOpusDownlink} from './opus-downlink.mjs';
 import {createUplinkLag} from './uplink-lag.mjs';
 import {IMPROV_TOOL,improvArguments} from './improv-live.mjs';
 import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
 import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,visualImages,SHORT_CALL_EXEC_ROUTE,withShortPrompt,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
-import {ASSET_POLICY,ASSET_CONTEXT_EMPTY,asksOnlyToFind} from '../gpt-live-h5/board-assets.mjs';
+import {SELF_IMAGE,ASSET_POLICY,ASSET_CONTEXT_EMPTY,asksOnlyToFind} from '../gpt-live-h5/board-assets.mjs';
 import {mediaAccountScope} from './media-accounts.mjs';
 import {mediaArgv,cameraEdit} from './media-cli.mjs';
 import {scriptOf,withScript} from './media-script.mjs';
@@ -457,6 +459,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const fact=await assets.finish(s.id,assetId,output),next=sessions.get(assets.heir?.(s.id)??s.id);
     if(fact&&(!next||next===s||!current(next))&&s.hungUp)return sendMediaToChat(s,output,callId,'after-call');
     if(!fact||!next||next===s||!current(next))return;
+    const portrait=assets.get?.(next.id,assetId)?.portrait;
+    if(portrait&&portrait!==assets.focus?.(next.id))return;
     audit({type:'tool.media-cli',voiceSessionId:next.id,callId,phase:'carried',ok:true});
     void sendMediaToChat(next,output,callId,'to-chat').catch(()=>{});
     void publishContent(next,callId,fact.kind==='image'?`![生成图片](${output.media.url})`:`[生成视频](${output.media.url})`).catch(()=>{});
@@ -501,7 +505,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     }
     s.resumedTail=null;
     s.closePromise=(async()=>{
-      s.closed=true;s.listening?.close();floor.close(s);frames.clear(id);for(const lent of s.lentFrames??[])lent.revoke?.();s.lentFrames?.clear();s.downlink?.close();if(s.uplinkLag)audit({type:'call.uplink-lag',voiceSessionId:id,phase:'summary',...s.uplinkLag.summary()});s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
+      s.closed=true;releaseVideo(s);s.listening?.close();floor.close(s);frames.clear(id);for(const lent of s.lentFrames??[])lent.revoke?.();s.lentFrames?.clear();s.downlink?.close();if(s.uplinkLag)audit({type:'call.uplink-lag',voiceSessionId:id,phase:'summary',...s.uplinkLag.summary()});s.closeDeviceChannel?.();s.closeAssets?.();s.preconnect?.close();s.preconnect=null;
       await s.replyDelivery?.close();
       for(const finish of [...s.contentWaiters.values()])finish(false);
       s.delivery?.close();
@@ -591,8 +595,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   // Where a handed-on task's result is sent, for the page to say under the task ('group' | 'direct'); none without a target.
   const resultsIn=s=>s.replyTarget&&!s.unidentified&&!s.publicVoice&&traitsOf(s).callHandoff?(/^agent:[^:]+:feishu:group:/u.test(s.sessionKey??'')?'group':/^agent:[^:]+:feishu:(?:direct|dm):/u.test(s.sessionKey??'')?'direct':null):null;
   // Lends the call's current picture to one tool call. Only the address leaves the service; it is revoked when the call ends.
-  const lendLiveFrame=async(s,use,{lapsed=false}={})=>{
-    const frame=s.frameUse&&(lapsed?frames.recent(s.id):frames.latest(s.id));if(!frame)return null;
+  const lendLiveFrame=async(s,use,{lapsed=false,pinned=null}={})=>{
+    const frame=s.frameUse&&(pinned??(lapsed?frames.recent(s.id):frames.latest(s.id)));if(!frame)return null;
     const lent=await frameLender?.({bytes:frame.bytes,type:frame.type,voiceSessionId:s.id});
     if(!lent?.url)return null;
     if(!current(s)){lent.revoke?.();return null;}
@@ -615,10 +619,50 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   // speaks. It is recorded as their words at once; a picture still being looked at is waited for (briefly),
   // so V knows what is in it before the question about it; then the model is given the message the way it
   // takes one (`typedInput`): as text, or said aloud as the caller's own turn.
+  // Freeze just the exposure seen at this utterance. Never re-read board focus after an async judge.
+  const exposures=new WeakMap();
+  const exposure=s=>{
+    const focus=shelfFor(s)?assets.focus?.(s.id):null;
+    return {shot:shelfFor(s)?assets.shot?.(s.id):null,
+      focus:focus?.source.id==='camera'&&!focus.source.albumId?null:focus,
+      frame:s.frameUse?.create?frames.latest(s.id):null,epoch:s.photoEpoch??0};
+  };
+  const releaseVideo=s=>{
+    s.recoveredVideo=null;
+    s.speakingFrame=null;
+    s.videoGate?.resolve(null);s.videoGate=null;
+    s.photoJudge?.abort();
+    assets?.clearCamera?.(s.id);
+    s.videoAlbum?.clear();
+    exposures.delete(s.latestUserTurn);
+  };
+  const pinSpeech=s=>{
+    if(!s.frameUse?.create||!traitsOf(s).portraitPlanner)return;
+    const frame=frames.latest(s.id);
+    if(frame&&!frame.still){
+      if(!s.speakingFrame||Date.now()-s.speakingFrame.at>=20000)
+        s.speakingFrame={frame,epoch:s.photoEpoch??0,at:Date.now()};
+      s.videoGate??=Promise.withResolvers();
+    }
+  };
+  const rememberTurn=(s,data,spoken=false)=>{
+    exposures.delete(s.latestUserTurn);
+    const turn=Object.freeze(data);
+    const captured=exposure(s);
+    const held=s.speakingFrame;
+    s.speakingFrame=null;
+    if(spoken&&held&&held.epoch===captured.epoch&&Date.now()-held.at<20000&&!captured.frame?.still)
+      captured.frame=held.frame;
+    captured.turn=s.photoTurn=(s.photoTurn??0)+1;
+    captured.speaker=s.seeing?'seedrealtime':traitsOf(s).portraitPlanner?'ultra':'other';
+    exposures.set(turn,captured);
+    s.videoGate?.resolve(turn);s.videoGate=null;
+    return turn;
+  };
   const deliverTyped=async(s,text)=>{
     const speech=voiceTraits(s).typedInput==='speech';
     if(speech&&(!typedSpeech||typeof s.bridge.sendTypedSpeech!=='function'))return {ok:false,error:'这个模型现在收不到打字，请直接说。'};
-    s.latestUserTurn=Object.freeze({text,receivedAt:new Date().toISOString()});
+    s.latestUserTurn=rememberTurn(s,{text,receivedAt:new Date().toISOString()});
     s.callerTyped(text);
     // (Said aloud while the bridge readies the model's turn for it. The voice is made while a picture sent with the
     // question is still being looked at, not after: the two were a second or two each, one after the other.)
@@ -966,6 +1010,47 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       audit({type:'transcript',voiceSessionId:s.id,role:'assistant',text:clip.text,final:true,source:'tool-progress'});
       deliverAudio(clip.pcm,{source:clip.source,sha256:clip.sha256});s.downlink.after(undefined,()=>emit(s,{type:'audio.done'}));return true;
     };
+    const photoJobs=new Map(),portraitTurns=new WeakSet();
+    const portraitChat=()=>s.iphone?.ultraStandard&&ultra.iphoneChat?ultra.iphoneChat:ultra?.chat;
+    // The seeing voice can speak without invoking anything, invent a process ID, or
+    // delegate to another agent that cannot see the frame. Ultra decides on the
+    // caller's admitted final words, not on a camera tick or on the assistant's draft.
+    // An ephemeral acknowledgement of the selected live exposure, not of the
+    // render. Never replay it with task progress, or put the frame on the wire.
+    const shutter=(token,frame)=>{
+      const cap=exposures.get(token);
+      if(!cap||cap.flashed||!frame?.bytes?.length||frame.still||Date.now()-frame.at>30000||
+        cap.epoch!==(s.photoEpoch??0)||s.latestUserTurn!==token||s.ending||!s.frameUse?.create||!current(s))return;
+      cap.flashed=true;
+      emit(s,{type:'camera.captured',turn:cap.turn});
+    };
+    const observeVideoRequest=(turn,verdict)=>{
+      const cap=exposures.get(turn);
+      s.photoJudge?.abort();
+      if(!cap?.frame||cap.frame.still||!traitsOf(s).portraitPlanner||!s.visualTool||!portraitChat()||
+        !assets?.canLook||!shelfFor(s)||s.unidentified||s.goal||s.speakerRouting||s.ending||
+        mediaStatusQuestion(turn.text))return;
+      const album=s.videoAlbum??=videoAlbum();
+      const controller=s.photoJudge=new AbortController();
+      const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(25000)]);
+      cap.signal=signal;
+      cap.decision=verdict?Promise.resolve(verdict):decideVideo({chat:portraitChat(),request:turn.text,album,prior:cap.focus?.source?.albumId,
+        signal:AbortSignal.any([signal,AbortSignal.timeout(5500)])}).catch(()=>({mode:'unknown'}));
+      void cap.decision.then(d=>{
+        if(!['latest','continue','previous'].includes(d.mode)||signal.aborted)return;
+        s.latestVideoRequest=cap.turn;
+        // Only now is the speech-start pin a requested photograph. Waiting for
+        // scene analysis, prompt writing or image generation would feel late.
+        if(d.mode==='latest')shutter(turn,cap.frame);
+        // Prefer the provider's tool. When it merely promises an edit, use the
+        // same permission-checked path once, never a second paid request.
+        setTimeout(()=>{
+          if(!current(s)||s.latestUserTurn!==turn||signal.aborted||cap.claimed||s.userSpeaking||s.ending||
+            s.goal||cap.epoch!==(s.photoEpoch??0)||!s.seeing||!s.frameUse?.create)return;
+          void onToolCall({callId:'video-'+randomUUID(),name:CREATE_VISUAL_TOOL.name,args:{},hostStarted:'video-intent'}).catch(()=>{});
+        },1250).unref?.();
+      });
+    };
     const invoke=async(name,args,callId,signal)=>{
       if(signal.aborted||!current(s))throw Error('本次任务已取消');
       if(!allowedTools.has(name))throw Error('OpenClaw 未开放这个工具');
@@ -975,8 +1060,9 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       if(mediaCommand&&s.mediaCliAvailable){
         // Use only the media runner selected for this admitted call.
         if(Object.keys(args).some(k=>!['command','timeoutSeconds','completionLine','failureLine'].includes(k)))throw Error('创作命令不接受环境、身份或执行配置覆盖');
-        const requestToken=s.latestUserTurn??s;
-        const infer=!voiceTraits(s).ownsToolTurns;
+        const job=photoJobs.get(callId),requestToken=job?.turn??s.latestUserTurn??s;
+        const portrait=job?.portrait;
+        const infer=!portrait&&!voiceTraits(s).ownsToolTurns;
         // A status question may only reuse a paid job, never submit another one.
         const statusOnly=mediaStatusQuestion(requestToken.text);
         await authorizeMedia();
@@ -989,15 +1075,37 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         // place on the board before it exists (board-assets.mjs). A question about progress makes nothing.
         // (A photograph found for the board and named in the command is first given an address the generator can fetch.)
         // `camera` in the command is the call's current picture, lent to the generator for this one command.
+        let cameraLink,liveSource;
         if(namesLiveFrame(args.command)){
           if(!s.frameUse?.create)throw Error('这通电话不能把镜头画面用来创作；本次没有提交、未扣费。');
           // The camera is off: `camera` is what it last showed, unless a picture was made since, which then stands
           // in ("make it a video" is of that picture, which the model named `camera` because it was made from the camera:
           // App call of 12/03 20:08, the video refused three times with "open the camera").
           const shown=frames.latest(s.id)?null:frames.recent(s.id);
-          const lent=await lendLiveFrame(s,'create',{lapsed:Boolean(shown&&!(s.madeAt>=Date.now()-shown.ageMs))});
-          if(signal.aborted||!current(s))throw Error('本次任务已取消');
-          const made=!lent&&shelfFor(s)?assets.current?.(s.id):null;
+          if(portrait && portrait.epoch!==(s.photoEpoch??0))throw Error(LIVE_FRAME_MISSING);
+          const videoId=portrait?.source?.albumId;
+          const frozen=videoId?s.videoAlbum?.get(videoId)?.frame:portrait?.source?.frame;
+          if(videoId&&!frozen)throw Error(LIVE_FRAME_MISSING);
+          liveSource=frozen??frames.latest(s.id);
+          const lent=await lendLiveFrame(s,'create',{pinned:frozen,lapsed:Boolean(shown&&!(s.madeAt>=Date.now()-shown.ageMs))});
+          if(signal.aborted||!current(s)){lent?.revoke?.();throw Error('本次任务已取消');}
+          cameraLink=lent?.url;
+          if(portrait){
+            if(!lent||portrait.epoch!==(s.photoEpoch??0)){lent?.revoke?.();throw Error(LIVE_FRAME_MISSING);}
+            const album=s.videoAlbum??=videoAlbum();
+            album.track(lent);
+            if(!videoId){
+              // Typed edits use the same revocable album as spoken edits.
+              // An unobserved frame may be used once, never saved as a URL.
+              const scene=portrait.scene;
+              delete portrait.scene;
+              portrait.source={id:'camera'};
+              if(frozen&&!frozen.still&&scene)portrait.source.albumId=album.take(frozen,scene);
+            }
+          }
+          if(cameraLink&&!statusOnly&&!videoId&&stage==='生成图片'&&
+            (!portrait||portrait.mode==='latest'))shutter(requestToken,liveSource);
+          const made=!lent&&!/^\s*makaron\s+edit\b/u.test(args.command)&&shelfFor(s)?assets.current?.(s.id):null;
           if(!lent&&!made)throw Error(LIVE_FRAME_MISSING);
           if(made)audit({type:'call.live-frame',voiceSessionId:s.id,use:'create',lapsed:true,asset:made});
           args={...args,command:withLiveFrameLink(args.command,lent?.url??made)};
@@ -1020,7 +1128,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           if(signal.aborted||!current(s))throw Error('本次任务已取消');
           if(missing){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'missing-material'});throw Error(`本地校验未提交、未扣费：用户说的「${missing}」不在你手上（屏幕素材和常驻素材里都没有）。不要凭文字硬画一个，也不要拿别的图顶替：用 delegate_to_v 把用户的原话完整交给后台，它能取到这样东西；并告诉用户这件事交给后台了，要多等一会儿。如果用户其实指的是屏幕上的某张图，对着名字重写命令。`);}
         }
-        const shelved=shelfFor(s)&&!statusOnly?assets.begin(s.id,{command:args.command,turn:requestToken,inferReference:infer}):{command:args.command};
+        if(cameraLink&&portrait&&portrait.epoch!==(s.photoEpoch??0))throw Error(LIVE_FRAME_MISSING);
+        const shelved=shelfFor(s)&&!statusOnly?assets.begin(s.id,{command:args.command,turn:requestToken,inferReference:infer,portrait}):{command:args.command};
         if(shelved.error){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'refused'});throw Error(shelved.error);}
         // What was asked to be made, not a question about it: finished and sent on if the caller hangs up.
         const afterCall=Boolean(traitsOf(s).callHandoff)&&!statusOnly;
@@ -1040,19 +1149,50 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
             }catch{/* The draft is what is submitted. */}
             if(executionSignal.aborted||!current(s)&&!(s.lost&&shelved.id||s.hungUp&&afterCall))throw Error('本次任务已取消');
           }
-          const work=mediaRunner().then(runner=>runner.execute(command,executionSignal,{reuseExisting:statusOnly,requestToken}));
+          let started=false;
+          const began=Date.now();
+          const onStart=({verb,argv})=>{
+            started=true;
+            const refs=[];
+            for(let i=1;i<argv.length;i++){
+              if(!['--ref','--image'].includes(argv[i]))continue;
+              const flag=argv[i].slice(2),value=argv[++i];
+              const source=portrait?.source;
+              if(value===cameraLink){
+                refs.push({flag,source:'live',id:source?.albumId,frame:liveSource?.no,sharp:liveSource?.sharp,
+                  ageMs:liveSource?Date.now()-(liveSource.capturedAt??liveSource.at):undefined});
+              }else{
+                const item=shelfFor(s)?assets.byUrl?.(s.id,value):null;
+                refs.push({flag,id:item?.id,source:item?.id==='v'?'avatar':item?.origin??item?.source,number:item?.sequence});
+              }
+            }
+            const modelAt=argv.indexOf(verb==='edit'?'--image-model':'--video-model');
+            audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'spawned',trace:{...job?.trace,operation:verb,
+              requested:modelAt>=0?argv[modelAt+1]:undefined,resultId:shelved.id,refs,state:'spawned'}});
+          };
+          const work=mediaRunner().then(runner=>{
+            if(cameraLink&&portrait&&(portrait.epoch!==(s.photoEpoch??0)||(portrait.source.albumId&&!s.videoAlbum.get(portrait.source.albumId))))throw Error(LIVE_FRAME_MISSING);
+            return runner.execute(command,executionSignal,{reuseExisting:statusOnly,requestToken,photoJob:Boolean(portrait),onStart});
+          });
           if(shelved.id)work.catch(error=>void assets.finish(s.id,shelved.id,{isError:true,why:String(error?.message??error)}));
-          const cleanup=work.then(()=>{},()=>{});cleanup.outlives=Boolean(shelved.id);cleanup.afterCall=afterCall;s.localCleanups.add(cleanup);
+          const cleanup=work.then(()=>{},()=>{});
+          if(cameraLink&&portrait)void cleanup.then(()=>s.videoAlbum.release(cameraLink));
+          cleanup.outlives=Boolean(shelved.id);cleanup.afterCall=afterCall;s.localCleanups.add(cleanup);
           cleanup.then(()=>{s.localCleanups.delete(cleanup);if(s.closed&&!s.backend.snapshot()&&![...s.localCleanups].some(w=>w.afterCall))detached.delete(s);});
           if(s.creationPending?.has(callId)){s.creationTurn=s.creationPending.get(callId);s.creationPending.delete(callId);}
           audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'start'});
           const output=await work;
-          audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'result',ok:!output.isError,exitCode:output.details?.exitCode,...(output.details?.timings??{})});
+          audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'result',trace:{state:output.isError?'failed':started?'completed':'reused',ms:Date.now()-began,confirmed:output.details?.timings?.confirmed,stored:Number.isFinite(output.details?.timings?.storeMs)},ok:!output.isError,exitCode:output.details?.exitCode,...(output.details?.timings??{})});
           if(!output.isError)s.madeAt=Date.now();
           // The call went on as another session meanwhile: the thing goes up where the call is now, and V there says so.
           if(!executionSignal.aborted&&!current(s)&&s.lost&&shelved.id){await landOnHeir(s,shelved.id,output,callId,{question:requestToken.text??args.command,completionLine:args.completionLine,failureLine:args.failureLine,stage});throw Error('本次任务已取消');}
           if(!executionSignal.aborted&&!current(s)&&s.hungUp&&afterCall){await sendMediaToChat(s,output,callId,'after-call');throw Error('本次任务已取消');}
           if(executionSignal.aborted||!current(s))throw Error('本次任务已取消');
+          if(portrait && shelved.id && (assets.focus?.(s.id)!==portrait||s.latestVideoRequest>portrait.order) && output.media&&!output.isError){
+            audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'superseded',trace:{state:'superseded',resultId:shelved.id}});
+            await assets.finish(s.id,shelved.id,output);
+            return {status:'completed',id:shelved.id,instruction:'旧合影已保存到原任务。不是当前照片，不要作为当前结果展示或播报。'};
+          }
           if(output.media&&!output.isError){
             const {kind,url}=output.media;
             // Also to the call's conversation in Feishu, beside the screen; it never holds up what V says.
@@ -1309,7 +1449,38 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         const research=['web_search','memory_search'].includes(call.name)?{name:call.name,args:call.args}:null;
         call={...call,name:'explain_on_board',research,args:{topic:[call.args?.question,call.args?.context,call.args?.query].filter(value=>typeof value==='string'&&value.trim()).join('；').slice(0,400)||s.latestUserTurn.text.slice(-200)}};
       }
+      // Seed can stream a tool before transcription.completed. Never borrow
+      // a prior caller turn (or a later moving frame) while this speech is open.
+      const liveTool=traitsOf(s).portraitPlanner&&s.frameUse?.create&&s.seeing&&
+        (call.name===CREATE_VISUAL_TOOL.name||call.name==='delegate_to_v'||call.name==='exec'&&/^\s*makaron\s+edit\b/u.test(call.args?.command??''));
+      if(liveTool&&!call.hostStarted&&(s.videoGate||!s.latestUserTurn)){
+        const gate=s.videoGate??=Promise.withResolvers();
+        let timer;
+        const admitted=await Promise.race([gate.promise,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),3200);})]);
+        clearTimeout(timer);
+        if(!admitted||!current(s)||s.latestUserTurn!==admitted){
+          if(current(s))try{s.bridge.submitToolResult(call.callId,{ignored:true,message:'还未听到完整的用户要求，未提交。'});}catch{}
+          return;
+        }
+      }
       const requestTurn=s.latestUserTurn,ownsToolTurns=voiceTraits(s).ownsToolTurns;
+      const captured=exposures.get(requestTurn)??exposure(s);
+      const upper=call.hostStarted==='video-intent'?'video-intent':call.name;
+      const editCommand=call.name==='exec'&&/^\s*makaron\s+edit\b/u.test(call.args?.command??'');
+      let videoDecision;
+      if(captured.decision&&(call.name===CREATE_VISUAL_TOOL.name||editCommand||call.name==='delegate_to_v')){
+        const decision=await captured.decision;
+        if(!current(s))return;
+        if(s.latestUserTurn!==requestTurn||captured.claimed||captured.signal.aborted&&decision.mode!=='other'){
+          try{s.bridge.submitToolResult(call.callId,{ignored:true,message:'此轮已处理或结束，不再提交。'});}catch{}
+          return;
+        }
+        if(decision.mode!=='other'&&(decision.mode!=='unknown'||editCommand||call.name===CREATE_VISUAL_TOOL.name)){
+          captured.claimed=true;
+          videoDecision=decision;
+          call={...call,name:CREATE_VISUAL_TOOL.name,args:{}};
+        }else if(call.hostStarted==='video-intent')return;
+      }
       // The model's own arguments, before anything here fills them in: for comparing models on synthetic calls only
       // (VOICE_AUDIT_TOOL_ARGUMENTS=1 on a Candidate). They may hold the caller's words: off by default.
       if(auditToolArguments&&!IPHONE_TOOL_NAMES.has(call.name))audit({type:'tool.arguments',voiceSessionId:s.id,callId:call.callId,name:call.name,args:JSON.stringify(call.args??null).slice(0,600)});
@@ -1333,14 +1504,26 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       else if(creates)s.creationTurn=s.callerTurns??0;
       // The structured creation call is the same media exec; the service follows
       // that job and answers this call with the finished work.
-      let callError=null;
+      let callError=null,portrait=null,refusal;
+      const photoOrder=captured.turn??0;
       // A direct edit from a router or a native model must pass through the
       // same subject and reference checks as create_visual.
-      if(call.name==='exec'&&s.frameUse?.create&&!ownsToolTurns&&!mediaStatusQuestion(requestTurn?.text)){
+      if(call.name==='exec'&&(s.frameUse?.create&&(!ownsToolTurns||captured.frame)||captured.shot||captured.focus||portraitTurns.has(requestTurn))&&!mediaStatusQuestion(requestTurn?.text)){
         const edit=cameraEdit(call.args);
         if(edit)call={...call,name:CREATE_VISUAL_TOOL.name,args:edit};
+        else if((captured.shot||portraitTurns.has(requestTurn))&&/^\s*makaron\s+edit\b/u.test(call.args?.command??''))callError='请用 create_visual 指定原片，不要绕过照片绑定。未提交。';
       }
-      if(call.name===CREATE_VISUAL_TOOL.name){
+      if(videoDecision){
+        portraitTurns.add(requestTurn);
+        try{
+          if(!s.visualTool||!s.frameUse?.create||captured.epoch!==(s.photoEpoch??0))throw Error();
+          const edit=await writeVideoPortrait({decision:videoDecision,chat:portraitChat(),album:s.videoAlbum,captured,assets,
+            request:requestTurn.text,avatar:SELF_IMAGE.see,signal:captured.signal});
+          if(!current(s)||captured.signal.aborted||s.latestUserTurn!==requestTurn||captured.epoch!==(s.photoEpoch??0))throw Error();
+          portrait={source:edit.source,detail:edit.detail,order:photoOrder,mode:edit.mode,shot:captured.shot,epoch:captured.epoch};
+          call={...call,name:'exec',args:createVisualExecution(edit.args),awaitMediaResult:true};
+        }catch(error){refusal=captured.signal.aborted?'cancelled':error.stage??'planner';callError='未提交。无法确认这次拍摄的原帧或合影意图，不得重画、转交后台或声称已完成。请重新拍摄。';}
+      }else if(call.name===CREATE_VISUAL_TOOL.name){
         // A picture the caller pointed at and the model left out is put in (call of 12/02 01:04: V's own
         // look, "the second one" and "a similar one" all made from words, so the video was not of the picture).
         // A thing made in this call that the caller pointed at ("第二张做个视频") also stands in for V's own look
@@ -1370,6 +1553,30 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           }
         }
         try{if(!s.visualTool)throw Error('本通话未开放创作。');
+          if(!mediaStatusQuestion(requestTurn?.text)){
+            createVisualExecution(visual); // Validate the original schema before replacing its references.
+            if(traitsOf(s).portraitPlanner&&ultra?.chat&&shelfFor(s)&&assets.canLook&&visual.kind!=='video'&&(captured.shot||captured.frame&&!captured.frame.still)){
+              const chat=s.iphone?.ultraStandard&&ultra.iphoneChat?ultra.iphoneChat:ultra.chat;
+              try{
+                visual=await planPortrait({chat,assets,owner:s.id,captured,request:requestTurn?.text??'',visual,
+                  avatar:SELF_IMAGE.see,signal:AbortSignal.timeout(16000)});
+              }catch{
+                if(requestTurn)portraitTurns.add(requestTurn);
+                throw Error('本次无法确认照片或编辑内容，没有提交，请核对原片，不要改用文字重画。');
+              }
+              if(!current(s))return;
+            }
+            const intent=['latest','continue','previous'].includes(visual.photo);
+            if(requestTurn&&intent)portraitTurns.add(requestTurn);
+            const edit=photoEdit(visual,{...captured,live:captured.frame&&!captured.frame.still,
+              lookup:id=>shelfFor(s)?assets.get?.(s.id,id):null});
+            if(!edit&&portraitTurns.has(requestTurn)&&visual.kind!=='video')throw Error('本轮必须绑定原片和V，不能退回纯文字生成。');
+            if(edit){
+              if(requestTurn)portraitTurns.add(requestTurn);
+              portrait={source:edit.source,...(edit.source.frame?{scene:captured.cameraScene}:{}),detail:edit.detail,mode:visual.photo,order:photoOrder,shot:captured.shot,epoch:captured.epoch};
+              visual=edit.args;
+            }
+          }
           call={...call,name:'exec',args:createVisualExecution(visual),awaitMediaResult:true};}
         catch(error){callError=error.message;
           // Which argument had which shape (no values): what a model sends that is refused.
@@ -1383,12 +1590,17 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       const controller=new AbortController(),epoch=s.epoch;
       const ownerBridge=s.bridge;s.toolOwners.set(call.callId,ownerBridge);
       s.pending.set(call.callId,controller);
+      const trace={turn:captured.turn,upper,refusal,speaker:captured.speaker,mode:portrait?.mode??videoDecision?.mode,
+        ...(portrait&&traitsOf(s).portraitPlanner&&assets?.canLook&&portraitChat()?{planner:'ultra'}:{})};
+      if(portrait||editCommand||upper===CREATE_VISUAL_TOOL.name||videoDecision)
+        photoJobs.set(call.callId,{turn:requestTurn??s,portrait,trace});
       const mediaCommand=call.name==='exec'&&s.mediaCliAvailable&&/^\s*makaron(?:\s|$)/u.test(call.args?.command??'');
       if(mediaCommand||['delegate_to_v','explain_on_board'].includes(call.name))s.mediaRecovery?.started();
       const localProcess=call.name==='process'&&s.localExecutions?.has(call.args?.sessionId);
       const foreground=mediaCommand||localProcess||call.name==='show_content';
       const stage=localProcess?s.localExecutions.metadata(call.args.sessionId).stage:call.name==='show_content'?'展示内容':/\bvideo\s+status\b/u.test(call.args?.command??'')?'等待视频':/\bvideo\s+create\b/u.test(call.args?.command??'')?'生成视频':/\bedit\b/u.test(call.args?.command??'')?'生成图片':'保存图片';
       audit({type:'tool.call',voiceSessionId:s.id,...(IPHONE_TOOL_NAMES.has(call.name)?{callId:call.callId,name:call.name,chars:String(call.args?.task??'').length}:call)});emit(s,{type:'tool.call',callId:call.callId,name:call.name,activity:taskActivity(call.name,call.args),...(IPHONE_TOOL_NAMES.has(call.name)?{stage:'连接手机'}:{}),...(foreground?{execution:'foreground',stage}:{}),...(call.name==='delegate_to_v'?{afterCall:true,...(resultsIn(s)?{resultsIn:resultsIn(s)}:{})}:{})});
+      if(photoJobs.has(call.callId))audit({type:'tool.media-cli',voiceSessionId:s.id,callId:call.callId,phase:'attempt',trace:{...trace,state:callError?'refused':'attempt'}});
       const lookup=s.lookup;
       lookup?.started(call);
       let result,backgroundAck=false,lessonHandled=false,phoneStatus=null,phoneJob;
@@ -1679,7 +1891,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         if(call.name==='cancel_task')result=await cancel(s);
         if(call.name==='end_call'&&current(s)&&s.epoch===epoch)acceptEnding(s,call.callId);
       } catch(error){result={error:controller.signal.aborted?'任务已取消。不要继续旧任务。':error.message+(ownsToolTurns||s.unidentified||s.publicVoice?'':handoffHint(call.name,error.message,[...(s.toolNames??[])].map(name=>({name}))))};}
-      finally{admittedUserTurns.delete(call.callId);callExcerpts.delete(call.callId);s.pending.delete(call.callId);s.toolOwners.delete(call.callId);if(s.retiredBridges.has(ownerBridge)&&![...s.toolOwners.values()].includes(ownerBridge)){ownerBridge.close();s.retiredBridges.delete(ownerBridge);}if(call.callId===s.backgroundCallId){s.backgroundCallId=null;s.backgroundBridge=null;if(!s.backend.snapshot()&&![...s.localCleanups].some(work=>work.afterCall))detached.delete(s);}}
+      finally{photoJobs.delete(call.callId);admittedUserTurns.delete(call.callId);callExcerpts.delete(call.callId);s.pending.delete(call.callId);s.toolOwners.delete(call.callId);if(s.retiredBridges.has(ownerBridge)&&![...s.toolOwners.values()].includes(ownerBridge)){ownerBridge.close();s.retiredBridges.delete(ownerBridge);}if(call.callId===s.backgroundCallId){s.backgroundCallId=null;s.backgroundBridge=null;if(!s.backend.snapshot()&&![...s.localCleanups].some(work=>work.afterCall))detached.delete(s);}}
       if(!current(s))return;
       // Explicit cancellation retires results, while ordinary conversational
       // interruption leaves background work alive. Never feed a late old fact.
@@ -1742,7 +1954,18 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           if(s.speakerRouting&&speakerRouting?.hostSpeech)options.speak=text=>void speakerRouting.hostSpeech(s.id,text).then(spoken=>{if(!spoken)audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId});},()=>audit({type:'backend.result-unspoken',voiceSessionId:s.id,callId:call.callId}));
           target.completeBackgroundTool(call.callId,payload,options);
         }
+      }else if(call.hostStarted==='video-intent'){
+        // No Seed function_call exists for a host-originated edit. Submitting
+        // this ID to the provider throws and strands the H5 task indicator.
+        if(ownerBridge===s.bridge&&s.latestUserTurn===requestTurn&&!s.userSpeaking&&!s.playing&&
+           captured.epoch===(s.photoEpoch??0)&&!result?.cancelled){
+          const line=result?.error||result?.isError?'这张合影没做好。':result?.media?.kind==='image'?'这张合影做好了。':null;
+          if(line)try{ownerBridge.speakProgress?.(line,{caption:true,source:'tool-progress'});}catch{}
+        }
       }else if(lessonHandled){/* already answered through the background hand-over */}
+      else if(ownerBridge===s.bridge&&portrait?.source?.albumId&&result?.media?.kind==='image'&&!result.error&&!result.isError){
+        ownerBridge.submitToolResult(call.callId,videoReceipt(result));
+      }
       else if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,!IPHONE_TOOL_NAMES.has(call.name)&&!ownsToolTurns&&s.visualTool&&s.epoch===epoch?withOriginalRequest(call.name,result,(s.requestWords??[]).filter(w=>Date.now()-w.at<45000).map(w=>w.text).join('')):result);}
       catch {result={error:'工具结果过大或无法续传，请缩小范围并分页读取。'};if(ownerBridge===s.bridge)ownerBridge.submitToolResult(call.callId,result);}
       finally{if(s.resultPending===call.callId)s.resultPending=null;}
@@ -1841,7 +2064,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.taskRecovery?.assistant(text);s.discussion?.said(text);if(s.ownAnswer)s.ownAnswer.chars+=Array.from(String(text).trim()).length;s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
         if(role==='assistant'&&!source&&String(text??'').trim())s.spokeThisTurn=true;
         if(role==='user'&&final)s.spokeThisTurn=false;
-        if(role==='user'){if(final){s.lookup?.answered();s.mediaRecovery?.user(text);s.taskRecovery?.user(text);s.discussion?.user(text);}if(final)s.replyDelivery?.user(text,{turnId:metadata.turnId});if(final&&text.trim()){s.latestUserTurn=Object.freeze({text,id:metadata.turnId,receivedAt:new Date().toISOString()});s.requestWords=[...(s.requestWords??[]).filter(w=>Date.now()-w.at<30000).slice(-2),{text,at:Date.now()}];}s.lastUserAt=Date.now();s.userSpeaking=!final;if(final&&s.delivery.observeUser(text,{automatic:!voiceTraits(s).ownsToolTurns}))void s.delivery.subscribe().catch(error=>audit({type:'task.delivery-failed',voiceSessionId:s.id,error:error.message}));}
+        if(role==='user'){if(!s.speakingFrame)pinSpeech(s);if(final){s.lookup?.answered();s.mediaRecovery?.user(text);s.taskRecovery?.user(text);s.discussion?.user(text);}if(final)s.replyDelivery?.user(text,{turnId:metadata.turnId});if(final&&text.trim()){s.latestUserTurn=rememberTurn(s,{text,id:metadata.turnId,receivedAt:new Date().toISOString()},true);observeVideoRequest(s.latestUserTurn,metadata.videoVerdict);s.requestWords=[...(s.requestWords??[]).filter(w=>Date.now()-w.at<30000).slice(-2),{text,at:Date.now()}];}s.lastUserAt=Date.now();s.userSpeaking=!final;if(final&&s.delivery.observeUser(text,{automatic:!voiceTraits(s).ownsToolTurns}))void s.delivery.subscribe().catch(error=>audit({type:'task.delivery-failed',voiceSessionId:s.id,error:error.message}));}
         // Speech from the caller while the call is being hung up is a change of mind, unless the voice path
         // can tell that it is only their own goodbye (a judgement it makes, never a list of words).
         if(role==='user'&&final&&s.ending){
@@ -1886,7 +2109,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         if(e.type==='native.playback-echo'){emit(s,{type:'input.speech.ignored',preservedResponseId:e.preservedResponseId??s.bridge?.audioResponseId??null});audit({type:'input.playback-echo',voiceSessionId:s.id,...(e.preservedResponseId?{responseId:e.preservedResponseId}:{})});return;}
         // The model's answer to noise (the noise gate's noise turn) is never made: nothing holds V's halted speech back now.
         if(e.type==='native.playback-echo-reply'){s.replyDelivery?.ignore(e.responseId);if(e.noise&&!s.playing)responseStopped(s,e.responseId);audit({type:'input.playback-echo-reply',voiceSessionId:s.id,responseId:e.responseId});return;}
-        if(['input_audio_buffer.speech_started','conversation.item.input_audio_transcription.started'].includes(e.type)){s.replyDelivery?.inputStarted();s.userSpeaking=true;s.lastUserAt=Date.now();}
+        if(['input_audio_buffer.speech_started','conversation.item.input_audio_transcription.started'].includes(e.type)){if(!s.userSpeaking||!s.speakingFrame)pinSpeech(s);s.replyDelivery?.inputStarted();s.userSpeaking=true;s.lastUserAt=Date.now();}
         if(e.type==='input_audio_buffer.speech_stopped'){s.userSpeaking=false;s.lastUserAt=Date.now();}
         audit({type:'provider.event',voiceSessionId:s.id,providerEventType:e.type,responseId:e.responseId});},
       onProtocolEvent:e=>{if(['response.created','response.output_text.delta','response.output_audio.started'].includes(e.type)&&!floor.holds(s,e.response_id??e.response?.id))s.replyDelivery?.begin(e.response_id??e.response?.id);audit({type:'provider.protocol',voiceSessionId:s.id,event:{...e,...(e.delta&&e.type?.includes('audio')?{delta:'[audio retained separately]'}:{})}});},
@@ -1976,7 +2199,38 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe};
       if(!apiKeys.seedrealtime||!s.frameUse)return new UltraVoiceBridge(owned,voiceOptions);
       let handover=null;
-      const primary=new UltraVoiceBridge({...owned,onToolCall:(call,...rest)=>{handover?.owns(call?.callId,primary);return owned.onToolCall?.(call,...rest);}},voiceOptions);
+      const heldFinal=data=>{
+        const span=s.speakingFrame;
+        if(!span||!current(s)||!s.seeing||!s.videoGate||!data.text||s.unidentified||s.speakerRouting||s.goal||s.ending||
+           !s.frameUse?.create||!s.visualTool||!assets?.canLook||!shelfFor(s)||!portraitChat())return;
+        const text=alternateFinal(span,{...data,echo:owned.isPlaybackEcho?.(data.text,{after:true})});
+        if(!text){span.blocked=true;return;}
+        span.alternate=text;
+        span.recognizedAt=Date.now();
+        if(span.committedAt&&Date.now()-span.committedAt<1800)recoverCommit(span);
+        const windowAt=span.at;
+        setTimeout(()=>{if(s.speakingFrame?.at===windowAt){s.speakingFrame.alternate=null;s.speakingFrame.blocked=true;}},9500).unref?.();
+      };
+      const recoverCommit=span=>{
+        if(span)span.committedAt=Date.now();
+        if(!span?.alternate||span.recovering||span.blocked||Date.now()-span.recognizedAt>4500)return;
+        span.recovering=true;
+        const live=()=>current(s)&&s.seeing&&s.videoGate&&s.speakingFrame===span&&!span.blocked&&
+          span.epoch===(s.photoEpoch??0)&&!s.ending&&!s.speakerRouting&&!s.goal&&s.frameUse?.create&&
+          Date.now()-span.at<20000;
+        setTimeout(async()=>{
+          if(!live())return;
+          const album=s.videoAlbum??=videoAlbum();
+          const decision=await decideVideo({chat:portraitChat(),request:span.alternate,album,
+            prior:assets.focus?.(s.id)?.source?.albumId,signal:AbortSignal.timeout(3800)}).catch(()=>null);
+          if(!live()||!['latest','continue','previous'].includes(decision?.mode))return;
+          // Same admission, permissions and charge fence as a normal final.
+          s.recoveredVideo=span.at;
+          handover.heard('user',span.alternate);
+          owned.onTranscript?.('user',span.alternate,true,'ultra-asr',{turnId:randomUUID(),videoVerdict:decision});
+        },850).unref?.();
+      };
+      const primary=new UltraVoiceBridge({...owned,onHeldFinal:heldFinal,onToolCall:(call,...rest)=>{handover?.owns(call?.callId,primary);return owned.onToolCall?.(call,...rest);}},voiceOptions);
       handover=createCameraHandover({primary,quiet:()=>!s.userSpeaking&&!s.playing,callerSpeaking:()=>s.userSpeaking===true,switched:to=>{s.seeing=to==='vision';configureRecovery();floor.switched(s);},
         bytesPerMs:(s.inputSampleRate??24000)*2/1000,log:e=>audit({type:'call.provider-status',voiceSessionId:s.id,...e}),
         openVision:(turns,{proactive=false}={})=>{
@@ -1984,6 +2238,17 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           for(const [key,value]of Object.entries(owned))if(key.startsWith('on')&&typeof value==='function')gated[key]=(...args)=>{
             if(key==='onError'||key==='onClose'){handover.lost(seeing,key==='onError'?'vision-error':'vision-closed');return;}
             if(key==='onReady')return;
+            if(handover.isActive(seeing)){
+              if(key==='onDiagnostic'&&args[0]?.stage==='turn-committed')recoverCommit(s.speakingFrame);
+              if(key==='onEvent'&&args[0]?.type==='native.playback-echo'&&s.speakingFrame)s.speakingFrame.blocked=true;
+              // A late primary/seeing double final may not start a second job.
+              if(key==='onInputSpeech'&&args[0])s.recoveredVideo=null;
+              if(key==='onTranscript'&&args[0]==='user'&&args[2]&&s.recoveredVideo&&Date.now()-s.recoveredVideo<25000)return;
+            }
+            if(key==='onInputSpeech'&&handover.isActive(seeing)){
+              if(args[0]&&!args[1]?.typed)pinSpeech(s);
+              if(!args[0]&&args[1]?.recognized===false){s.videoGate?.resolve(null);s.videoGate=null;s.speakingFrame=null;}
+            }
             if(key==='onToolCall')handover.owns(args[0]?.callId,seeing);
             if(!handover.isActive(seeing))return;
             if(key==='onTranscript'&&args[2]===true)handover.heard(args[0],args[1]);
@@ -2008,7 +2273,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           // (And its search tools answered aloud first, as on its own calls: hostToolSpeech.)
           const seedTools=(owned.tools??[]).map(tool=>tool.name===CREATE_VISUAL_TOOL.name?(s.frameUse?.create?withLiveFrameImages(shortVisual):shortVisual):acked(tool));
           seeing=new SeeduplexRealtimeVoiceBridge({...owned,...gated,tools:seedTools,nativeDuplex:true,forcedTurnEnd:seedTraits.turnEnd==='forced',noiseGate:seedTraits.noiseGate==='storm',wordless:undefined,
-            instructions:ownInstructions+(ownInstructions.includes(NATIVE_DUPLEX_POLICY)?'':NATIVE_DUPLEX_POLICY)+'\n\n用户打开了摄像头，你现在能看到画面。',
+            instructions:ownInstructions+(ownInstructions.includes(NATIVE_DUPLEX_POLICY)?'':NATIVE_DUPLEX_POLICY)+'\n\n用户打开了摄像头，你现在能看到画面。用户请你一起合影时用 create_visual，不要委派、轮询或猜测编号。等待本轮工具回执，不要在回执前说已做好。摄像头和合影不是同一个画面，绝不能看着当前镜头描述合影。回执含 script 时只读那一句。',
             providerConfig:{voice:'xiaohe',model:SEED_REALTIME_PROFILE.model,apiKey:apiKeys.seedrealtime}},
             {createWebSocket:(url,options)=>new wsModule.WebSocket(url,options),profile:{...SEED_REALTIME_PROFILE,speaker:SEED_REALTIME_VOICE},
               resume:{callLog,proactive,lead:'这通电话一直在聊，用户刚打开了摄像头，现在由你接着聊，你能看到画面。到现在说过的话（按顺序）：',
@@ -2116,7 +2381,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           audit({type:'call.uplink-lag',voiceSessionId:s.id,phase:change.behind?'behind':change.rebased?'rebased':'caught-up',lagMs:change.lagMs});}
       }
       else if(e.type==='barge-in')floor.bargeIn(s,e,traitsOf(s));
-      else if(e.type==='text'&&typeof e.text==='string'&&e.text.trim()&&e.text.length<=2000){if(s.nativeDuplex&&s.ending){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}floor.releaseDropped(s);s.lookup?.answered();s.latestUserTurn=Object.freeze({text:e.text,receivedAt:new Date().toISOString()});
+      else if(e.type==='text'&&typeof e.text==='string'&&e.text.trim()&&e.text.length<=2000){if(s.nativeDuplex&&s.ending){clearEnding(s);emit(s,{type:'end.cancelled'});s.bridge?.endingCancelled?.();}floor.releaseDropped(s);s.lookup?.answered();s.latestUserTurn=rememberTurn(s,{text:e.text,receivedAt:new Date().toISOString()});
         if(s.goal?.preparedSlides){
           const pos=floor.callbacks(s).spokenSoFar();
           if(typeof pos?.playedText==='string')emit(s,{type:'speech.cut',responseId:pos.responseId,said:pos.playedText});
@@ -2217,7 +2482,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         await next.connect();if(!current(s)||s.bridge!==next){next.close();throw Error('人物准备已取消');}s.personaKey=key;audienceKeys.set(next,key);contextHeld(s);
       },
     },value=>{if(value.type==='speaker.admitted'&&value.turn?.text?.trim()){
-      const text=value.turn.text;s.latestUserTurn=Object.freeze({text,receivedAt:new Date().toISOString()});s.lastUserAt=Date.now();s.userSpeaking=false;
+      const text=value.turn.text;s.latestUserTurn=rememberTurn(s,{text,receivedAt:new Date().toISOString()});s.lastUserAt=Date.now();s.userSpeaking=false;
       s.replyDelivery?.user(text);
       audit({type:'transcript',voiceSessionId:s.id,role:'user',text,final:true,source:'speaker-asr'});
       if(s.delivery.observeUser(text,{automatic:!voiceTraits(s).ownsToolTurns}))void s.delivery.subscribe().catch(error=>audit({type:'task.delivery-failed',voiceSessionId:s.id,error:error.message}));
@@ -2228,6 +2493,11 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     /** The server's lender for the call's current picture (it owns the short-lived addresses); null turns the hand-on off. */
     useFrameLender(fn){frameLender=typeof fn==='function'?fn:null;},
     /** Whether the call holds a current picture (never the picture itself). */
+    photoOnShelf(id){
+      const s=sessions.get(id);
+      return current(s)&&traitsOf(s).portraitPlanner&&shelfFor(s);
+    },
+    photoReady(id){sessions.get(id)?.flushScreen?.();},
     hasLiveFrame:id=>frames.has(id),
     models,reserve,prefetch,close,
     /** A lesson call's voice is run by the lesson part: say this line as written, or ask V to narrate a note in its own words. */
@@ -2268,7 +2538,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     // already lent to a running job retains that job's bounded lifetime.
     cameraOff(id){
       const s=sessions.get(id);if(!current(s))return false;
-      s.sharpFrameAt=null;frames.clear(id);
+      releaseVideo(s);s.photoEpoch=(s.photoEpoch??0)+1;s.sharpFrameAt=null;frames.clear(id);
       return s.bridge?.cameraOff?.()===true;
     },
     async setProactive(id,on){

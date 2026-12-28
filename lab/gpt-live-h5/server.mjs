@@ -182,14 +182,14 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   // then the board is given the stored address. Nothing the caller waits for waits on the store (12/03:
   // a photo took 11 s and more to be answered on SeedDuplex, the store and a fetch back included).
   const UPLOAD_KINDS = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp'};
-  const putUpUpload = async (owner, bytes, type, {describe = true} = {}) => {
+  const putUpUpload = async (owner, bytes, type, {describe = true, shot} = {}) => {
     const name = '我上传的参考图';
-    if (!hosted) return boardAssets.add(owner, {url: await director.uploadReference(bytes, type), name, source: 'upload', describe, bytes, type});
+    if (!hosted) return boardAssets.add(owner, {url: await director.uploadReference(bytes, type), name, source: 'upload', shot, describe, bytes, type});
     for (const [key, lent] of lentPictures) if (lent.until < Date.now()) lentPictures.delete(key);
     while (lentPictures.size >= 40) lentPictures.delete(lentPictures.keys().next().value);
     const token = randomBytes(16).toString('hex');
     lentPictures.set(token, {bytes, type, until: Date.now() + LEND_MS});
-    const item = boardAssets.add(owner, {url: `${publicOrigin}${basePath}/board-shared/${token}.${UPLOAD_KINDS[type] ?? 'jpg'}`, name, source: 'upload', describe, bytes, type});
+    const item = boardAssets.add(owner, {url: `${publicOrigin}${basePath}/board-shared/${token}.${UPLOAD_KINDS[type] ?? 'jpg'}`, name, source: 'upload', shot, describe, bytes, type});
     if (!item) return null;
     const started = Date.now();
     void Promise.resolve().then(() => director.uploadReference(bytes, type)).then(link => {
@@ -1286,6 +1286,11 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         let size = 0;
         if (nativeVision && type !== 'image/jpeg') return json(res,415,{error:'实时画面需要 JPEG 格式'});
         if (!['image/jpeg','image/png','image/webp'].includes(type)) return json(res,415,{error:'请选择 JPG、PNG 或 WebP 图片'});
+        const owner=active.reservation.voiceSessionId;
+        const saving=referenceAllowed(binding) && (!nativeVision || url.searchParams.get('still')==='1' && url.searchParams.get('attachment')==='1');
+        const shot=saving ? boardAssets.reserveShot?.(owner) : null;
+        const originHint=url.searchParams.get('captureSource');
+        if(shot&&['album','shutter'].includes(originHint))shot.origin=originHint;
         for await (const chunk of req) {
           size += chunk.length;
           if (nativeVision && size > 1024*1024) return json(res,413,{error:'实时画面不能超过 1 MB'});
@@ -1300,33 +1305,37 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           bytes.toString('ascii',0,4)==='RIFF' && bytes.toString('ascii',8,12)==='WEBP';
         if (!matches) return json(res,415,{error:'文件内容和图片格式不一致'});
         if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
+        if (shot && shot!==boardAssets.shot(owner)) return json(res,409,{error:'已收到更新的照片'});
         if (nativeVision) {
           const still = url.searchParams.get('still')==='1';
           // An explicit photo is not a late stream frame, even on a call
           // without an asset shelf. Storage is authorized separately below.
           const attachment = still && url.searchParams.get('attachment') === '1';
           if(!still&&cameraEpoch!==active.cameraEpoch)return json(res,409,{error:'已停止共享画面'});
+          // Always deliver the full image for reading details. The shelf description
+          // assists later edits, but cannot stand in for the original.
+          const viaShelf=attachment && saving && boardAssets.canLook && directVoice.photoOnShelf?.(owner);
           const sent = await directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,attachment,kind:still ? 'live' : frameKind,uploadMs:Date.now()-receivedAt});
           if (!sent || context.active!==active || (!still&&cameraEpoch!==active.cameraEpoch)) return json(res,409,{error:'画面尚未送达，请稍后重试'});
           if (!attachment || !referenceAllowed(binding)) return json(res,200,{id:'camera-frame',direct:true});
           // Only explicit chat attachments go on the asset shelf for later edits.
-          // Their pixels already belong to the live model; skip the image describer.
+          // Ultra can use the description when it takes over again.
           try {
             const owner = active.reservation.voiceSessionId;
-            const item = await putUpUpload(owner,bytes,type,{describe:false});
+            const item = await putUpUpload(owner,bytes,type,{describe:Boolean(viaShelf),shot});
             if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
             if (!item) throw Error('not added');
-            boardAssets.pick(owner,item.id);
+            if (!shot || shot===boardAssets.shot(owner)) boardAssets.pick(owner,item.id);
+            if(viaShelf)directVoice.photoReady?.(owner);
             return json(res,200,{id:item.id,direct:true,referenceSaved:true});
           } catch {
             return json(res,200,{id:'camera-frame',direct:true,referenceSaved:false});
           }
         }
-        const owner=active.reservation.voiceSessionId;
-        const item=await putUpUpload(owner,bytes,type);
+        const item=await putUpUpload(owner,bytes,type,{shot});
         if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
         if (!item) return json(res,502,{error:'添加图片失败'});
-        boardAssets.pick(owner,item.id);
+        if (!shot || shot===boardAssets.shot(owner)) boardAssets.pick(owner,item.id);
         return json(res,200,{id:item.id});
       }
       let params = await readBody();

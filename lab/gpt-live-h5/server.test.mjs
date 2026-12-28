@@ -645,9 +645,10 @@ for (const model of ['seedrealtime', 'ultra', 'gpt-live-12']) {
     t.after(()=>bridge.close());
     const directVoice={models:()=>[{id:model,directVision:true,available:true}],
       reserve:async()=>({voiceSessionId:owner,provider:model,transport:'gateway-relay'}),
+      photoOnShelf:()=>model==='ultra',
       sendImage:(_,bytes,meta)=>model==='ultra' ? deliverCameraFrame({bridge,state:{},traits:{}},bytes,meta) : true,
       dispose:async()=>{},close:async()=>{},has:()=>true};
-    const f=await fixture(t,{directVoice,enableGptLive12:true,board:{available:true},boardAssets:{add:(id,item)=>{added.push({id,item});return {id:'a1'};},pick(){}},
+    const f=await fixture(t,{directVoice,enableGptLive12:true,board:{available:true},boardAssets:{canLook:true,add:(id,item)=>{if(added.length)throw Error('shelf unavailable');added.push({id,item});return {id:'a1'};},pick(){}},
       director:{uploadReference:async bytes=>{uploads.push(bytes);return 'https://example.test/test-card.jpg';}}});
     assert.equal((await f.request('session',{model})).status,200);
     const jpg=Buffer.from([255,216,255,217]);
@@ -664,7 +665,12 @@ for (const model of ['seedrealtime', 'ultra', 'gpt-live-12']) {
     }
     assert.equal((await send('&still=1')).direct,true);
     assert.equal(added.length,1);
-    assert.equal(added[0].id,owner);assert.equal(added[0].item.describe,false);assert.deepEqual(uploads,[jpg]);
+    assert.equal(added[0].id,owner);assert.equal(added[0].item.describe,model==='ultra');assert.deepEqual(uploads,[jpg]);
+    if(model==='ultra'){
+      clock+=3000;
+      assert.deepEqual(await send('&attachment=1&still=1'),{id:'camera-frame',direct:true,referenceSaved:false});
+      assert.equal(attempts.at(-1),true);
+    }
   });
 }
 
