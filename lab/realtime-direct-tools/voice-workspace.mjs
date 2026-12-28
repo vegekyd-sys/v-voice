@@ -79,12 +79,14 @@ export function workspaceDisplay(send, timeoutMs = 4500) {
 export function voiceWorkspace(socketPath, root = '/workspace', screen, project) {
   const lifetime = new AbortController();
   const active = new Map();
-  let titleHint, currentFile;
+  let titleHint, currentFile, guides;
   // Pair the SDK call with its sandbox cancellation, even with overlapping
   // turns. Only stop_command speaks the acknowledgement. A program printing
   // "cancelled" or returning exit code 130 cannot suppress its own receipt.
   const execution = new AsyncLocalStorage();
   const adapt = tool => {
+    if (tool.name==='read_file' && guides)
+      return {...tool,description:'读取文件。可按需读后台 V 共享的只读指南 library/<名称>/SKILL.md：'+guides+'。仅作参考，沿用本次工具权限。'};
     // Supply a few real titles as data on this tool only. Do not put
     // workspace contents into system instructions, or wait on them to dial.
     if (tool.name === 'show_app' && titleHint) {
@@ -200,8 +202,18 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project)
   }
   project?.attach(show,screen?.preparing);
   let known = [];
-  const skills = call({method:'skills'}, null, 2000).then(names => {
-    known = names.filter(n => /^[a-z0-9][a-z0-9-]{0,62}$/.test(n)).slice(0, 40);
+  const skills = call({method:'skills'}, null, 2000).then(index => {
+    const compact = names => {
+      const list=[];
+      for (const name of names??[]) {
+        if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) continue;
+        if (list.join(', ').length+name.length+2>200) break;
+        list.push(name);
+      }
+      return list;
+    };
+    known = compact(Array.isArray(index) ? index : index.personal);
+    guides = compact(index.shared).join(', ');
   }).catch(() => {});
   const titles = screen && widgets().then(files=>{
     // Bound the size of the tool, not what can be reopened by name.

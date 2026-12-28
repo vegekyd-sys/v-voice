@@ -12,4 +12,4 @@ if (hostname()!=='VM-0-4-ubuntu' || !/^voice-d-[a-z0-9-]{1,18}$/u.test(name) ||
     process.env.VOICE_ENTRIES_FILE || process.env.VOICE_FEISHU_LOGIN_FILE || process.env.VOICE_DEVICES_FILE || process.env.VOICE_CLI_SOCKET)
   throw Error('Missing isolated VLab entry');
 const projects=sharedProjects({dir:'/run/'+name+'-web/widgets',project:'projects/'+name});
-await startVoicePhone({connectCandidate:options=>labGateway({...options,sessionKey,projects,leaseSocket:'/run/'+name+'-lease/lease.sock'})});
+await startVoicePhone({connectCandidate:options=>labGateway({...options,sessionKey,projects,lookups:true,leaseSocket:'/run/'+name+'-lease/lease.sock'})});

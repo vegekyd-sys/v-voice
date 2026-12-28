@@ -7,6 +7,7 @@ import {hostBackend, skillDirectory} from '../voice-ai.mjs';
 export async function serveWorkspace(socket, root) {
   const jobs = new Map();
   const skills = skillDirectory(root + '/skills');
+  const library = skillDirectory(root + '/library');
   await mkdir(root + '/skills', {recursive: true});
   const server = createServer(async (req, res) => {
     const stop = new AbortController();
@@ -22,7 +23,10 @@ export async function serveWorkspace(socket, root) {
       let output;
       switch (method) {
         case 'skills':
-          output = (await skills.list()).map(({name}) => name);
+          output = {
+            personal:(await skills.list()).map(({name}) => name),
+            shared:(await library.list()).map(({name}) => name),
+          };
           break;
         case 'readFile': {
           const stat = await hostBackend.stat(path);

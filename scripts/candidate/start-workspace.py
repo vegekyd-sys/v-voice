@@ -8,11 +8,16 @@ image for another owner. No changes to Gateway, production Voice or system units
 """
 import argparse, hashlib, json, os, pathlib, re, subprocess, time
 
+if not __debug__:
+    raise SystemExit('Workspace isolation checks must be enabled')
+
 p = argparse.ArgumentParser()
 p.add_argument('--name', required=True)
 p.add_argument('--artifact', required=True)
 p.add_argument('--commit', required=True)
 p.add_argument('--vlab-owner', help='Use only this Candidate’s own mounted project under the VLab agent workspace')
+p.add_argument('--share-skill', action='append', default=[], metavar='NAME=SHA256',
+               help='Pin a reviewed VLab workspace SKILL.md as a read-only reference')
 args = p.parse_args()
 assert re.fullmatch(r'voice-' + ('d' if args.vlab_owner else 'c') + r'-[a-z0-9-]{2,18}', args.name)
 assert re.fullmatch('[0-9a-f]{40}', args.commit)
@@ -52,6 +57,26 @@ if args.vlab_owner:
     project = lab/'instances/db91-parity/workspace/w1/projects'/name
     assert project.resolve() == project and project.is_mount()
     assert (project/'widgets').is_dir() and not (project/'widgets').is_symlink()
+    # Only individually reviewed instructions. Do not mount the parent
+    # workspace, skill scripts, credentials or live, replaceable symlinks.
+    if args.share_skill:
+        import secrets
+        # A restart can withdraw a guide without changing the Voice commit.
+        library = root/'opt'/('library-'+secrets.token_hex(6))
+        assert not (project/'library').is_symlink()
+        for item in args.share_skill:
+            skill, sep, digest = item.partition('=')
+            assert re.fullmatch('[a-z0-9][a-z0-9-]{0,62}', skill) and sep and re.fullmatch('[0-9a-f]{64}', digest)
+            guide = project.parent.parent/'skills'/skill/'SKILL.md'
+            assert guide.resolve() == guide and guide.is_file() and guide.stat().st_size <= 65536
+            content = guide.read_bytes()
+            assert hashlib.sha256(content).hexdigest() == digest
+            target = library/skill/'SKILL.md'
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+            target.chmod(0o444)
+elif args.share_skill:
+    raise SystemExit('Shared instructions require a leased VLab project')
 elif not image.exists():
     new = private / 'empty.ext4'
     with new.open('xb') as f:
@@ -68,6 +93,7 @@ properties = [
     'BindReadOnlyPaths=/usr/bin /usr/lib /usr/lib64 /usr/share/git-core /opt/node-v22.23.1/bin/node:/opt/node',
     *(['BindPaths='+str(project)+':/workspace', 'BindReadOnlyPaths='+str(project/'widgets')+':/workspace/widgets'] if args.vlab_owner
       else ['MountImages='+str(image)+':/workspace:rw,nosuid,nodev']),
+    *(['BindReadOnlyPaths='+str(library)+':/workspace/library'] if args.share_skill else []),
     'ProtectSystem=strict', 'ReadWritePaths=/workspace', 'TemporaryFileSystem=/tmp:rw,nosuid,nodev,size=32M,mode=1777',
     'NoNewPrivileges=yes', 'PrivateDevices=yes', 'PrivateNetwork=yes', 'RestrictAddressFamilies=AF_UNIX',
     'ProtectHome=yes', 'ProtectProc=invisible', 'ProcSubset=pid', 'InaccessiblePaths=-/sys -/proc',

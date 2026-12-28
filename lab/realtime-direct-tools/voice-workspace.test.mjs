@@ -335,3 +335,22 @@ test('a failed or superseded draft clears only its own cue and never executes a 
   assert.equal(sent[3].id,sent[4].id);
   assert.equal((await h.workspace.app.execute({action:'open',html:'大'.repeat(22000)})).shown,false);
 });
+
+test('reviewed OpenClaw skills are named on read_file, loaded only on demand, and absent on other calls',async t=>{
+  const box=await sandbox(t);
+  const name='project-review';
+  await mkdir(box.folder+'/library/'+name,{recursive:true});
+  await writeFile(box.folder+'/library/'+name+'/SKILL.md','---\nname: project-review\ndescription: Project review.\n---\nReview source dates before preparing a report.');
+  const h=await phone(t,box,[tool('guide','read_file',{path:'library/project-review/SKILL.md'}),reply('读好了。')]);
+  h.say('读一下项目复盘的指南。');
+  await wait(()=>h.spoken.length);
+  const [first,second]=h.requests;
+  const guide=first.tools.find(x=>x.function.name==='read_file');
+  assert.match(guide.function.description,/project-review/);
+  assert.doesNotMatch(JSON.stringify(first.messages),/project-review|Review source dates/);
+  assert.match(second.messages.at(-1).content,/Review source dates/);
+  const guest=await phone(t,box,[reply('你好。')],false);
+  guest.say('你好');
+  await wait(()=>guest.spoken.length);
+  assert.doesNotMatch(JSON.stringify(guest.requests[0]),/project-review|read_file/);
+});

@@ -244,3 +244,51 @@ test('an aborted lab task keeps a draft unpublished and releases the lease only 
   assert.equal(releases(),1);
   assert.equal((await readdir(dir)).filter(name=>!name.startsWith('.')).length,1);
 });
+
+test('VLab advertises a narrow, typed intersection and shares a lease across concurrent lookups',async t=>{
+  const started=[],results=[],catalog=[];
+  let leases=0, released=0;
+  const {gateway}=await transport(t,{lookups:true,lease:async()=>{leases++;return ()=>released++;},
+    connect:async()=>({ready:true,request:async(method,p)=>{
+      if(method==='tools.catalog') {
+        catalog.push(p);
+        return {groups:[{tools:['memory_search','web_search','exec','browser','sessions_send'].map(id=>({id}))}]};
+      }
+      assert.equal(method,'tools.invoke');
+      started.push(p);
+      return new Promise(resolve=>results.push(resolve));
+    }})});
+  const names=(await gateway.request('tools.catalog')).groups[0].tools.map(t=>t.id);
+  assert.deepEqual(names,['memory_search','web_search']);
+  assert.deepEqual(catalog,[{agentId:'makaron',includePlugins:true}]);
+  assert(gateway.labTools.has('web_search') && !gateway.labTools.has('exec'));
+  const call=opts=>gateway.request('tools.invoke',{name:'web_search',args:{query:'示例'},sessionKey,agentId:'makaron',...opts});
+  for(const opts of [{name:'exec'},{name:'web_fetch'},{agentId:'foreign'},{sessionKey:'other'},{args:{query:'示例',command:'anything'}}])
+    await assert.rejects(call(opts));
+  assert.equal(leases,0);
+  const first=call({}),second=call({name:'memory_search'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(leases,1);
+  assert.deepEqual(started.map(o=>o.sessionKey),[sessionKey,sessionKey]);
+  results[1]({ok:true,output:{details:{disabled:true,results:[],error:'internal auth detail'}}});
+  const error=await second;
+  assert.equal(error.ok,false);
+  assert.doesNotMatch(JSON.stringify(error),/internal auth detail/);
+  assert.equal(released,0);
+  results[0]({ok:true,output:{details:{results:[{title:'示例'}]}}});
+  assert.equal((await first).output.details.results.length,1);
+  assert.equal(released,1);
+});
+
+test('two simultaneous submissions share the original receipt and never race a second run',async t=>{
+  const {sent,rpc,event,gateway}=await transport(t);
+  const first=rpc('start',request), again=rpc('start',request);
+  await assert.rejects(rpc('start',{...request,callId:'second'}));
+  const result=await first;
+  assert.deepEqual(await again,result);
+  assert.equal(sent.length,1);
+  await event(result.runId);
+  const history=await gateway.request('chat.history',{sessionKey});
+  assert.match(history.messages[0].content[0].text,/暂停/);
+  assert.doesNotMatch(JSON.stringify(history),/\.draft-|widgets\//);
+});

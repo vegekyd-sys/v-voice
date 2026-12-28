@@ -6,6 +6,26 @@ import {createConnection} from 'node:net';
 import {once} from 'node:events';
 import {connectGatewayClient} from '../../lib/gateway-client.mjs';
 import {visibleText} from '../../lab/realtime-direct-tools/backend.mjs';
+import {validateTool} from '../../lab/realtime-direct-tools/tools.mjs';
+
+// Share a single integration lease across parallel lookups and a background
+// run, including the interval before the lease socket has answered.
+function together(acquire) {
+  let pending, readers=0;
+  return async () => {
+    const opening=pending??=acquire();
+    let release;
+    try { release=await opening; }
+    catch (e) { if (opening===pending) pending=null; throw e; }
+    readers++;
+    let active=true;
+    return () => {
+      if (!active) return;
+      active=false;
+      if (!--readers) { pending=null; release(); }
+    };
+  };
+}
 
 async function acquire(socketPath) {
   const socket = createConnection(socketPath);
@@ -22,11 +42,12 @@ async function acquire(socketPath) {
   }
 }
 
-export async function labGateway({port,token,sessionKey,projects,leaseSocket,
+export async function labGateway({port,token,sessionKey,projects,leaseSocket,lookups=false,
   connect=connectGatewayClient,lease=()=>acquire(leaseSocket)}) {
   if (port !== 24993 || !token || !/^agent:makaron:explicit:vlab-dev-voice-d-[a-z0-9-]{1,60}$/u.test(sessionKey))
     throw Error('Expected isolated VLab Gateway');
   const tasks = new Map();
+  const enter=together(lease);
   const key = p => JSON.stringify([p.voiceSessionId,p.callId]);
   const byCall = p => [...tasks.values()].find(t=>t.key===key(p));
   const receipt = t => ({taskId:t.id,runId:t.id,runs:[t.id],status:t.status,text:t.text,error:t.error});
@@ -59,8 +80,40 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,
   }
   const client = await connect({url:'ws://127.0.0.1:24993',token,scopes:['operator.read','operator.write'],
     caps:[],subscribeSessions:false,onEvent});
+  // Discover once at service startup. The real Gateway rechecks permission
+  // on every invocation. Never offer arbitrary tool forwarding or host exec.
+  const reads=new Set();
+  if (lookups) {
+    const catalog=await client.request('tools.catalog',{agentId:'makaron',includePlugins:true},{timeoutMs:15000});
+    for (const group of catalog.groups??[]) for (const {id} of group.tools??[])
+      if (['web_search','web_fetch','memory_search'].includes(id)) reads.add(id);
+  }
+  async function lookup({agentId,sessionKey:target,name,args}) {
+    if (agentId!=='makaron' || target!==sessionKey || !reads.has(name)) throw Error('Lookup not allowed');
+    const checked=validateTool(name,args);
+    const release=await enter();
+    try {
+      const r=await client.request('tools.invoke',{agentId,sessionKey,name,args:checked},{timeoutMs:25000});
+      const info=r?.output?.details;
+      if (r?.ok!==true || r.output?.isError || info?.disabled || info?.unavailable || info?.error)
+        return {ok:false,error:{code:'LOOKUP_UNAVAILABLE',message:name==='memory_search'
+          ?'VLab 个人记忆暂不可用，无法确认；项目文件可在工作区单独查。':'本次查询没有成功。'}};
+      return r;
+    } finally { release(); }
+  }
   const abort = t => client.request('chat.abort',{sessionKey,runId:t.id},{timeoutMs:8000});
-  async function start(p) {
+  let starting;
+  function start(p) {
+    if (starting) {
+      if (p.sessionKey===sessionKey && key(p)===starting.key && p.publicQuestion===starting.question)
+        return starting.promise;
+      throw Error('已有一个项目任务正在提交。');
+    }
+    const promise=submit(p).finally(()=>{ starting=null; });
+    starting={key:key(p),question:p.publicQuestion,promise};
+    return promise;
+  }
+  async function submit(p) {
     if (p.sessionKey !== sessionKey || !p.voiceSessionId || !p.callId || !p.publicQuestion?.trim()) throw Error('Invalid lab task');
     const existing = byCall(p);
     if (existing) {
@@ -71,7 +124,7 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,
     const change = await projects.begin(p.voiceSessionId);
     const message = [change.context,'本次电话委托（限以上范围）',p.publicQuestion,'用一句话说明实际结果，不念代码、服务器路径或内部文件名。'].join('\n');
     if (message.length>=16000) throw Error('Lab request too long');
-    const release = await lease();
+    const release = await enter();
     const id = 'vlab-dev-voice-d-'+randomUUID();
     const t = {id,key:key(p),change,question:p.publicQuestion,status:'running',release};
     tasks.set(id,t);
@@ -96,15 +149,18 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,
   }
   return {
     labSession:sessionKey, openProject:projects.openProject,
-    labTools:new Set(['current_time','show_content','delegate_to_v','cancel_task','end_call']),
+    labTools:new Set(['current_time','show_content','delegate_to_v','cancel_task','end_call',...reads]),
     get ready() {return client.ready;},
     stop() {client.stop();},
     async request(method,p={}) {
-      if (method==='tools.catalog') return {groups:[]};
+      if (method==='tools.catalog') return {groups:reads.size?[{tools:[...reads].map(id=>({id}))}]:[]};
+      if (method==='tools.invoke') return lookup(p);
       if (method==='chat.history' && p.sessionKey===sessionKey) {
         // No lab transcripts or calls to the remote Gateway on the dial path.
         const last=[...tasks.values()].at(-1);
-        return {messages:last?.status==='running'?[{role:'assistant',content:[{type:'text',text:'上一次电话委托还在后台处理。'}]}]:[]};
+        const status=last?.status==='running'?'上一次电话委托还在后台处理。':
+          last?.status==='ok' && last.text ? '上一次电话的后台项目回执（历史资料）：'+last.text.slice(0,280) : '';
+        return {messages:status?[{role:'assistant',content:[{type:'text',text:status}]}]:[]};
       }
       if (method==='voice.product.task.start') return start(p);
       if (method==='voice.product.task.lookup') {
