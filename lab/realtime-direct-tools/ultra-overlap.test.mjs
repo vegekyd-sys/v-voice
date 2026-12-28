@@ -9,7 +9,9 @@ function harness({openRoom=true,paused=true,agentYield=false,confirmYield=false,
     chat:async function*({messages,tools}) {
       assert.deepEqual(tools,[]);
       assert.match(messages[0].content,/插话/u);
-      assert.match(messages[0].content,confirmYield ? /等待对方下一句/u : /这句话会和下一句合在一起处理/u);
+      const handoff=confirmYield && agentYield && messages.at(-1).content.endsWith('听完了，请选 K 或 R。');
+      assert.match(messages[0].content,handoff ? /由完整对话决定/u : /这句话会和下一句合在一起处理/u);
+      if (handoff) assert.doesNotMatch(messages[0].content,/^L /mu);
       sent.push(messages.at(-1).content);
       yield {type:'text',text:await (answers.shift()??'U')};
     },now:()=>tick, recent:[],position:{responseId:'answer'},choices:[],

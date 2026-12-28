@@ -633,8 +633,8 @@ const LIVE_TURN = `电话现场：你正在说话，有人开口。此刻由你�
 - 旁聊、叫别人名字、对别人说的话、附和或让你继续原话，只输出 - 。这会原位续播，禁止重讲或执行新任务。
 - 对方向你接过话头，正在补充、改口、纠正、思考，说了一半或希望你听，只输出 … 。这会停掉原话并静听。省掉所有口头应答，别猜后半句。
 - 只有完整且需要你现在回答的问题或请求才直接说话或用工具。未播出的部分对方不知道。不要抢着把原话讲完。`;
-const answerNote = position => (ultraFloorNote(position,true) ?? '') +
-  '你在拟一份口头回答。区分目前播放器的下文和先前被打断的内容。如果对方要回到前一个话题、接上遗漏部分或指定换讲某一段，直接从他要听的地方接上，别重讲、别再确认。反复提出同一请求说明上次续播可能没有满足他。只在确实要原样听当前下文、附和或旁聊时用 - 。他还没讲完用 … 静听。';
+const answerNote = (position,fullTurn) => (ultraFloorNote(position,true) ?? '') +
+  (fullTurn ? LIVE_TURN : '你在拟一份口头回答。区分目前播放器的下文和先前被打断的内容。如果对方要回到前一个话题、接上遗漏部分或指定换讲某一段，直接从他要听的地方接上，别重讲、别再确认。反复提出同一请求说明上次续播可能没有满足他。只在确实要原样听当前下文、附和或旁聊时用 - 。他还没讲完用 … 静听。');
 
 export class UltraVoiceBridge {
   /**
@@ -1332,7 +1332,7 @@ export class UltraVoiceBridge {
       // The caller continued before the first answer. Prepare the same
       // combined message the final would use, without changing history.
       const messages=this.messagesWith({role:'user',content:text},undefined,true,position);
-      if (position) messages.splice(-1,0,{role:'system',content:answerNote(position)});
+      if (position) messages.splice(-1,0,{role:'system',content:answerNote(position,this.workspace && this.request.agentYield)});
       if (revising) {
         const previous=messages.at(-2);
         const prefix=this.mergeNext ?? this.lastUserText();
@@ -2297,7 +2297,7 @@ export class UltraVoiceBridge {
     // Words said over V: Ultra is told so, or it takes its whole reply for said and a listener's 「嗯」 for a turn to answer
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
     const joined = floor && !this.deferredResult?.report && this.deferredResult;
-    if (overlap && !note) note = answerNote(overlap.position);
+    if (overlap && !note) note = answerNote(overlap.position,this.workspace && this.request.agentYield);
     if (floor && !note) {
       note = this.agentFloor ? (ultraFloorNote(this.floorPosition,true) ?? '') + LIVE_TURN :
         ultraFloorNote(this.goal?.preparedSlides ? {said: this.floorPosition?.said} : this.floorPosition,Boolean(this.roomPrompt()));

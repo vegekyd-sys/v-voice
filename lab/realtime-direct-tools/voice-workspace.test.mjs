@@ -354,3 +354,35 @@ test('reviewed OpenClaw skills are named on read_file, loaded only on demand, an
   await wait(()=>guest.spoken.length);
   assert.doesNotMatch(JSON.stringify(guest.requests[0]),/project-review|read_file/);
 });
+
+test('a D floor decision cannot publish a speculative command; the full agent can wait, act or answer',async t=>{
+  for (const mode of ['keep','listen','wait','command','answer']) {
+    const box=await sandbox(t);
+    const target=box.folder+'/example.txt';
+    const h=await phone(t,box,[
+      mode==='wait'?reply('…'):mode==='answer'?reply('四十二。'):tool('save','write_file',{path:'example.txt',content:'ok'}),
+      reply('保存好了。')]);
+    let played=0;
+    h.b.request.onAudio=()=>played++;
+    h.b.request.agentYield=true;
+    h.b.request.onFloorAnswer=()=>true;
+    h.b.enableAgentFloor=h.b.answersFloor=true;
+    h.b.history.push({role:'user',content:'用这个新问题测试。'});
+    const gate=Promise.withResolvers();
+    const turn=h.b.runTurn({floor:true,overlap:{position:{responseId:'old',said:'开头。',ahead:'后续。'},
+      decide:()=>gate.promise,possibleContinuation:()=>null}});
+    await wait(()=>h.requests.length>0);
+    await assert.rejects(stat(target),e=>e.code==='ENOENT');
+    assert.equal(played,0);
+    assert.ok(h.requests[0].messages.some(m=>m.content?.includes('只输出 …')));
+    gate.resolve(['keep','listen'].includes(mode)?mode:'reply');
+    await turn;
+    await wait(()=>!h.workspace.busy);
+    if (mode==='command') {
+      await wait(()=>h.spoken.length>0);
+      assert.equal(await readFile(target,'utf8'),'ok');
+    } else await assert.rejects(stat(target),e=>e.code==='ENOENT');
+    if (mode==='answer') assert.equal(h.spoken.join(''),'四十二。');
+    if (['keep','listen','wait'].includes(mode))assert.equal(played,0,mode);
+  }
+});
