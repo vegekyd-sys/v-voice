@@ -320,7 +320,8 @@ test('a D call retries one lost opening link on the same model, never a rejectio
       assert.equal(wires.length,2);
       assert.equal(wires[0].socket.closed,true);
       assert.equal(wires[0].sent.length,0);
-      assert.deepEqual(notices,[{stage:'ultra-asr-qwen',kind:'opening-retry'}]);
+      assert.deepEqual(notices,[{stage:'ultra-asr-qwen',kind:'opening-retry',
+        category: mode==='dropped'?'closed-before-setup':'transport'}]);
       if(mode==='twice'){
         reset(wires[1]);
         await assert.rejects(ready,/connection failed/);
@@ -333,7 +334,8 @@ test('a D call retries one lost opening link on the same model, never a rejectio
     }else{
       await assert.rejects(ready,/Qwen ASR/);
       assert.equal(wires.length,1,mode);
-      assert.equal(notices.length,0);
+      const category={auth:'http-403',configuration:'transport',unexpected:'unexpected-model',provider:'rejected'}[mode];
+      assert.deepEqual(notices,category?[{stage:'ultra-asr-qwen',kind:'opening-failed',category}]:[]);
     }
   }
 });

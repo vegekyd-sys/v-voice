@@ -489,6 +489,17 @@ test('Ultra model receipts contain only model, timing and cumulative counts, nev
  assert.deepEqual(rows.slice(6).map(e=>e.kind),['renewed','renewal-failed','drain-failed']);
 });
 
+test('ASR opening diagnostics accept a status or a fixed label without server errors or addresses',async t=>{
+ const f=await fixture(t); f.created('v1','ultra');
+ const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-asr-qwen',kind:'opening-failed',error:'SECRET'};
+ for(const category of ['http-429','http-503','transport','http-403 SECRET','http-401\nSECRET',['auth']])
+   assert(f.log.audit({...row,category}));
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual(rows.slice(1).map(r=>r.category),['http-429','http-503','transport',undefined,undefined,undefined]);
+});
+
 test('room isolation and dialect receipts retain only bounded labels',async t=>{
  const f=await fixture(t); f.created('v1','ultra');
  const event={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-room',kind:'activity',

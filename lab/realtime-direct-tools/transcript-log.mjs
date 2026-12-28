@@ -161,8 +161,11 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         return enqueue({...owner,type:event.type,...safe});
       }
       if(event.stage==='ultra-asr-qwen'){
-        if(owner.provider!=='ultra'||!['started','usage','opening-retry','renewed','renewal-failed','drain-failed'].includes(event.kind))return false;
+        if(owner.provider!=='ultra'||!['started','usage','opening-retry','opening-failed','renewed','renewal-failed','drain-failed'].includes(event.kind))return false;
         const safe={stage:event.stage,kind:event.kind};
+        if(['opening-retry','opening-failed','renewal-failed'].includes(event.kind) &&
+          typeof event.category==='string' && /^(?:http-[45]\d\d|transport|socket|auth|quota|server|rejected|setup-timeout|closed-before-setup|unexpected-(?:session|model|task-end)|invalid-result|send-failed)$/.test(event.category))
+          safe.category=event.category;
         if(event.kind==='started' && ['qwen-audio-3.1-asr-flash-streaming','qwen3.8-livetranslate-flash-realtime'].includes(event.model))safe.model=event.model;
         if(event.kind==='usage')for(const key of ['seconds','inputTokens','outputTokens']){
           if(!Number.isSafeInteger(event[key])||event[key]<0)return false;

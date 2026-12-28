@@ -81,10 +81,14 @@ export class LiveCall {
       if (this.closed || this.ending || !this.options.retryOpening || !error?.retryOpening) throw error;
       // The failed link never got a session or audio. Stay on the same
       // recognizer and microphone clock. Concurrent callers share one retry.
-      this.options.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'opening-retry'});
+      this.options.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'opening-retry',category:error.openingCategory});
       this.active=this.open(0);
       return this.active.connect();
-    }).then(()=>this);
+    }).then(()=>this,error=>{
+      if (!this.closed && !this.ending && this.options.retryOpening && error?.openingCategory)
+        this.options.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'opening-failed',category:error.openingCategory});
+      throw error;
+    });
   }
 
   // An onset can precede its first word. Compare on the microphone clock
@@ -211,17 +215,18 @@ export class LiveCall {
       next=this.next=this.open(this.epoch+1);
       await next.connect();
       if (next.state!=='running') throw Error('Standby ASR closed');
-    } catch {
-      if (this.next===next) this.failedStandby();
+    } catch (error) {
+      if (this.next===next) this.failedStandby(error?.openingCategory);
       return;
     }
     if (this.next===next) this.switchIfQuiet();
   }
 
-  failedStandby() {
+  failedStandby(category) {
     this.cancelNext();
     this.retryAt=this.evidence.at()+BACKOFF_MS;
-    this.options.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'renewal-failed'});
+    this.options.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'renewal-failed',
+      ...(this.options.retryOpening && category && {category})});
   }
 
   switchIfQuiet() {

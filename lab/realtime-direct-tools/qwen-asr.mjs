@@ -142,8 +142,13 @@ export class QwenAsrStream {
     this.timer = setTimeout(() => this.fail('setup timeout'), this.setupTimeoutMs);
     try {
       const socket = this.socket = this.makeSocket();
-      socket.on('error', e => this.fail('connection failed',
-        ['ECONNRESET','EPIPE','EAI_AGAIN','ENETUNREACH','ETIMEDOUT'].includes(e?.code)));
+      socket.on('error', e => {
+        // ws embeds the upgrade status in an Error. Do not retain the
+        // original error, response headers or endpoint.
+        const status=/^Unexpected server response: ([45]\d\d)$/.exec(e?.message)?.[1];
+        const transient=['ECONNRESET','EPIPE','EAI_AGAIN','ENETUNREACH','ETIMEDOUT'].includes(e?.code);
+        this.fail('connection failed', transient, status ? 'http-'+status : transient ? 'transport' : 'socket');
+      });
       socket.on('close', code => {
         if (this.state === 'closed') return;
         if (this.state === 'opening') return this.fail('closed before setup',code===1006);
@@ -211,7 +216,13 @@ export class QwenAsrStream {
 
   realtime(message,resolve) {
     const {type,session,response} = message;
-    if (type==='error') return this.fail('session rejected');
+    if (type==='error') {
+      const code=String(message.error?.code??'');
+      const category=/throttl|rate.?limit|quota|concurrent/i.test(code)?'quota':
+        /server|internal|unavailable/i.test(code)?'server':
+        /auth|forbidden|access/i.test(code)?'auth':'rejected';
+      return this.fail('session rejected',false,category);
+    }
     if (type==='session.finished') {
       if (this.state==='running' && this.live.sentBytes && this.onRemoteEnd) {
         // A clean provider end is not a protocol error. Keep only unsent
@@ -322,13 +333,16 @@ export class QwenAsrStream {
     this.send(this.endFrame());
   }
 
-  fail(reason, transient=false) {
+  fail(reason, transient=false, category) {
     if (this.state === 'closed') return;
     const opening = this.state === 'opening';
     const error = Error('Qwen ASR ' + reason);
     // Only transport failure before a service session exists. Never carry
     // opaque socket errors, API messages or server URLs into diagnostics.
-    if (opening && this.live && !this.configured && transient) error.retryOpening=true;
+    if (opening && this.live) {
+      error.openingCategory=category ?? reason.replaceAll(' ','-');
+      if (!this.configured && transient) error.retryOpening=true;
+    }
     this.close(error);
     if (!opening) this.onError?.(error);
   }
