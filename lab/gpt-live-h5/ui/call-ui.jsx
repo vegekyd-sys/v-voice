@@ -428,6 +428,7 @@ function Controls({state, actions, attachments, onHeight, children, camera, onCa
       {children}
       {camera && cameraHost?.current && active && canUsePhotos && enabled && createPortal(<Camera
         key={attaching ? "attachment" : "camera"} attachment={attaching} owner={actions.cameraOwner?.()} nativePreview={state.nativeSettings && state.nativeCamera ? actions.nativePreview : undefined}
+        watchShutter={sharing ? actions.watchShutter : undefined}
         onFrame={sharing ? actions.cameraFrame : undefined} onShareEnd={sharing ? actions.cameraOff : undefined}
         setProactive={sharing && modelTraits(state.model).proactiveSpeech ? actions.setProactive : undefined}
         result={sharing ? cameraResult : undefined} onPhoto={photo => void addPhoto(photo, !attaching)} onClose={() => onCamera(false)} />,cameraHost.current)}

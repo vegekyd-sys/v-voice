@@ -5435,3 +5435,60 @@ test('call control reports a task that finished just before Stop as completed, n
  assert.equal(receipt.processCleanupFailures,0);
  assert(f.audit.some(e=>e.type==='backend.completed'&&e.result==='刚刚完成的结果'));
 });
+
+test('portrait six-turn binding: capture, continue, recapture, stale id, revisit, continue',async t=>{
+ const {createAssetShelf,SELF_IMAGE}=await import('../gpt-live-h5/board-assets.mjs');
+ const assets=createAssetShelf({standing:[SELF_IMAGE]}),commands=[];
+ assets.share=async q=>q==='standing:v'?{url:'https://fixture.test/V.jpg'}:null;
+ const f=await fixture(undefined,'grok',{assets,ownerMedia:true,mediaCli:{forCall:async()=>({execute:async command=>{
+  commands.push(command);
+  return {isError:false,media:{kind:'image',url:'https://fixture.test/result'+commands.length+'.jpg'},content:[{type:'text',text:'done'}],details:{status:'completed'}};
+ }})}});
+ t.after(()=>f.service.dispose());
+ const owner=f.reservation.voiceSessionId;
+ const photo=name=>assets.add(owner,{url:'https://fixture.test/'+name+'.jpg',source:'upload',name:'测试原片'}).id;
+ const run=async(images,photo,command=false)=>{
+   const id='portrait'+commands.length;
+   f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'测试请求'+id,item_id:id});
+   const args={kind:'image',prompt:'站在旁边'+id,images,...(photo?{photo}:{})};
+   if(command)f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare --image v '站在旁边'"},id);
+   else f.call('create_visual',args,id);
+   assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===id)));
+   return assets.page(owner).assets.at(-1).id;
+ };
+ const a=photo('A'),one=await run(['v'],null,true);
+ await run([one]);
+ const b=photo('B'),two=await run([b,'v']);
+ photo('C');await run([two,'v']);
+ await run([a,'v'],'previous');
+ await run([one],'continue');
+ const refs=commands.map(c=>[...c.matchAll(/https:\/\/fixture.test\/([A-Za-z0-9]+)\.jpg/g)].map(m=>m[1]).join('+'));
+ t.diagnostic('fixture: '+refs.join(','));
+ assert.deepEqual(refs,['A+V','A+V','B+V','C+V','A+V','A+V']);
+ assert.ok(commands.every(c=>c.includes('--image-model gpt-image-2.6-flare')&&!c.includes('以下只落实')));
+});
+
+test('camera shutter is a one-shot live edit cue, never a frame tick, still upload or retry',async t=>{
+ const commands=[];
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,lendFrame:fakeFrameLender([]),
+   mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+ t.after(()=>f.service.dispose());
+ const id=f.reservation.voiceSessionId, cues=()=>f.client.sent.filter(x=>x.type==='camera.captured');
+ const frame=still=>f.service.sendImage(id,Buffer.from([255,216,255,1,2,3,255,217]),{still});
+ const edit=async callId=>{
+   f.event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',
+     arguments:JSON.stringify({kind:'image',prompt:'拍一张照片',images:['camera']})}]});
+   assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===callId)));
+ };
+ frame(false);phoneTurn(f,'拍一张照片','first');
+ assert.equal(cues().length,0);
+ await edit('first');
+ assert.deepEqual(cues(),[{type:'camera.captured',turn:1,voiceSessionId:id}]);
+ frame(false);await edit('retry');
+ assert.equal(cues().length,1);
+ frame(false);phoneTurn(f,'再拍一张','second');await edit('second');
+ assert.equal(cues().length,2);
+ frame(true);phoneTurn(f,'改上传的照片','still');await edit('still');
+ assert.equal(cues().length,2);
+ assert.equal(commands.length,4);
+});

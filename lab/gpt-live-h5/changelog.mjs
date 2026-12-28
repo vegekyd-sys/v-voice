@@ -229,6 +229,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-portrait.20261228.1',date:'2026-12-28',
+    title:'视频通话里，和 V 拍张合影',status:'released',
+    items:[
+      '用 Ultra 分享相机，说「拍张合影，把你也加进来」。V 会选取你说话时的画面，不用按快门。网页取景框轻闪并显示「已定格」时，合影还在制作，通话可以继续。',
+      '换个姿势说「重新拍一张」，也可以说「回到第一张，把你放在左边」。修改旧照片时不会再闪。关闭分享或挂断后，临时保存的拍摄原帧会清除。',
+    ],
+  },
+  {
     version:'voice-photo.20261227.1',date:'2026-12-27',
     title:'通话中拍照添加图片',status:'released',
     items:[

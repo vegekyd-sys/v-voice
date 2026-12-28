@@ -173,7 +173,7 @@ export function createAssetEye({complete, fetchImpl = fetch, maxBytes = 4 * 1024
         return shows ? {see: shows, fits: told.fits !== false} : null;
       }
       const content = [{type: 'image_url', image_url: {url: image}},
-        {type: 'text', text: prompt ? `这张图是按这段要求生成的（图里实际画成什么样，以你看到的为准）：${bounded(prompt, 300)}` : uploaded ? '这张图是用户自己从手机里发来的。' : '这张图是 V 的后台刚做出来的。'}];
+        {type: 'text', text: prompt ? `这张图是按这段要求生成的（图里实际画成什么样，以你看到的为准）：${bounded(prompt, 300)}` : uploaded ? '用户发来的原片。准确清点人数、由左到右描述衣着与相对位置，说明背景、光源、视角和不挡人的空位。不要猜身份。' : '这张图是 V 的后台刚做出来的。'}];
       let text = '';
       for await (const chunk of complete({messages: [{role: 'system', content: lookInstructions(wanted)}, {role: 'user', content}], signal: controller.signal})) text += chunk;
       const value = json(text);
@@ -458,8 +458,26 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
         audit({type: 'board.asset-lend', voiceSessionId: owner, photo: photo.id, ok});
       }));
     },
+    // Reserve before any asynchronous upload or vision work. A failed capture is a barrier.
+    reserveShot(owner) {
+      const value=row(owner);
+      value.shot={id:null,number:(value.shot?.number??0)+1};
+      value.focus=null;
+      return value.shot;
+    },
+    shot(owner) { return owners.get(owner)?.shot; },
+    byUrl(owner,url) {
+      const row=owners.get(owner);
+      return row&&[...row.standing,...row.assets,...row.photos].find(x=>x.url===url);
+    },
+    originals(owner,shot) {
+      return (owners.get(owner)?.assets??[]).filter(x=>x.source==='upload'&&x.sequence<=shot?.number)
+        .sort((a,b)=>a.sequence-b.sequence);
+    },
+    describeFrame(frame,signal) {return see?.({bytes:frame.bytes,type:frame.type,uploaded:true,signal});},
+    focus(owner) { return owners.get(owner)?.focus; },
     /** A creation command is about to run. Ids in it become links; a new thing gets its place on the board. */
-    begin(owner, {command, turn = null, inferReference = true} = {}) {
+    begin(owner, {command, turn = null, inferReference = true, portrait = null} = {}) {
       const value = row(owner), text = String(command ?? '');
       // (--image a1 / --ref p3 / --ref '基格尔德 完全体形态': something on the shelf, by id or by name.)
       let missing = null;
@@ -474,6 +492,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
         if (!used.includes(source.id)) used.push(source.id);
         return `${lead}'${source.url}'`;
       });
+      if (portrait && (missing || !used.includes('v') || portrait.source.id!=='camera' && used[0]!==portrait.source.id)) return {command:text,error:'合影原片或V参考不可用，未提交。不要重画。'};
       if (missing) {
         const have = [...value.photos.filter(photo => photo.fits !== false).slice(-8), ...value.assets.filter(asset => asset.kind === 'image' && asset.state === 'ready').slice(-4)].map(item => `${item.id}「${item.name || item.id}」`).join('、');
         // (Looked at, and not the thing it is named for: used as the reference it would make the thing wrong again.)
@@ -495,16 +514,21 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       const key = turn ?? value, kinds = value.turns.get(key) ?? {};
       const known = kinds[creation.kind] && value.assets.find(asset => asset.id === kinds[creation.kind]);
       // (A command refused before it was submitted and written again starts the same thing anew.)
+      if (known && (known.portrait || portrait)) return {command:text,error:'本轮已绑定合影任务，不重复提交；如失败请用户确认后另起一轮重试。'};
       if (known) { if (known.state === 'failed') { known.state = 'making'; known.prompt = creation.prompt; known.refs = used; known.at = now(); changed(owner, value, {quiet: true}); } return {command: resolved, id: known.id}; }
       const origin = find(value, creation.reference);
       const parent = origin ? (origin.kind === 'video' && origin.from ? value.assets.find(item => item.id === origin.from) ?? origin : origin) : null;
       // (A version goes by the name its picture was given: "the video of X", not a nameless video.)
       const asset = add(value, fresh(value, {kind: creation.kind, state: 'making', prompt: creation.prompt, from: parent?.id ?? '', refs: used, ...(parent?.name && creation.kind === 'video' ? {name: parent.name, named: true} : {}), ...(creation.aspect ? {aspect: creation.aspect} : parent?.aspect ? {aspect: parent.aspect} : {})}));
+      if (portrait) {
+        asset.portrait=portrait;
+        if(value.shot===portrait.shot && (!value.focus || value.focus.order<portrait.order)) value.focus=portrait;
+      }
       value.turns.set(key, {...kinds, [creation.kind]: asset.id});
       if (value.turns.size > 64) value.turns.delete(value.turns.keys().next().value);
       audit({type: 'board.asset', voiceSessionId: owner, asset: asset.id, kind: asset.kind, state: 'making', from: asset.from || null, ...(used.length ? {refs: used} : {})});
       // (`turn`: asked for by the caller just now. The turn's picture is this thing.)
-      place(owner, asset, {turn: true});
+      if (!portrait || value.focus===portrait) place(owner, asset, {turn: true});
       changed(owner, value, {quiet: true});
       return {command: resolved, id: asset.id};
     },
@@ -531,7 +555,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       }
       if (asset.state === 'ready' && asset.url === url) { await wait(asset.looking, lookWaitMs); return api.facts(owner, asset.id); }
       asset.state = 'ready'; asset.url = url; asset.kind = media.kind === 'video' ? 'video' : 'image'; asset.readyAt = now();
-      if (asset.kind === 'image' && value.picked && asset.refs?.includes(value.picked)) value.picked = asset.id;
+      if ((!asset.portrait || value.focus===asset.portrait) && asset.kind === 'image' && value.picked && asset.refs?.includes(value.picked)) value.picked = asset.id;
       audit({type: 'board.asset', voiceSessionId: owner, asset: asset.id, kind: asset.kind, state: 'ready', madeMs: asset.readyAt - asset.at});
       changed(owner, value);
       await wait(look(owner, value, asset), lookWaitMs);
@@ -539,14 +563,19 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
     },
     /** A finished thing from elsewhere (V's backend): on the shelf and on the board as it is. */
     /** `bytes`/`type`: the picture itself, when the service holds it (a caller's upload): looked at from these. */
-    add(owner, {kind = 'image', url, name = '', source = 'backend', from = '', describe = true, bytes = null, type = ''} = {}) {
+    add(owner, {kind = 'image', url, name = '', source = 'backend', shot = null, from = '', describe = true, bytes = null, type = ''} = {}) {
       const value = row(owner), link = https(url);
       if (!link) return null;
       const known = value.assets.find(asset => asset.url === link);
-      if (known) return api.facts(owner, known.id);
+      if (source==='upload') {
+        shot??=api.reserveShot(owner);
+        if (known && known.source==='upload') shot.id=known.id;
+      }
+      if (known && (source!=='upload'||known.source==='upload')) return api.facts(owner, known.id);
       const asset = add(value, fresh(value, {kind: kind === 'video' ? 'video' : 'image', url: link, name: bounded(name, 14), named: Boolean(name), source, from: find(value, from)?.id ?? '', readyAt: now(), ...(describe && bytes?.length ? {bytes, type} : {})}));
+      if (shot) {shot.id=asset.id;asset.sequence=shot.number;asset.origin=shot.origin??'upload';}
       audit({type: 'board.asset', voiceSessionId: owner, asset: asset.id, kind: asset.kind, state: 'ready', source});
-      place(owner, asset);
+      if (!shot || value.shot===shot) place(owner, asset);
       changed(owner, value);
       if (describe) void look(owner, value, asset);
       return api.facts(owner, asset.id);
@@ -606,7 +635,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       const photo = value?.photos.find(item => item.id === value.picked);
       if (!ready.length) return value?.photos.length || making ? `屏幕素材现状：还没有做好的图片或视频。${making}${photo ? `用户正点着 ${photo.id}「${photo.name}」。` : ''}${photosLine(value, owner)}` : ASSET_CONTEXT_EMPTY;
       const picked = ready.find(asset => asset.id === value.picked);
-      return `屏幕素材现状：${ready.map(describe).join('；')}。${making}${picked ? `用户正点着 ${picked.id}。` : photo ? `用户正点着 ${photo.id}「${photo.name}」。` : `最新的是 ${ready.at(-1).id}。`}${photosLine(value, owner)}`;
+      return `屏幕素材现状：${value.shot ? "最新原片："+(value.shot.id??"未就绪")+"。用户要求与V合影时调用 create_visual，默认用最新原片，明确回旧图才用 previous，同张调整用 continue。原片已收到，描述稍后补齐。":""}${ready.map(describe).join('；')}。${making}${picked ? `用户正点着 ${picked.id}。` : photo ? `用户正点着 ${photo.id}「${photo.name}」。` : `最新的是 ${ready.at(-1).id}。`}${photosLine(value, owner)}`;
     },
     /** What V has at hand to make things from, by name: what was made, what was found, what it always has. */
     names(owner) {
