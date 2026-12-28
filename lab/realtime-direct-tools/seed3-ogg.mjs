@@ -45,7 +45,11 @@ export function seed3OpusSink(onPcm) {
     position = granule;
     return keep;
   }
+  // A packet boundary alone is insufficient. Require the last Ogg page,
+  // its final granule and no partial data from a subsequent page.
+  const complete = () => emitted && ended && !rest.length;
   return {
+    complete,
     write(audio) {
       if (typeof audio !== 'string') throw Error('Seed3 missing audio');
       const bytes = Buffer.concat([rest, Buffer.from(audio,'base64')]);
@@ -67,7 +71,7 @@ export function seed3OpusSink(onPcm) {
       if (parts.length) { emitted = true; onPcm(Buffer.concat(parts)); }
     },
     finish() {
-      if (!emitted || !ended || rest.length) throw Error('Seed3 incomplete Opus');
+      if (!complete()) throw Error('Seed3 incomplete Opus');
     },
     close() { decoder?.close(); decoder = null; },
   };

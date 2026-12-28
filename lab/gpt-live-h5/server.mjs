@@ -2000,6 +2000,7 @@ export async function startVoicePhone({connectCandidate} = {}) {
       if (process.env.VOICE_ULTRA_TTS==='doubao-seed-tts-3.0') {
         const {createSeed3Speech}=await import('../realtime-direct-tools/seed3-speech.mjs');
         speech3=createSeed3Speech({apiKey:process.env.VOLCENGINE_TTS_API_KEY||process.env.VOLCENGINE_REALTIME_API_KEY,
+          recoverOpusTail:Boolean(gateway?.labSession),
           transport:'ws',retryHttp:true,...(asr.timing?{openingRetryMs:3000,...(process.env.VOICE_ULTRA_TTS_SETUP==='shared'?{openingSetupMs:600,shareStandby:true}:{})}:{})});
         console.info('Ultra TTS',speech3?'doubao-seed-tts-3.0':'Seed 3 unavailable');
       }
