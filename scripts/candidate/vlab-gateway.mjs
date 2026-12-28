@@ -153,7 +153,10 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
   function projectStatus() {
     const last=[...tasks.values()].at(-1);
     if (!last) return {ok:true,active:false,status:'none'};
+    // A short answer can be meaningless on redial. Pair it with the public
+    // task only on an explicit status read, never with the backend envelope.
     return {ok:true,active:last.status==='running',status:last.status==='ok'?'completed':last.status,
+      originalRequest:last.question.slice(0,1000),
       ...(last.text && {summary:last.text.slice(0,4000)}),...(last.error && {error:last.error})};
   }
   return {

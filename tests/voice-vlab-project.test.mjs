@@ -138,9 +138,9 @@ async function transport(t,overrides={}) {
       }};
     },...overrides});
   const rpc=(what,p)=>gateway.request('voice.product.task.'+what,p);
-  const event=(id,state='final',at=sessionKey)=>onEvent({event:'chat',payload:{
-    runId:id,sessionKey:at,state,message:{role:'assistant',content:[{type:'text',text:'保留开始按钮，已加暂停。'}]}}});
-  return {...f,phone,sent,rpc,event,gateway,releases:()=>releases};
+  const event=(id,state='final',at=sessionKey,text='保留开始按钮，已加暂停。')=>onEvent({event:'chat',payload:{
+    runId:id,sessionKey:at,state,message:{role:'assistant',content:[{type:'text',text}]}}});
+  return {...f,phone,redial:f.phone,sent,rpc,event,gateway,releases:()=>releases};
 }
 
 test('an interactive receipt follows the exact owner call, tool call and background run only',async t=>{
@@ -302,11 +302,28 @@ test('two simultaneous submissions share the original receipt and never race a s
   const result=await first;
   assert.deepEqual(await again,result);
   assert.equal(sent.length,1);
-  assert.deepEqual(gateway.projectStatus(),{ok:true,active:true,status:'running'});
+  assert.deepEqual(gateway.projectStatus(),{ok:true,active:true,status:'running',originalRequest:request.publicQuestion});
   await event(result.runId);
   assert.equal(gateway.projectStatus().status,'completed');
   assert.match(gateway.projectStatus().summary,/暂停/);
   const history=await gateway.request('chat.history',{sessionKey});
   assert.match(history.messages[0].content[0].text,/可查项目状态/);
   assert.doesNotMatch(JSON.stringify(history),/暂停|\.draft-|widgets\//);
+});
+
+test('redial pairs a terse result with its own public task, never the private envelope or a previous result',async t=>{
+  const {gateway,rpc,event,phone,redial}=await transport(t);
+  const first=await rpc('start',request);
+  await event(first.runId);
+  phone.close();
+  const next=await redial('second');
+  const publicQuestion='从练习表算本周总数';
+  const second=await rpc('start',{...request,voiceSessionId:'second',callId:'tool2',publicQuestion,question:'private envelope'});
+  assert.deepEqual(gateway.projectStatus(),{ok:true,active:true,status:'running',originalRequest:publicQuestion});
+  next.close();
+  await event(second.runId,'final',sessionKey,'17');
+  await redial('third');
+  assert.deepEqual(gateway.projectStatus(),{ok:true,active:false,status:'completed',originalRequest:publicQuestion,summary:'17'});
+  const history=await gateway.request('chat.history',{sessionKey});
+  assert.doesNotMatch(JSON.stringify(history),/练习表|private envelope|17|暂停/);
 });
