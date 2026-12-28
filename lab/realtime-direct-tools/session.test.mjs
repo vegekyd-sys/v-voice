@@ -29,7 +29,7 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
   send(raw){const value=JSON.parse(raw);this.sent.push(value);if(value.type==='session.update')queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.updated'})),false));if(value.type==='session.create'){const complete=()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:value.session.id??'fixture-dialog'}})),false);if(options.providerSetup)options.providerSetup(complete);else queueMicrotask(complete);}}
   close(){this.readyState=3;this.emit('close');}}
  class Server {handleUpgrade(req,socket,head,done){done(socket);}close(){}}
- const gateway={request:async(method,args)=>{
+ const gateway={projectReceipt:options.projectReceipt,request:async(method,args)=>{
   if(method==='tools.catalog')return {groups:[{tools:(options.catalog??['memory_search','web_search','web_fetch','exec','process']).map(id=>({id}))}]};
   invocations.push(args);
   if(method==='voice.product.task.start'){sdkTask={taskId:'sdk-fixture-task',runId:'sdk-fixture-run',runs:['sdk-fixture-run'],status:'running',progress:[]};return {taskId:sdkTask.taskId,runId:sdkTask.runId};}
@@ -4732,6 +4732,35 @@ test('live delivery replaces pacing cues while leaving identity and account boun
  }
  assert(gptLiveDelegationPolicy(new Set()).includes(TURN_GUIDANCE));
  for(const model of ['seeduplex','grok'])assert(directInstructions([], '', model).startsWith(V_FRONTEND_PERSONA));
+});
+
+for (const shown of [true,false]) test('D reports the interactive display receipt without a second card, shown='+shown,async t=>{
+ const messages=[], receipts=[];
+ const f=await fixture(undefined,'ultra',{
+  workspaceOwner:true,ownerMedia:true,
+  projectReceipt:ids=>{receipts.push(ids);return {shown};},
+  ultra:{workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,
+   createAsr(){return {connect:async()=>{},append(){},close(){}};},
+   chat:scriptedUltra(createUltraChat,async function*(r){
+    messages.push(r.messages);
+    if(messages.length===1){
+     yield {type:'tools',calls:[{id:'app-1',name:'delegate_to_v',args:{voice:'我去改。',question:'改节拍练习。'}}]};
+     return;
+    }
+    yield {type:'text',text:'改好了。'};
+   }),
+   async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}},
+ });
+ t.after(()=>f.service.dispose());
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'请后台改节拍练习。'})),false);
+ await until(()=>f.audit.some(e=>e.type==='backend.started'));
+ const text=shown?'已改好。':'已保存。'+'练习说明。'.repeat(40);
+ f.completeBackend(text);
+ const terminal=()=>messages.flat().find(m=>m.tool_call_id==='app-1'&&JSON.parse(m.content).status==='completed');
+ await until(()=>terminal());
+ assert.deepEqual(receipts,[{voiceSessionId:f.reservation.voiceSessionId,callId:'app-1',runId:'sdk-fixture-run'}]);
+ assert.equal(JSON.parse(terminal().content).shown,shown);
+ assert.equal(f.client.sent.filter(e=>e.type==='backend.result').length,0);
 });
 
 test('Ultra speaks the completed task after showing the full report, with one backend run',async t=>{

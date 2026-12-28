@@ -70,6 +70,9 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
     t.publishing = true;
     try {
       const page = await t.change.finish();
+      // Only the owning call's display callback can confirm an open page.
+      // The backend's final text and a file on disk are not display proof.
+      if (page) t.page={shown:page.shown===true};
       const result = visibleText(p.message);
       const text = page ? [result, page.shown?'新版已在讲解中打开。':'新版已保存，可按名称打开。'].filter(Boolean).join('') : result;
       if (text) finish(t,'ok',text);
@@ -156,6 +159,10 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
   return {
     labSession:sessionKey, openProject:projects.openProject,
     projectStatus,
+    projectReceipt({voiceSessionId,callId,runId}) {
+      const t=tasks.get(runId);
+      if (t?.status==='ok' && t.key===key({voiceSessionId,callId})) return t.page;
+    },
     labTools:new Set(['current_time','show_content','delegate_to_v','openclaw_agent_control','cancel_task','end_call',...reads]),
     get ready() {return client.ready;},
     stop() {client.stop();},

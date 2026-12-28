@@ -1921,12 +1921,15 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         });
       }else if(backgroundAck){
         const presentation=presentBackendResult(result);
-        const displayFullResult=Boolean(presentation)&&(s.publicVoice||presentation.long||presentation.media);
+        // An interactive publication already has a display receipt. Don't
+        // replace it with a Markdown card, or tell Ultra it wasn't shown.
+        const page=s.workspaceSocket ? s.gateway.projectReceipt?.({voiceSessionId:s.id,callId:call.callId,runId:result?.runId}) : undefined;
+        const displayFullResult=Boolean(presentation)&&(Boolean(page)||s.publicVoice||presentation.long||presentation.media);
         const requester=audienceOf(audienceKeys.get(ownerBridge));
         const target=resultBridge(s,ownerBridge,requester),moved=!target;
         // A task's result is a new subject for the page, even right after a picture made in the same caller turn.
         if(target&&presentation&&!result?.cancelled&&s.display)lesson?.subject?.(s.id);
-        const receipt=(moved||displayFullResult)?await publishContent(s,call.callId,presentation?.text??JSON.stringify(result)):null;
+        const receipt=page??((moved||displayFullResult)?await publishContent(s,call.callId,presentation?.text??JSON.stringify(result)):null);
         if(receipt&&(!current(s)||s.epoch!==epoch))return;
         let spokenText=!s.display?speakerSpokenText(presentation):receipt?.shown?presentation.spokenText:presentation?.spokenText.replace(LONG_RESULT_NOTICE,'完整结果已准备好，屏幕正在同步。');
         // With the board, a finished task is told the way a lesson is: one script written from the
@@ -1934,7 +1937,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         // a page about something else, and a report nobody was shown). The report itself stays on screen.
         // No script: the result is said as it always was.
         let told=false;
-        if(lesson?.available&&lesson.results!==false&&lessonTools(s).length&&target&&presentation&&!presentation.media&&!result?.cancelled&&typeof result?.error!=='string'&&Array.from(String(presentation.text)).length>=120){
+        if(!page&&lesson?.available&&lesson.results!==false&&lessonTools(s).length&&target&&presentation&&!presentation.media&&!result?.cancelled&&typeof result?.error!=='string'&&Array.from(String(presentation.text)).length>=120){
           // The result is in hand while its script is written: a voice that answers by itself is told so,
           // or it answers "still looking" in those seconds.
           target.backgroundResultReady?.(call.callId);

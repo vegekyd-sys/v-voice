@@ -143,8 +143,20 @@ async function transport(t,overrides={}) {
   return {...f,phone,sent,rpc,event,gateway,releases:()=>releases};
 }
 
+test('an interactive receipt follows the exact owner call, tool call and background run only',async t=>{
+  const {gateway,sent,rpc,event,dir}=await transport(t);
+  const {runId}=await rpc('start',request);
+  const owner={...request,runId};
+  assert.equal(gateway.projectReceipt(owner),undefined);
+  await writeFile(join(dir,draft({context:sent[0].params.message})),'<button>暂停</button>');
+  await event(runId);
+  assert.deepEqual(gateway.projectReceipt(owner),{shown:true});
+  for (const field of ['voiceSessionId','callId','runId'])
+    assert.equal(gateway.projectReceipt({...owner,[field]:'other'}),undefined);
+});
+
 test('only a confirmed isolated run publishes; completion after hangup never sends or plays on a new session',async t=>{
-  const {sent,phone,rpc,event,releases,dir,received}=await transport(t);
+  const {gateway,sent,phone,rpc,event,releases,dir,received}=await transport(t);
   const a=await rpc('start',request);
   assert.equal((await rpc('lookup',request)).runId,a.runId);
   assert.equal((await rpc('start',request)).runId,a.runId);
@@ -166,6 +178,7 @@ test('only a confirmed isolated run publishes; completion after hangup never sen
   await event(a.runId);
   const receipt=await rpc('read',a);
   assert.equal(receipt.status,'ok');
+  assert.deepEqual(gateway.projectReceipt({...request,runId:a.runId}),{shown:false});
   assert.match(receipt.text,/已加暂停/u);
   assert.equal(received.length,1);
   assert.equal((await readdir(dir)).length,2);
