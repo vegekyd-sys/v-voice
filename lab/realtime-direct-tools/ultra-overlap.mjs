@@ -222,10 +222,10 @@ export function createOverlap({chat, recent, position, bookmark, choices, normal
       if (signal.aborted) { abort(); return null; }
       signal.addEventListener('abort',abort,{once:true});
       try {
-        // Fast disposition sees a mutable draft. K can resume audio
-        // immediately, but must not silently discard a confirmed question.
-        // A full quiet read and genuine interruptions keep the fast path.
-        const review = matched && quickRead && (pending || verdict==='keep');
+        // A quick preview is told the caller is still speaking. It can pause
+        // or resume playback, but cannot decide to wait for another utterance
+        // after a real endpoint. Quiet reads already have that information.
+        const review = matched && quickRead && (pending || verdict==='keep' || agentYield && verdict==='listen');
         let action = matched && !review && verdict;
         if (!action) {
           const final = decideOverlap(chat,{agentYield,recent,bookmark,choices,text,signal:controller.signal});
