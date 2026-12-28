@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createLiveH5Server ,callAttemptLimit} from "./server.mjs";
+import {gptLiveFromEnv} from '../realtime-direct-tools/gpt-live-auth.mjs';
 import {createDirectVoiceService} from '../realtime-direct-tools/session.mjs';
 import {SEEDUPLEX_VOICE_CHOICES} from '../seeduplex-realtime-provider.mjs';
 import { transcriptEvent } from "./events.mjs";
@@ -17,7 +18,7 @@ async function fixture(t, overrides = {}) {
   } };
   if (overrides.gatewayReady !== undefined) gateway.ready = overrides.gatewayReady;
   const offers = [];
-  const bridge = createLiveH5Server({ gateway, offer: async (session, sdp) => { offers.push({ session, sdp }); return "v=0\r\nanswer"; }, enableGrok: overrides.enableGrok ?? true, enableGptLive11: overrides.enableGptLive11 ?? false, enableGptLiveOne: overrides.enableGptLiveOne ?? true, preview: overrides.preview, defaultModel: overrides.defaultModel, avatarLog: overrides.avatarLog, avatarEvaluate: overrides.avatarEvaluate, directVoice: overrides.directVoice, board:overrides.board,boardAssets:overrides.boardAssets,gptProvider:overrides.gptProvider, speakerRouting:overrides.speakerRouting, phoneInputPolicy:overrides.phoneInputPolicy,callControlEvaluate:overrides.callControlEvaluate,...(overrides.callControlAudit?{callControlAudit:overrides.callControlAudit}:{}),...(overrides.director?{director:overrides.director,directorOrigin:overrides.directorOrigin}:{}) });
+  const bridge = createLiveH5Server({ gateway, offer: async (session, sdp) => { offers.push({ session, sdp }); return "v=0\r\nanswer"; }, enableGrok: overrides.enableGrok ?? true, enableGptLive11: overrides.enableGptLive11 ?? false, enableGptLive12: overrides.enableGptLive12 ?? false, enableGptLiveOne: overrides.enableGptLiveOne ?? true, preview: overrides.preview, defaultModel: overrides.defaultModel, avatarLog: overrides.avatarLog, avatarEvaluate: overrides.avatarEvaluate, directVoice: overrides.directVoice, board:overrides.board,boardAssets:overrides.boardAssets,gptProvider:overrides.gptProvider, speakerRouting:overrides.speakerRouting, phoneInputPolicy:overrides.phoneInputPolicy,callControlEvaluate:overrides.callControlEvaluate,...(overrides.callControlAudit?{callControlAudit:overrides.callControlAudit}:{}),...(overrides.director?{director:overrides.director,directorOrigin:overrides.directorOrigin}:{}) });
   await new Promise((resolve) => bridge.server.listen(0, "127.0.0.1", resolve));
   t.after(() => bridge.dispose());
   const url = `http://127.0.0.1:${bridge.server.address().port}`;
@@ -89,6 +90,24 @@ test("concurrent starts cannot leak a second provider reservation", async (t) =>
   assert.equal((await f.request("session")).status, 409);
   releaseCreate(); assert.equal((await first).status, 200);
   assert.equal(f.calls.filter((item) => item.method === "talk.client.create").length, 1);
+});
+
+test('direct task conflicts carry the explanation the web client reads, without claiming success',async t=>{
+ const directVoice={models:()=>[],reserve:async()=>({voiceSessionId:'notice',transport:'gateway-relay'}),
+  close:async()=>{},dispose:async()=>{},steer:async(_id,{mode})=>mode==='cancel'
+   ? {ok:false,cancelled:false,completed:true,processCleanupFailures:0,message:'原后台任务在取消前已完成。'}
+   : {ok:false,active:false,queued:false,applied:false,reason:'owner_changed'}};
+ const f=await fixture(t,{directVoice});
+ assert.equal((await f.request('session',{model:'grok'})).status,200);
+ for(const [mode,error] of [['cancel','原后台任务在取消前已完成。'],['steer','原任务已结束，未能追加这条要求。']]){
+  const response=await f.request('steer',{voiceSessionId:'notice',mode,text:'测试'});
+  assert.equal(response.status,409);
+  const receipt=await response.json();
+  assert.equal(receipt.ok,false);
+  assert.equal(receipt.error,error);
+  if(mode==='cancel'){assert.equal(receipt.completed,true);assert.equal(receipt.cancelled,false);}
+  else assert.equal(receipt.queued,false);
+ }
 });
 
 test("failed cancellation or steering is never presented as successful delivery", async (t) => {
@@ -595,21 +614,65 @@ test('native reference upload is owner-bound and goes directly to the selected p
 });
 
 
-test('a SeedRealtime gallery attachment is also an editable reference; live frames never enter the shelf',async t=>{
-  const added=[],uploads=[],owner='visual-call';
-  const directVoice={models:()=>[{id:'seedrealtime',directVision:true,available:true}],
-    reserve:async()=>({voiceSessionId:owner,provider:'seedrealtime',transport:'gateway-relay'}),
-    sendImage:()=>true,dispose:async()=>{},close:async()=>{},has:()=>true};
-  const f=await fixture(t,{directVoice,board:{available:true},boardAssets:{add:(id,item)=>{added.push({id,item});return {id:'a1'};},pick(){}},
-    director:{uploadReference:async bytes=>{uploads.push(bytes);return 'https://example.test/test-card.jpg';}}});
-  assert.equal((await f.request('session',{model:'seedrealtime'})).status,200);
-  const jpg=Buffer.from([255,216,255,217]);
-  const send=async flag=>(await fetch(f.url+'/api/reference-image?call='+owner+flag,{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:jpg})).json();
-  assert.equal((await send('&still=1')).direct,true);
-  assert.equal(uploads.length,0);
-  assert.deepEqual(await send('&attachment=1&still=1'),{id:'a1',direct:true,referenceSaved:true});
-  assert.equal(added[0].id,owner);assert.equal(added[0].item.describe,false);assert.deepEqual(uploads,[jpg]);
+test('Ultra: a deliberate attachment after sharing stops does not require or grant reference storage', async t=>{
+  const owner='no-shelf-call', frames=[];
+  const directVoice={models:()=>[{id:'ultra',directVision:true,available:true}],
+    reserve:async()=>({voiceSessionId:owner,provider:'ultra',transport:'gateway-relay'}),
+    sendImage:(_,bytes,{still,attachment})=>{frames.push({still,attachment});return true;},
+    dispose:async()=>{},close:async()=>{},has:()=>true};
+  const f=await fixture(t,{directVoice});
+  assert.equal((await f.request('session',{model:'ultra'})).status,200);
+  for(const flag of ['&attachment=1&still=1','&still=1','&attachment=1']){
+    const res=await fetch(f.url+'/api/reference-image?call='+owner+flag,{method:'POST',
+      headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:Buffer.from([255,216,255,217])});
+    assert.equal(res.status,200);
+    assert.deepEqual(await res.json(),{id:'camera-frame',direct:true});
+  }
+  assert.deepEqual(frames,[{still:true,attachment:true},{still:true,attachment:false},{still:false,attachment:false}]);
 });
+
+for (const model of ['seedrealtime', 'ultra', 'gpt-live-12']) {
+  test(model + ': a still attachment is also an editable reference; live frames never enter the shelf',async t=>{
+    const added=[],uploads=[],owner='visual-call';
+    const {createCameraHandover}=await import('../realtime-direct-tools/camera-handover.mjs');
+    const {deliverCameraFrame}=await import('../realtime-direct-tools/live-frame.mjs');
+    const attempts=[];
+    let ready=false,clock=0;
+    const {bridge}=createCameraHandover({now:()=>clock,primary:{close(){}},openVision:()=>({
+      async connect(){await new Promise(resolve=>setTimeout(resolve,20));ready=true;},
+      sendImage(){attempts.push(ready);return ready;},
+    })});
+    t.after(()=>bridge.close());
+    const directVoice={models:()=>[{id:model,directVision:true,available:true}],
+      reserve:async()=>({voiceSessionId:owner,provider:model,transport:'gateway-relay'}),
+      photoOnShelf:()=>model==='ultra',
+      sendImage:(_,bytes,meta)=>model==='ultra' ? deliverCameraFrame({bridge,state:{},traits:{}},bytes,meta) : true,
+      dispose:async()=>{},close:async()=>{},has:()=>true};
+    const f=await fixture(t,{directVoice,enableGptLive12:true,board:{available:true},boardAssets:{canLook:true,add:(id,item)=>{if(added.length)throw Error('shelf unavailable');added.push({id,item});return {id:'a1'};},pick(){}},
+      director:{uploadReference:async bytes=>{uploads.push(bytes);return 'https://example.test/test-card.jpg';}}});
+    assert.equal((await f.request('session',{model})).status,200);
+    const jpg=Buffer.from([255,216,255,217]);
+    assert.equal((await fetch(f.url+'/api/reference-image?call=another&still=1&attachment=1',{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:jpg})).status,409);
+    const send=async flag=>(await fetch(f.url+'/api/reference-image?call='+owner+flag,{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:jpg})).json();
+    // A deliberate attachment just after stopping the camera must open
+    // vision even though stale frames from that camera are still barred.
+    bridge.cameraOff();
+    assert.deepEqual(await send('&attachment=1&still=1'),{id:'a1',direct:true,referenceSaved:true});
+    if(model==='ultra'){
+      assert.match((await send('&still=1')).error,/尚未送达/);
+      assert.deepEqual(attempts,[true]);
+      clock+=3000;
+    }
+    assert.equal((await send('&still=1')).direct,true);
+    assert.equal(added.length,1);
+    assert.equal(added[0].id,owner);assert.equal(added[0].item.describe,model==='ultra');assert.deepEqual(uploads,[jpg]);
+    if(model==='ultra'){
+      clock+=3000;
+      assert.deepEqual(await send('&attachment=1&still=1'),{id:'camera-frame',direct:true,referenceSaved:false});
+      assert.equal(attempts.at(-1),true);
+    }
+  });
+}
 
 test('a camera frame\'s kind is read from inside the JPEG and taken off before it goes on; App and web alike',async t=>{
   const {markJpeg}=await import('./frame-mark.mjs');
@@ -667,4 +730,95 @@ test('the App page reads the same default model as /api/status, with no call (pa
   const g=await fixture(t,{defaultModel:'seedrealtime',enableGptLiveOne:false,directVoice:without});
   assert.deepEqual(await (await g.request('page/default-model',{})).json(),{defaultModel:'seeduplex',chosen:null});
   assert.equal((await f.request('page/no-such-feature',{})).status,404);
+});
+
+test('GPT Live 1.2 requires Codex login even with an API key and an explicit default',async t=>{
+ const env={VOICE_ENABLE_GPT_LIVE_12:'1',OPENAI_API_KEY:'api-fixture'};
+ assert.equal(gptLiveFromEnv(env),null);
+ const directVoice=createDirectVoiceService({gateway:{},wsModule:await import('ws'),apiKeys:{seeduplex:'test'},gptLive:gptLiveFromEnv(env)});
+ const f=await fixture(t,{enableGptLive12:true,enableGptLiveOne:false,defaultModel:'gpt-live-12',directVoice});
+ const status=await(await fetch(f.url+'/api/status',{headers:{cookie:f.cookie}})).json();
+ assert.equal(status.defaultModel,'seeduplex');
+ assert.equal(status.models.some(m=>m.id==='gpt-live-12'),false);
+ assert.equal((await f.request('session',{model:'gpt-live-12'})).status,409);
+});
+
+test('the 1.2 reservation pins the Codex model and voice on web and native, independently of 1.1',async t=>{
+ const env={VOICE_ENABLE_GPT_LIVE_12:'1',VOICE_GPT_LIVE_MODEL:'legacy-override',VOICE_GPT_LIVE_AUTH:'gateway'};
+ const gateway={request:async()=>{throw Error('reservation must not dial');}};
+ const wsModule=await import('ws'),gatewayRequest=gateway.request;
+ const both=createDirectVoiceService({gateway,wsModule,gptLive:gptLiveFromEnv({...env,VOICE_ENABLE_GPT_LIVE_11:'1'},{gatewayRequest})});
+ const old=await fixture(t,{directVoice:both,enableGptLive11:true});
+ assert.equal(both.models().find(m=>m.id==='gpt-live-11').model,'legacy-override');
+ assert.equal(both.models().find(m=>m.id==='gpt-live-12').model,'gpt-live-1.2-codex');
+ assert.equal((await old.request('session',{model:'gpt-live-12'})).status,409);
+ const directVoice=createDirectVoiceService({gateway,wsModule,gptLive:gptLiveFromEnv(env,{gatewayRequest})});
+ assert.equal(directVoice.models().find(m=>m.id==='gpt-live-11').available,false);
+ const f=await fixture(t,{directVoice,enableGptLive12:true,defaultModel:'gpt-live-12'});
+ const status=await(await fetch(f.url+'/api/status',{headers:{cookie:f.cookie}})).json();
+ assert.equal(status.defaultModel,'gpt-live-12');
+ const live=status.models.find(m=>m.id==='gpt-live-12');
+ assert.deepEqual([live.label,live.available,live.billing,live.nativeTransport,live.voice],['GPT Live 1.2',true,'subscription','gateway-relay','sol']);
+ assert(!status.models.some(m=>m.id==='gpt-live-11'));
+ assert.equal((await f.request('session',{model:'gpt-live-11'})).status,409);
+ assert.equal((await f.request('session',{model:'gpt-live-12',voice:'xiaohe'})).status,400);
+ for(const options of [{},{nativeRuntimeVersion:1,nativeMediaVersion:1}]){
+   const response=await f.request('session',{model:'gpt-live-12',voice:'maple',inputPolicy:'native',...options});
+   const r=await response.json();
+   assert.equal(response.status,200,JSON.stringify(r));
+   assert.deepEqual([r.model,r.provider,r.transport,r.voice],['gpt-live-1.2-codex','gpt-live-12','gateway-relay','maple']);
+   assert.equal((await f.request('close',{voiceSessionId:r.voiceSessionId})).status,200);
+ }
+ assert.deepEqual(f.calls,[]);
+});
+
+test('only the enabled GPT Live 1.2 profile advertises video; no Seed credentials or extra transport needed',async t=>{
+ const gateway={request:async()=>{throw Error('no dial')}};
+ const wsModule=await import('ws');
+ for(const enabled of [false,true]){
+  const env={VOICE_ENABLE_GPT_LIVE_11:'1',VOICE_ENABLE_GPT_LIVE_12:'1',VOICE_GPT_LIVE_AUTH:'gateway',VOICE_GPT_LIVE_12_VIDEO:enabled?'1':'0'};
+  const directVoice=createDirectVoiceService({gateway,wsModule,gptLive:gptLiveFromEnv(env,{gatewayRequest:gateway.request})});
+  const f=await fixture(t,{directVoice,enableGptLive11:true,enableGptLive12:true,defaultModel:'gpt-live-12'});
+  const status=await(await fetch(f.url+'/api/status',{headers:{cookie:f.cookie}})).json();
+  const live=status.models.find(m=>m.id==='gpt-live-12');
+  assert.equal(Boolean(status.directVision),enabled);
+  assert.equal(Boolean(live.directVision),enabled);
+  assert.equal(live.nativeTransport,'gateway-relay');
+  assert.equal(live.billing,'subscription');
+  assert.equal(status.models.find(m=>m.id==='gpt-live-11').directVision,undefined);
+  assert.equal(status.models.some(m=>m.id==='seedrealtime'),false);
+ }
+});
+
+test('GPT Live video awaits RTP submission and discards a frame still in flight at camera-off',async t=>{
+ const owner='video-owner';let resolve,started;
+ const sending=new Promise(r=>started=r);
+ const directVoice={models:()=>[{id:'gpt-live-12',directVision:true,available:true}],
+  reserve:async()=>({voiceSessionId:owner,provider:'gpt-live-12',transport:'gateway-relay'}),
+  sendImage:async()=>{started();return new Promise(r=>resolve=r);},cameraOff:id=>id===owner,dispose:async()=>{},close:async()=>{},has:()=>true};
+ const f=await fixture(t,{directVoice,enableGptLive12:true});
+ assert.equal((await f.request('session',{model:'gpt-live-12'})).status,200);
+ const post=()=>fetch(f.url+'/api/reference-image?call='+owner,{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:Buffer.from([255,216,255,217])});
+ const pending=post();await sending;
+ assert.equal((await f.request('camera-off',{voiceSessionId:'old'})).status,409);
+ assert.equal((await f.request('camera-off',{voiceSessionId:owner})).status,200);
+ resolve(true);assert.equal((await pending).status,409);
+ directVoice.sendImage=async()=>false;assert.equal((await post()).status,409);
+ directVoice.sendImage=async()=>true;assert.equal((await post()).status,200);
+});
+
+test('hybrid GPT Live declares metered video without exposing any API credential to the phone',async t=>{
+ const gateway={request:async()=>{throw Error('no dial')}};
+ const env={VOICE_ENABLE_GPT_LIVE_12:'1',VOICE_GPT_LIVE_AUTH:'gateway',VOICE_GPT_LIVE_12_VIDEO:'api',VOICE_GPT_LIVE_12_VIDEO_API_KEY:'fixture-server-only'};
+ const directVoice=createDirectVoiceService({gateway,wsModule:await import('ws'),gptLive:gptLiveFromEnv(env,{gatewayRequest:gateway.request})});
+ const f=await fixture(t,{directVoice,enableGptLive12:true,defaultModel:'gpt-live-12'});
+ const status=await(await fetch(f.url+'/api/status',{headers:{cookie:f.cookie}})).json();
+ const m=status.models.find(x=>x.id==='gpt-live-12');
+ assert.equal(m.directVision,true);
+ assert.deepEqual([m.billing,m.audioBilling,m.videoBilling,m.videoVoice],['hybrid','subscription','api','selected']);
+ assert.equal(m.label,'GPT Live 1.2');
+ assert(!JSON.stringify(status).includes('fixture-server-only'));
+ const r=await(await f.request('session',{model:m.id,voice:'sol',inputPolicy:'native'})).json();
+ assert.equal(r.localSpeechYield,'duck');
+ assert.equal((await f.request('close',{voiceSessionId:r.voiceSessionId})).status,200);
 });

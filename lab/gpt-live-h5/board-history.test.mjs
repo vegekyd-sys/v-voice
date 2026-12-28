@@ -112,3 +112,18 @@ test('not made without a directory or a board', () => {
   assert.equal(createBoardHistory({board: {canvas() {}}}), null);
   assert.equal(createBoardHistory({directory: '/tmp/x'}), null);
 });
+
+test('Google replay keeps exact public IDs without locations, map, polyline, phone or ratings', async () => {
+  const f = fixture(), {history} = await make(f);
+  const item = {id: 'p', h: 'Fixture Cafe', lat: 35.68, lng: 139.77, googlePlaceId: 'ChIJ_123456', rating: {value: 4.9}, phone: '000000'};
+  const map = {id: 'm', t: 'map', datum: 'wgs84', mapRef: 'gmap:fixture', spots: [item],
+    here: {lat: 35.6849, lng: 139.7604}, route: {line: [[139, 36], [140, 37]]}};
+  history.watch(ID);
+  f.set(ID, [page(1, [map, {id: 'c', t: 'places', datum: 'wgs84', items: [item]}, note('a', '保留便签')]), page(2, [map])]); f.tick();
+  assert.equal(await history.finish(ID), true);
+  const saved = await history.read(ID);
+  assert.deepEqual(saved.pages.p1.blocks.map(b => b.t), ['places', 'sticky']);
+  assert.equal(saved.pages.p2.blocks[0].items[0].googlePlaceId, item.googlePlaceId);
+  assert.doesNotMatch(JSON.stringify(saved.pages), /35\.68|139\.7|gmap:|Fixture|phone|rating|line":/u);
+  assert.match(JSON.stringify(saved.pages), /保留便签/u);
+});

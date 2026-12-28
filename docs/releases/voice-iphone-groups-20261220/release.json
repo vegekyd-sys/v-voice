@@ -1,0 +1,32 @@
+{
+  "version": "voice-iphone-groups.20261220.1",
+  "verifiedAt": "2026-12-20T18:54:07+08:00",
+  "sourceCommit": "f3a2f326b095246c7c38d3e8e258175314314c62",
+  "mergePRs": [
+    468
+  ],
+  "previousRunningCommit": "9165e5669bd657c432cf3105bb23d53373d7c3f9",
+  "filesSha256": "9ea929b80187ddd39c2adaf222b6b870f81eb5e99834db2f6ce120b01330df00",
+  "iosShellRevision": "348b4563191bdba51cff4bfd9a45e5d886a99ea8993a970a623834a278372e1c",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-20 18:53:32 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-20 18:53:43 CST"
+    }
+  },
+  "validation": [
+    "主分支 CI 通过。两个节点发布同一份 376 文件产物，恢复通话准入。正式站点 iOS 页面版本与发布包一致。",
+    "使用正式目录和已部署模块模拟已验证本人身份，核对群聊的新旧绑定及手机任务只读查询，未登录身份无法取得授权。",
+    "语音服务切换期间 Gateway 身份保持不变。飞书平台权限更新另行维护。"
+  ],
+  "limits": [
+    "未代拨通话、向群内发送消息或在真机执行任务。群聊通话记录仍按原设置同步。未发布原生应用或固件。"
+  ]
+}

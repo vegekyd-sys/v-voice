@@ -23,6 +23,10 @@ class TurnTimingTest(unittest.TestCase):
             event(3000, 'client.playback-stats', stats={'burstStarts': 2, 'burstUnderflows': 1, 'underflows': 1}),
             event(5000, 'client.playback-stats', stats={'burstStarts': 2, 'burstUnderflows': 1, 'underflows': 0}),
             event(5200, 'call.provider-status', stage='ultra-held-withdrawn', tailOverlap=True, piecesPrepared=2),
+            event(5250, 'call.provider-status', stage='ultra-turn', finalToFirstPcmMs=800),
+            event(5300, 'call.provider-status', stage='ultra-input', asrTailMs=900),
+            event(5320, 'call.provider-status', stage='ultra-turn', finalToFirstPcmMs=700,
+                  inputEndToFirstAudioMs=1000, tailOverlap=True),
             event(5400, 'call.closed'),
         ]
         self.assertEqual(dict(summarize(records[:-1]))['ultra']['closed'], 0)
@@ -34,5 +38,8 @@ class TurnTimingTest(unittest.TestCase):
         self.assertEqual(result['outcomes'], {'cut': 1})
         self.assertEqual(result['burstStarts'], 2)
         self.assertEqual(result['observedDry'], 1)
+        self.assertEqual(result['finalToFirstPcm'], {'n': 2, 'p50Ms': 700, 'p90Ms': 800})
+        self.assertEqual(result['inputEndToFirstAudioEstimate'], {'n': 1, 'p50Ms': 1000, 'p90Ms': 1000})
+        self.assertEqual(result['tailPcm']['n'], 1)
         self.assertEqual(result['tailWithdrawals'], 1)
         self.assertEqual(result['heldPieces'], 2)

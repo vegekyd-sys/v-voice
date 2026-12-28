@@ -39,6 +39,7 @@ export const CREATE_VISUAL_TOOL = Object.freeze({
   description:'按文字描述生成一张图片或一条短视频，并直接显示在这通电话里。返回的就是成品和展示回执。先查资料再作图时，拿到资料后在同一轮调用，把查到的画面细节写进 prompt。要用到画面上的图或 V 自己的形象（用户说“用你的形象”“把你放进去”），写进 images。',
   parameters:{type:'object',additionalProperties:false,required:['kind','prompt'],properties:{
     kind:{type:'string',enum:['image','video']},
+    photo:{type:'string',enum:['latest','continue','previous','other'],description:'与V合影或把你加进照片必填。新拍/新传优先 latest；同张继续调整 continue；仅用户明确要求回旧图用 previous 并在 images 指定旧图编号；不涉及合影用 other。合影写完整编辑指令：依据原片的真实场景保留所有人的面貌与构图，第二图只定义V，按空位融入一位V。本轮替换的要求不沿用。'},
     prompt:{type:'string',description:'完整画面描述，包含用户要求和查到的细节。'},
     aspect:{type:'string',description:'仅限图片，可选，例如 16:9。'},
     seconds:{type:'integer',minimum:5,maximum:15,description:'仅限视频，默认 5 秒。'},

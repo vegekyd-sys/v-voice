@@ -12,6 +12,9 @@ Same shape as start-gpt-live-11.py, for any branch, by name and port.
 --cli: this Candidate gets its own CLI socket and registry (<root>/cli, never
 production's), for trying `v-voice` commands against it.
 
+--recording: offer private, per-call Ultra recording to the owner on web.
+The recorder is never armed by this flag. Never inherit production's directory.
+
 --devices FILE: this Candidate serves the device endpoint (/voice/device/voice) for
 these device records only, e.g. a phone line under test. Production's devices are
 never served by a Candidate; a record here must not reuse any production device's
@@ -29,6 +32,7 @@ parser.add_argument('--name', required=True); parser.add_argument('--port', type
 parser.add_argument('--label', default='Candidate'); parser.add_argument('--summary', default='只在这个候选入口生效，未上线。')
 parser.add_argument('--stop', action='store_true')
 parser.add_argument('--cli', action='store_true')
+parser.add_argument('--recording', action='store_true')
 parser.add_argument('--env', action='append', default=[])
 parser.add_argument('--devices')
 args = parser.parse_args()
@@ -76,6 +80,24 @@ for folder in ['state', 'transcripts', 'avatars', 'reports', 'tmp'] + (['cli'] i
     (root / folder).mkdir(mode=0o700, exist_ok=True)
 run('chown', '-R', f'{account.pw_name}:{account.pw_name}', str(root))
 os.chmod(root, 0o700)
+
+# privateLab validates this exact subdirectory once at startup. Run mkdir
+# as the Voice account, so no root writes follow a Candidate-supplied path.
+env.pop('VOICE_ULTRA_RECORDING_DIR', None)
+recording_root = root / 'recordings'
+if args.recording or any(arg.startswith('VOICE_ULTRA_RECORDING_DIR=') and arg.split('=', 1)[1] for arg in args.env):
+    for arg in args.env:
+        if arg.startswith('VOICE_ULTRA_RECORDING_DIR=') and arg.split('=', 1)[1] != str(recording_root):
+            raise ValueError('Use --recording for this Candidate’s private recordings directory')
+    for folder in [recording_root, recording_root / 'replay-lab']:
+        if folder.resolve() != folder:
+            raise ValueError('Recording directory must not be a symlink')
+        if not folder.exists():
+            run('runuser', '-u', account.pw_name, '--', 'mkdir', '-m', '700', str(folder))
+        st = folder.stat()
+        if not folder.is_dir() or st.st_uid != account.pw_uid or st.st_mode & 0o777 != 0o700:
+            raise ValueError('Expected a private recording directory owned by Voice')
+    env['VOICE_ULTRA_RECORDING_DIR'] = str(recording_root)
 
 tunnel_started = int(time.time())
 run('systemd-run', '--quiet', '--unit=' + tunnel, '--property=User=' + account.pw_name, '--property=UMask=0077',

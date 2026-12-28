@@ -1,0 +1,33 @@
+{
+  "version": "voice-ultra-listen-through.20261225.1",
+  "verifiedAt": "2026-12-25T23:38:55+08:00",
+  "sourceCommit": "11431b48484c39279a8eeaebdde1fe4b4966e571",
+  "mergePRs": [
+    484
+  ],
+  "previousRunningCommit": "170aea44258fa948e64ce7d3db25f015daab1c7e",
+  "filesSha256": "3844eb76fa0a285fa4ca584d6b29fb6106f9f1da575949ffedc6f9dc85a4f3d5",
+  "iosShellRevision": "6658ca041a5d54aa83e4f8a5956b7f0b6b33e0b7ed5c6c89fa6f8b22cfa16a0f",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2026-12-25 23:38:32 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2026-12-25 23:38:36 CST"
+    }
+  },
+  "validation": [
+    "主分支 Voice、Android TV 检查通过。正式包 388 个文件对比验收包，仅设备包的源提交元数据不同。网页和设备节点恢复接入；提交、文件摘要及 iOS 共用页面修订一致。Gateway 身份与私有配置保持不变。",
+    "网页、电视、iOS 共用资源与发布包比对通过。手机与桌面尺寸浏览器可以展开、滚动及关闭「Ultra｜边说边听」，上一条更新仍可查阅。",
+    "网页候选实拨七次旁聊未暂停，四次主动插话后原回答没有重响。测试另覆盖过期判决、缓冲空隙、超时保护与停声后迟到的旧音频。"
+  ],
+  "limits": [
+    "候选实拨开口到停声约 2.1–5 秒，仍有纠正误判及预判暂停后续播的反例。未发起生产真机实拨。",
+    "仅在支持该能力的 Ultra 网页通话启用；未发布原生 App 或固件。"
+  ]
+}

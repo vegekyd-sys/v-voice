@@ -320,12 +320,12 @@ test('the canvas: pages stay; a new topic opens a page, V can go back to one, an
   await say('电车和油车的区别', '特斯拉 Model 3 靠电池和电机，丰田卡罗拉靠发动机烧汽油，这是最大的不同。');
   let canvas = director.canvas('c');
   assert.deepEqual([canvas.zones.map(zone => zone.title), canvas.active], [['故宫', '电车和油车'], 'z2']);
-  assert.deepEqual(canvas.zones[1].blocks.map(block => block.query), ['特斯拉 Model 3'], 'a page has one large print');
+  assert.deepEqual(canvas.zones[1].blocks.map(block => block.query ?? block.items[0].img), ['特斯拉 Model 3','丰田卡罗拉'], 'one large print, the other narrated picture beside it');
   assert.deepEqual(canvas.zones[0].blocks[1].items.map(item => item.img), ['太和殿', undefined], 'the thing in the print is not pictured again');
   await say('回到故宫那一页，珍宝馆呢', '珍宝馆在东北角，珍宝馆要另买票，里面是金银玉器，值得专门去看一趟。');
   canvas = director.canvas('c');
   assert.deepEqual([canvas.zones.map(zone => zone.title), canvas.active], [['故宫', '电车和油车'], 'z1']);
-  assert.deepEqual(canvas.zones[0].blocks.map(block => [block.t, block.query ?? block.text ?? block.items.length]), [['photo', '故宫'], ['list', 2], ['sticky', '珍宝馆要另买票']], 'the first print stays; another print for the page is not added');
+  assert.deepEqual(canvas.zones[0].blocks.map(block => [block.t, block.query ?? block.text ?? block.items.length]), [['photo', '故宫'], ['list', 2], ['list', 1], ['sticky', '珍宝馆要另买票']], 'the first print stays; the new picture joins the page');
   assert.deepEqual(requests[2].canvas.map(zone => [zone.id, zone.title, zone.room]), [['z1', '故宫', 6]], 'the illustrator is shown the other pages and how much room each has');
 });
 
@@ -489,17 +489,16 @@ test('pictures of an answer: a page holds six; a guess V has not come to gives u
   const scene = director.scene('c');
   assert.deepEqual(scene.blocks.map(block => block.t), ['list'], 'no print beside six pictures');
   assert.deepEqual(scene.blocks[0].items.filter(item => item.img).map(item => item.h), names.slice(2), 'the six things V told; the two guesses gave way');
-  // V tells two more things: the page is full, and their names go in a list beside the pictures
-  // (a gallery shows only what is pictured). Written again, it is the same two lists.
+  // The next two things keep their pictures and cues, even on a cumulative redraw.
   const eight = [...names.slice(2), '码头边的灯塔', '老井'], longer = said + '码头边的灯塔很热闹。老井很热闹。';
   const whole = line({op: 'put', block: {id: 'g', t: 'list', look: 'gallery', items: eight.map((name, index) => picture(`n${index}`, name, `老城 ${name}`, index + 1))}});
   replies.push(whole, whole);
   for (let again = 0; again < 2; again++) {
     await director.run({owner: 'c', trigger: 'assistant_end', turns: [user, {role: 'assistant', text: longer}], unscripted: true});
-    assert.deepEqual(director.scene('c').blocks.map(block => [block.id, block.look, block.items.map(item => item.h), block.items.filter(item => item.img).length]),
-      [['g', 'gallery', names.slice(2), 6], ['g-rest', undefined, ['码头边的灯塔', '老井'], 0]]);
+    const pages = director.canvas('c').zones;
+    assert.deepEqual(pages.map(page => page.blocks[0].items.map(item => item.h)), [eight.slice(0,6), eight.slice(6)]);
+    assert.ok(pages.every(page => page.blocks[0].items.every(item => item.img && item.q)));
   }
-  assert.ok(director.scene('c').blocks[1].items.every(item => item.q), 'each still comes up when V gets to it');
   // Without the word that V explains by itself, the question alone gets a print at most.
   const plain = createBoardDirector({stream: await cuePage(), complete: async function* ({messages}) { requests.push(JSON.parse(messages[1].content)); yield line({op: 'scene', title: '老城'}) + line({op: 'put', block: {id: 'g', t: 'list', look: 'gallery', items: [picture('a', names[0], '老城 钟楼'), picture('b', names[1], '老城 石桥')]}}); }});
   await plain.run({owner: 'c', trigger: 'user', turns: [user]});
@@ -511,7 +510,7 @@ test('pictures of an answer: a page holds six; a guess V has not come to gives u
     const lesson = createBoardDirector({stream: await cuePage(), complete: async function* () { yield line({op: 'scene', title: '老城'}) + line({op: 'put', block: {id: 'g', t: 'list', look: 'gallery', items: names.map((name, index) => picture(`n${index}`, name, `老城 ${name}`, index))}}); }});
     lesson.note('c', {title: '老城', script, lines: names.map(name => ({say: `${name}很热闹。`, show: `${hint} ${name}`}))});
     await lesson.run({owner: 'c', trigger: 'assistant_end', turns: [user, {role: 'assistant', text: script}]});
-    assert.deepEqual([lesson.scene('c').blocks[0].items.filter(item => item.img).length, lesson.scene('c').blocks[0].look], [8, look]);
+    assert.deepEqual(lesson.canvas('c').zones.map(z => [z.blocks[0].items.filter(item => item.img).length, z.blocks[0].look]), [[6,look],[2,look]]);
   }
 });
 
@@ -612,10 +611,13 @@ test('a map and place cards go up only as the call\'s own places, made from its 
   const known = {L1: {id: 'L1', h: '示例面馆', lat: 31.22, lng: 121.45}};
   const places = {expand: (owner, raw) => owner === 'call-1' ? (({of, ...block}) => ({op: 'put', block: {...block, spots: of.filter(id => known[id]).map(id => known[id])}}))(raw.block) : null};
   const {complete} = scripted(lines({op: 'scene', title: '去哪吃'}, {op: 'put', block: {id: 'm1', t: 'map', of: ['L1']}}, {op: 'put', block: {id: 'm2', t: 'map', spots: [{h: '编的', lat: 30, lng: 120}]}}));
-  const director = createBoardDirector({complete});
+  const records = [];
+  const director = createBoardDirector({complete, record: e => records.push(e)});
   director.places = places;
   await director.run({owner: 'call-1', trigger: 'user', turns});
   assert.deepEqual(director.scene('call-1').blocks.map(block => [block.id, block.spots.map(spot => spot.h)]), [['m1', ['示例面馆']]], 'coordinates a model wrote are never drawn');
+  assert.match(JSON.stringify(records), /示例面馆/u);
+  assert.doesNotMatch(JSON.stringify(records), /31\.22|121\.45/u, 'diagnostics omit map geometry');
   assert.equal(JSON.parse(boardRequest({trigger: 'user', scene: {blocks: []}, turns, evidence: [], places: [{id: 'L1', name: '示例面馆'}]})).places[0].id, 'L1');
 });
 
@@ -724,4 +726,139 @@ test('a picture already on the page is shown again in a diagram that needs it, n
   const blocks = Object.fromEntries(director.scene('c').blocks.map(block => [block.id, block]));
   assert.deepEqual(blocks.f.nodes.map(item => item.img), ['哲尔尼亚斯 官方立绘', '伊裴尔塔尔', '基格尔德'], 'every node of the flow keeps its picture');
   assert.deepEqual(blocks.m.items.map(item => item.img), [undefined, undefined], 'a second list of the same things is not pictured again');
+});
+
+test('a requested twelve-photo explanation splits before list normalization; redraws retain cues without duplicates', async () => {
+  const {scenePictures, normalizeCanvas} = await import('./board-scene.mjs');
+  const {createPageFollower} = await import('./board-client.mjs');
+  const names = '梅花 兰花 菊花 桃花 荷花 杏花 杜鹃 茶花 玫瑰 茉莉 牡丹 月季'.split(' ');
+  const gallery = items => ({op:'put',block:{id:'g',t:'list',look:'gallery',items}});
+  const items = names.map((h, cue) => ({h,img:h,cue}));
+  const speech = names.map(h => h + '很美。').join('');
+  for (const reply of [lines(gallery(items)), lines(gallery(items.slice(0,6)), gallery(items.slice(6)))]) {
+    const board = createBoardDirector({stream:await cuePage(), ...scripted(reply, reply)});
+    for (const trigger of ['assistant_progress','assistant_end']) {
+      await board.run({owner:'c', trigger, turns:[{role:'user',text:'用十二张图片讲讲花'}, {role:'assistant',text:speech}]});
+      const canvas = normalizeCanvas(board.canvas('c')), scene = canvas.zones.at(-1);
+      assert.deepEqual(canvas.zones.map(page => scenePictures(page).size), [6,6]);
+      assert.deepEqual(canvas.zones.flatMap(page => [...scenePictures(page)]), names);
+      assert.ok(canvas.zones.every(page => page.blocks[0].items.every(item => item.q)));
+      const follow = createPageFollower();
+      const page = index => follow.page({scene, canvas, text:speech, index}).serial;
+      assert.equal(page(speech.indexOf('杜鹃')), canvas.zones[0].serial);
+      assert.equal(page(speech.indexOf('茶花')), scene.serial);
+    }
+  }
+});
+
+test('a narrated album grows from partial notes; a fresh follow-up starts a new page and skips old searches', async () => {
+  const {scenePictures} = await import('./board-scene.mjs');
+  const names = '梅花 兰花 菊花 桃花 荷花 杏花 杜鹃 茶花 玫瑰 茉莉 牡丹 月季 水仙 芍药 海棠'.split(' ');
+  const gallery = list => lines({op:'put',block:{id:'g',t:'list',look:'gallery',items:list.map((h,cue) => ({h,img:h,cue}))}});
+  const board = createBoardDirector({stream:await cuePage(), ...scripted(gallery(names.slice(0,2)),gallery(names.slice(0,12)),
+    lines({op:'none'}),gallery([names[0],...names.slice(12)]))});
+  const owner = 'c';
+  for (const length of [2,12]) {
+    const script = names.slice(0,length).map(name => name + '在花园里。').join('');
+    board.note(owner,{ask:'用12张图片讲讲花',title:'花',script,partial:length === 2,lines:[{show:'图集：花'}]});
+    await board.run({owner,trigger:'assistant_end',turns:[{role:'assistant',text:script}]});
+    assert.deepEqual(board.canvas(owner).zones.flatMap(z => [...scenePictures(z)]),names.slice(0,length));
+  }
+  const user = {role:'user',text:'再来几张'};
+  await board.run({owner,trigger:'user',turns:[user]});
+  await board.run({owner,trigger:'assistant_end',turns:[user,{role:'assistant',text:'再来看看水仙、芍药和海棠这三种花。'}]});
+  assert.deepEqual(board.canvas(owner).zones.flatMap(z => [...scenePictures(z)]),names);
+  assert.equal(board.scene(owner).more,undefined);
+});
+
+test('gallery notes do not swallow plain lists or partially illustrated lists', async () => {
+  const board = createBoardDirector({stream:await cuePage(), ...scripted(lines(
+    {op:'put',block:{id:'plain',t:'list',items:[{h:'准备好',cue:0}]}},
+    {op:'put',block:{id:'mixed',t:'list',items:[{h:'兰花',img:'兰花',cue:1},{h:'注意遮阴',cue:2}]}}
+  ))});
+  const script = '准备好以后，再看看兰花，尤其注意遮阴。';
+  board.note('a',{ask:'用十二张照片讲讲花',title:'花',script,lines:[{show:'图集：花'}]});
+  await board.run({owner:'a',trigger:'assistant_end',turns:[{role:'assistant',text:script}]});
+  assert.deepEqual(board.scene('a').blocks.flatMap(b=>b.items.map(i=>i.h)),['准备好','兰花','注意遮阴']);
+});
+
+test('inline gallery keeps twelve named photos after a greeting, without a second writer or duplicate follow-ups', async () => {
+  const {createLessonWriter} = await import('./board-lesson.mjs');
+  const {CANVAS_SCRIPT_INSTRUCTIONS} = await import('./board-cue.mjs');
+  const {createPageFollower} = await import('./board-client.mjs');
+  const provider = scripted();
+  const director = createBoardDirector({stream:await cuePage(), defers:()=>true, ...provider});
+  const voice = createLessonWriter({director, ...provider, scriptInstructions:CANVAS_SCRIPT_INSTRUCTIONS});
+  assert.match(voice.hintRules, /〔图集：加一张/u);
+  const owner = 'inline';
+  const names = '梅花 兰花 菊花 桃花 荷花 杏花 杜鹃 茶花 玫瑰 茉莉 牡丹 月季 水仙 芍药 海棠'.split(' ');
+  const tell = async (ask, subjects, view) => {
+    const user = {role:'user', text:ask};
+    await director.run({owner,trigger:'user',turns:[user]});
+    const lines = [{say:'好，我们来看。'}, ...subjects.map(h => ({say:h+'在花园里。', show:'图集：加一张 '+h+'（搜 '+h+' '+view+'）'}))];
+    for (const part of [lines.slice(0,2), lines]) {
+      voice.narrate({owner, ask, lines:part, partial:part !== lines});
+      await director.run({owner,trigger:'assistant_end',turns:[user,{role:'assistant',text:part.map(l=>l.say).join('')}]});
+    }
+    return lines.map(l=>l.say).join('');
+  };
+  const text = await tell('用十二张照片讲解花卉',names.slice(0,12),'特写');
+  const state = director.state(owner), follower = createPageFollower();
+  assert.deepEqual(state.canvas.zones.map(z=>z.blocks[0].items.length), [6,6]);
+  const page = index => follower.page({...state,text,index}).serial;
+  assert.equal(page(text.indexOf('杜鹃')), state.canvas.zones[0].serial);
+  assert.equal(page(text.indexOf('杜鹃')+2), state.scene.serial);
+  await tell('再来几张。',[names[0],...names.slice(12)],'特写');
+  assert.deepEqual(director.canvas(owner).zones.flatMap(z=>z.blocks[0].items.map(i=>i.h)),names);
+  await tell('再来三张不同的。',names.slice(0,3),'全景');
+  assert.deepEqual(director.scene(owner).blocks[0].items.map(i=>i.img),['梅花 全景','兰花 全景','菊花 全景']);
+  assert.equal(provider.calls.length, 0);
+});
+
+test('when a later name was already said, use the local context rather than its first mention', async () => {
+  const {createPageFollower} = await import('./board-client.mjs');
+  const names = ['白海豚','鲸鱼','鲨鱼','海豹','海狮','水母','海豚'];
+  const items = names.map((h,cue)=>({h,img:h,cue}));
+  const provider = scripted(lines({op:'put',block:{id:'g',t:'list',look:'gallery',items}}));
+  const board = createBoardDirector({stream:await cuePage(), ...provider});
+  const notes = names.map(h=>({say:h+'在海里生活。',show:'图集：加一张 '+h+'（搜 '+h+'）'}));
+  const text = notes.map(n=>n.say).join('');
+  board.note('c',{ask:'用七张图片讲解',title:'海洋',script:text,lines:notes});
+  await board.run({owner:'c',trigger:'assistant_end',turns:[{role:'assistant',text}]});
+  const state = board.state('c'), follow = createPageFollower();
+  assert.equal(provider.calls.length,0);
+  assert.equal(follow.page({...state,text,index:5}).serial,state.canvas.zones[0].serial);
+  assert.equal(follow.page({...state,text,index:text.length}).serial,state.scene.serial);
+});
+
+test('the speaker chooses the pictures: incremental, mixed and long answers need no quantity or gallery request', async () => {
+  const {scenePictures, normalizeCanvas} = await import('./board-scene.mjs');
+  const names = '梅花 兰花 菊花 桃花 荷花 杏花 杜鹃 茶花 玫瑰 茉莉 牡丹 月季 水仙 芍药 海棠'.split(' ');
+  for (const t of ['list','steps','timeline']) {
+    const items = names.map(h => ({h,img:h}));
+    items.splice(5,0,{h:'开启夏季篇'});
+    const said = items.map((item,cue) => { item.cue = cue; return item.h + '，继续看。'; }).join('');
+    const put = n => lines({op:'put',block:{id:'g',t,items:items.slice(0,n)}});
+    const board = createBoardDirector({stream:await cuePage(), ...scripted(put(3),put(9),put(16),put(16))});
+    for (const n of [3,9,16,16]) {
+      await board.run({owner:'c', trigger:n === 16 ? 'assistant_end':'assistant_progress', turns:[{role:'user',text:'按花期讲讲花园里的花'}, {role:'assistant',text:said}]});
+      const pages = normalizeCanvas(board.canvas('c')).zones;
+      assert.deepEqual(pages.flatMap(z=>[...scenePictures(z)]),items.slice(0,n).map(i=>i.img).filter(Boolean),t);
+      assert.deepEqual(pages.flatMap(z=>z.blocks.flatMap(b=>b.items.map(i=>i.h))),items.slice(0,n).map(i=>i.h),t);
+      assert.ok(pages.every(z=>scenePictures(z).size<=6));
+    }
+  }
+});
+
+test('individually cued photographs continue beyond a single hero print', async () => {
+  const {scenePictures} = await import('./board-scene.mjs');
+  const names = '梅花 兰花 菊花 桃花 荷花 杏花 杜鹃 茶花 玫瑰'.split(' ');
+  const reply = lines(...names.map((query,cue)=>({op:'put', block:{id:'p'+cue,t:'photo',query,cue}})));
+  const board = createBoardDirector({stream:await cuePage(), ...scripted(reply, reply)});
+  for (const trigger of ['assistant_progress','assistant_end']) {
+    await board.run({owner:'c',trigger, turns:[{role:'user',text:'花园有什么？'},{role:'assistant',text:names.map(h=>h+'开花了。').join('')}]});
+    const pages = board.canvas('c').zones;
+    assert.deepEqual(pages.flatMap(z=>[...scenePictures(z)]),names);
+    assert.deepEqual(pages.map(z=>scenePictures(z).size),[6,3]);
+  }
 });

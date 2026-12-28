@@ -1,3 +1,4 @@
+import {receiptModel} from '../../lib/voice-media-trace.mjs';
 import {spawn} from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -24,6 +25,34 @@ export function mediaArgv(command) {
   if(quote)throw Error('创作命令引号未闭合');if(started)out.push(token);
   if(out.shift()!=='makaron')throw Error('此执行器只支持 makaron 创作命令');
   return out;
+}
+// Normalize only the small, unambiguous edit form. Explicit image URLs,
+// other models and unsupported options retain the normal CLI validation.
+export function cameraEdit(args){
+  if(!args||Object.keys(args).some(k=>!['command','timeoutSeconds','completionLine','failureLine'].includes(k)))return null;
+  let argv;
+  try{argv=mediaArgv(args.command);}catch{return null;}
+  if(argv.shift()!=='edit')return null;
+  const images=[],seen=new Set();
+  let prompt,aspect;
+  for(let i=0;i<argv.length;i++){
+    const flag=argv[i];
+    if(!flag.startsWith('-')){
+      if(prompt!==undefined)return null;
+      prompt=flag;continue;
+    }
+    const value=argv[++i];
+    if(!value||value.startsWith('--')||seen.has(flag)&&flag!=='--ref')return null;
+    seen.add(flag);
+    if(flag==='--image-model'&&value===CALL_IMAGE_MODEL.id)continue;
+    if(flag==='--aspect')aspect=value;
+    else if(flag==='--prompt'&&prompt===undefined)prompt=value;
+    else if(['--image','--ref'].includes(flag)&&value.length<=40&&!value.includes('://')){
+      if(flag==='--image')images.unshift(value);else images.push(value);
+    }else return null;
+  }
+  if(!seen.has('--image-model')||!prompt||images.length>4)return null;
+  return {kind:'image',prompt,images,...(aspect?{aspect}:{})};
 }
 const specs={edit:['image-model','aspect','image','ref'],create:['image','title'],'video create':['video-model','duration','video-resolution','script','image'], 'video status':[]};
 // The pictures a thing is made from may be several (two characters in one frame need a picture of each):
@@ -86,7 +115,7 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
     if (accounts && !scope) throw Error('通话没有已确认的 Makaron 会话绑定');
     const directory=await fs.realpath(await fs.mkdtemp(path.join(baseDirectory,'voice-media-')));await fs.chmod(directory,0o700);
     const files=new Map(),tasks=new Map(),requests=new Map(),turnRequests=new Map(),lastPoll=new Map(),active=new Map(),latest=new Map(),savedFiles=new Map();let tail=Promise.resolve();
-    const execute=async(command,signal,remainingMs=timeoutMs)=>{
+    const execute=async(command,signal,remainingMs=timeoutMs,onStart)=>{
       let account;
       signal?.throwIfAborted();const argv=mediaArgv(command),{verb,flags,positionals}=validateMediaArgv(argv);
       if(verb==='create'){
@@ -112,6 +141,7 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
         // up to 0.4 s, before every command; its notice is no use to a caller either.)
         const began=Date.now();
         const child=spawn(binary,argv,{cwd:directory,env:{...env,MAKARON_API_KEY:account.key,HOME:directory,TMPDIR:directory,MAKARON_DISABLE_UPDATE_CHECK:'1'},shell:false,detached:true,stdio:['ignore','pipe','pipe']});
+        if(onStart)child.once('spawn',()=>{try{onStart({verb,argv});}catch{}});
         const kill=()=>{try{process.kill(-child.pid,'SIGKILL');}catch{}};
         const stop=message=>{if(failure)return;failure=message;try{process.kill(-child.pid,'SIGTERM');}catch{}killTimer=setTimeout(kill,1000);};
         const abort=()=>stop('创作命令已中止；供应商状态未确认，不要重新生成');
@@ -152,7 +182,7 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
     // `separate`: not the caller's own request (a picture a lesson asked for). It waits its turn like any
     // other, but neither answers nor is answered by a request of the caller's for the same kind of thing
     // (call of 11/21: the caller's poster came back as the lesson's picture, which was being made).
-    return {execute:(command,signal,{reuseExisting=false,requestToken,separate=false}={})=>{
+    return {execute:(command,signal,{reuseExisting=false,requestToken,separate=false,photoJob=false,onStart}={})=>{
       // Serialize requests and reuse even failed/unknown submissions, never spend twice.
       let argv,parsed;try{argv=mediaArgv(command);parsed=validateMediaArgv(argv);}catch(error){return Promise.reject(Object.assign(error,{code:'invalid_arguments',submission:'not-submitted'}));}
       const key=JSON.stringify([parsed.verb,Object.entries(parsed.flags).sort(),parsed.positionals]);
@@ -162,7 +192,7 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
       // command (including dropping a failed reference image) is not new consent.
       // Local argv validation above may still be corrected before any submission.
       if(!separate&&creation&&requestToken&&turnRequests.get(requestToken)?.has(creation))return turnRequests.get(requestToken).get(creation);
-      if(!separate&&creation&&active.has(creation))return active.get(creation);
+      if(!separate&&creation&&!photoJob&&active.has(creation))return active.get(creation);
       if(!separate&&creation&&reuseExisting){
         if(latest.has(creation))return latest.get(creation);
         return Promise.resolve({isError:true,content:[{type:'text',text:'当前没有这类已提交任务；用户只在问进度，不能新建付费生成。'}],details:{status:'not-started'}});
@@ -170,10 +200,10 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
       if(!query&&requests.has(key))return requests.get(key);
       const pending=tail.then(async()=>{
         const deadline=Date.now()+timeoutMs;
-        let result=await execute(command,signal);
+        let result=await execute(command,signal,timeoutMs,onStart);
         // How long each step took, for the call's log: making the picture (the generator, and its bytes
         // coming back to V) and storing it so it has an address the phone can fetch.
-        const timings=creation==='image'?{generateMs:result.details?.ms}:null;
+        const timings=creation==='image'?{generateMs:result.details?.ms,confirmed:result.isError?undefined:receiptModel(result.content?.[0]?.text)}:null;
         let taskId=query?parsed.positionals[0]:null,queryCommand=command;
         if(completeMedia&&creation==='image'&&!result.isError&&!mediaUrl(result,'image')){
           const file=result.content[0].text.match(/\nImage file: (.+)/u)?.[1];
@@ -219,7 +249,7 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
       }
       if(separate)return pending;
       if(creation&&requestToken){if(!turnRequests.has(requestToken))turnRequests.set(requestToken,new Map());turnRequests.get(requestToken).set(creation,pending);}
-      if(creation){active.set(creation,pending);latest.set(creation,pending);pending.finally(()=>{if(active.get(creation)===pending)active.delete(creation);}).catch(()=>{});}
+      if(creation){if(!photoJob)active.set(creation,pending);latest.set(creation,pending);pending.finally(()=>{if(active.get(creation)===pending)active.delete(creation);}).catch(()=>{});}
       return pending;
     }};
   }};

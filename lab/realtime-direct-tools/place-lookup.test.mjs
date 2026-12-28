@@ -37,16 +37,15 @@ test('the map tool: a place it does not know is "unknown"; its own failure, a Ga
   await assert.rejects(map.search({query: 'x', near: '某地'}), /no Gateway/u);
 });
 
-test('the lookup: the map tool in China, Brave abroad, for a place the map tool does not know, and when it fails', async () => {
+test('the lookup: the map tool worldwide, Brave for a place the map tool does not know or when it fails', async () => {
   const brave = {available: true, search: async () => ({places: [{key: 'b', name: 'Abroad', lat: 1, lng: 1}], center: {lat: 1, lng: 1}, from: 'here'})};
   const map = name => ({available: true, search: async () => name === 'fail' ? Promise.reject(Error('map tool: timeout')) : name === 'unknown' ? {places: [], from: 'unknown'} : {places: [{key: 'm'}], from: 'named', source: 'amap'}});
-  const inChina = point => point.lat > 20;
-  assert.equal((await createPlaceLookup({map: map(), brave, inChina}).search({query: 'x', near: '示例广场'})).source, 'amap');
-  assert.equal((await createPlaceLookup({map: map(), brave, inChina}).search({query: 'x', here: {lat: 1, lng: 1}})).source, 'brave');
-  assert.equal((await createPlaceLookup({map: map('unknown'), brave, inChina}).search({query: 'x', near: 'Somewhere'})).source, 'brave');
-  assert.equal((await createPlaceLookup({map: map('fail'), brave, inChina}).search({query: 'x', near: 'Somewhere'})).source, 'brave');
-  await assert.rejects(createPlaceLookup({map: map('fail'), inChina}).search({query: 'x', near: 'Somewhere'}), /timeout/u);
-  assert.deepEqual(await createPlaceLookup({map: map('unknown'), inChina}).search({query: 'x', near: 'Somewhere'}), {places: [], center: null, from: 'none'});
+  assert.equal((await createPlaceLookup({map: map(), brave}).search({query: 'x', near: '示例广场'})).source, 'amap');
+  assert.equal((await createPlaceLookup({map: map(), brave}).search({query: 'x', here: {lat: 1, lng: 1}})).source, 'amap', 'the server chooses the provider, never a client-side box');
+  assert.equal((await createPlaceLookup({map: map('unknown'), brave}).search({query: 'x', near: 'Somewhere'})).source, 'brave');
+  assert.equal((await createPlaceLookup({map: map('fail'), brave}).search({query: 'x', near: 'Somewhere'})).source, 'brave');
+  await assert.rejects(createPlaceLookup({map: map('fail')}).search({query: 'x', near: 'Somewhere'}), /timeout/u);
+  assert.deepEqual(await createPlaceLookup({map: map('unknown')}).search({query: 'x', near: 'Somewhere'}), {places: [], center: null, from: 'none'});
 });
 
 test('the lookup: no position and no place is nothing to look around, and the map tool is not asked', async () => {

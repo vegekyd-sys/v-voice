@@ -1,0 +1,32 @@
+{
+  "version": "voice-ultra-room-focus.20261219.1",
+  "verifiedAt": "2026-12-19T22:43:52+08:00",
+  "sourceCommit": "c586b9f2b62bf7405a78cbbce22e3fcc896055e2",
+  "mergePRs": [
+    455
+  ],
+  "previousRunningCommit": "1b33352fb5eb389ce8ef59b9006e3e5792346dd1",
+  "filesSha256": "7e40df11bd60732a700101c9aab6c57824ab686e35eb8fee12f2fc532cd6ee0f",
+  "iosShellRevision": "597c4e06d4b089a6fd27ffac9a7a3d2de5fe7b5e806240e7d4a277afdb24e677",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2026-12-19 22:43:10 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2026-12-19 22:43:21 CST"
+    }
+  },
+  "validation": [
+    "多人接话代码与已体验的私人 Candidate 一致。模拟单人浏览器对照每版 9 题全部听到正确答复，另有多人实拨和背景播放回放。",
+    "私人入口录音默认关闭、单通授权、旧版时限兼容、私有权限和重启后长期保存通过测试。音响和发布控制回归通过。",
+    "合入前与 main 自动检查及 Android TV 构建通过。双节点产物一致，核对正式网页、电视资源、首页日志和 iOS 分发包。"
+  ],
+  "limits": [
+    "仍可能在多人初次重叠时误停，工具结果也可能等待语音结束。本次未调整等待机制。实体设备听感、飞书实拨未重新验收，无原生或固件升级。"
+  ]
+}

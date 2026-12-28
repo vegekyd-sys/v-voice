@@ -53,6 +53,17 @@ export const clock = ms => {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 };
 
+// A version-one iOS snapshot may still contain a stage from the first personal
+// candidate. Decode only its exact protocol, never the caller's words.
+export function phonePresentation(task) {
+  const legacy = task.activity === 'background' && /^手机：(已交给手机上的 Poki|有一步在等你在手机上确认，确认前 Poki 不会继续|那一步的确认已经处理了)(?:（已做 (\d{1,6}) 步）)?$/u.exec(task.stage ?? '');
+  if (task.activity !== 'phone' && !legacy) return null;
+  const needsApproval = task.stage === '等待本人确认' || Boolean(legacy && legacy[1].startsWith('有一步'));
+  const connecting = task.stage === '连接手机';
+  const step = legacy ? Number(legacy[2] ?? 0) : (Number.isSafeInteger(task.step) ? Math.max(0, task.step) : 0);
+  return {needsApproval, connecting, step, text: needsApproval ? '请在手机上确认' : connecting ? '正在连接手机' : '正在操作手机'};
+}
+
 const live = (item, now) => item && (!item.transient || now - item.at < TRANSIENT_MS);
 
 /**
@@ -76,7 +87,13 @@ export function resolveStatus(state, now = Date.now()) {
   if (notice) return {key: 'notice', tone: notice.tone ?? 'notice', ...notice};
   const tasks = state.tasks;
   if (tasks.length) {
-    const latest = tasks.at(-1);
+    const approval = tasks.find(item => phonePresentation(item)?.needsApproval);
+    const latest = approval ?? tasks.at(-1);
+    const phone = phonePresentation(latest);
+    if (phone && (tasks.length === 1 || approval)) {
+      const full = [phone.text, phone.step ? '收到 ' + phone.step + ' 次进度更新' : '', '点按查看详情'].filter(Boolean).join('，');
+      return {key:'task', tone:'task', phone:true, needsApproval:phone.needsApproval, text:phone.text, full, tappable:true};
+    }
     const label = latest.stage ?? TASK_LABELS[latest.activity] ?? TASK_LABELS.background;
     const time = clock(now - Math.min(...tasks.map(task => task.startedAt)));
     const text = tasks.length > 1 ? `${tasks.length} 个任务` : `${label}中`;
@@ -95,7 +112,15 @@ export function resolveStatus(state, now = Date.now()) {
 
 const PLACE_LABELS = {group: '飞书群里', direct: '飞书私聊里'};
 
+export function roomSpeaker(data,n=data?.active) {
+  if (!data?.room || !Number.isInteger(n) || n<1 || n>10) return null;
+  return {label:n===data.primary?'你':'说话人 '+String.fromCharCode(64+n),tone:(n-1)%5};
+}
+
 function voiceStatus(state, now) {
+  const who=!state.muted && state.callerCaption && roomSpeaker(state.listening);
+  if (who && state.call==='connected' && state.voice!=='speaking')
+    return {key:'voice',tone:'voice',text:'在听',who,full:'V 在听 '+who.label};
   if (state.call === 'dialing') return {key: 'voice', tone: 'voice', text: '正在连接', spinner: true, full: '正在连接 V'};
   if (state.voice === 'speaking') return {key: 'voice', tone: 'voice', text: '在说', full: 'V 在说话'};
   if (state.thinkingAt != null && now - state.thinkingAt < THINKING_MS) return {key: 'voice', tone: 'voice', text: '在想…', thinking: true, full: 'V 在想'};
@@ -111,13 +136,48 @@ function voiceStatus(state, now) {
  * said to V. Side talk V did not take up (notForV, listenOnly) stays inside V's turn, so a
  * lesson keeps its place on screen instead of dropping into the quiet history.
  */
-export function splitTurns(snapshot) {
+export function splitTurns(snapshot, photos = []) {
   const rows = orderedTranscriptRows(snapshot);
+  // Native snapshots use call start + row index, not wall-clock time.
+  // Anchor a photo to the last visible line without changing the transcript.
+  for (let i = photos.length - 1; i >= 0; i--) {
+    const photo = photos[i];
+    const index = photo.after ? rows.findLastIndex(row => row.key === photo.after) + 1 : 0;
+    rows.splice(index, 0, photo);
+  }
   let start = rows.findLastIndex(row => row.role === 'user' && !row.notForV && !row.listenOnly);
   if (start < 0) start = rows.findLastIndex(row => row.role === 'user');
   if (start < 0) start = Math.max(0, rows.length - 1);
   while (start > 0 && rows[start - 1].role === 'user') start--;
   return {earlier: rows.slice(0, start), now: rows.slice(start)};
+}
+
+// Group only neighbouring, final, displayable lines. A private excerpt (skip)
+// still requires an explicit tap. Recompute from the snapshot so a late
+// listening.state/used puts the original line back in chronological order.
+export function conversationItems(rows) {
+  const items = [];
+  for (const row of rows) {
+    if (row.role === 'user' && row.complete && !row.skip && (row.listenOnly || row.notForV)) {
+      if (!Array.isArray(items.at(-1))) items.push([]);
+      items.at(-1).push(row);
+    } else items.push(row);
+  }
+  return items;
+}
+
+export function callCaption(state, rows, spoken, allowTranscript = false) {
+  if (state.callerCaption) return {
+    who: 'user', text: state.callerCaption,
+    label: roomSpeaker(state.listening)?.label ?? (state.listening?.room ? '听辨中' : '你'),
+  };
+  if (spoken?.who === 'v' && spoken.text) return { ...spoken, label: 'V' };
+  // Cameras and stored lessons can run without a playback cursor.
+  const last = rows.at(-1);
+  if (allowTranscript && last?.role === 'assistant') return {who:'v', text:last.text, label:'V'};
+  const row = rows.findLast(r => r.role === 'user');
+  if (!row) return null;
+  return {who: 'user', text: row.text, label: row.speaker || '你', ambient: Boolean(row.listenOnly || row.notForV)};
 }
 
 const speakerId = id => String(id).startsWith('speaker:') ? String(id) : 'speaker:' + id;
@@ -129,6 +189,7 @@ export const VOICE_SLOTS = Object.freeze({
   seedrealtime: Object.freeze({state:'seedRealtime',storage:'v.seedRealtime.voice'}),
   seeduplex: Object.freeze({state: 'doubao', storage: 'v.doubao.voice'}),
   'gpt-live-11': Object.freeze({state: 'live11', storage: 'v.gptLive11.voice'}),
+  'gpt-live-12': Object.freeze({state: 'live12', storage: 'v.gptLive12.voice'}),
 });
 /** The selected model's voices and the one that is on; an empty list where there is nothing to choose. */
 export function voiceChoice(state) {
@@ -143,11 +204,12 @@ export const INITIAL_VIEW = Object.freeze({
   speaker: {multi: false, people: [], lastSpeakerId: null, listenOnly: false, status: null},
   tasks: [], cancelEnabled: false,
   transcript: {history: [], current: []},
-  callerCaption: '',
+  callerCaption: '', listening:null,
   composer: {enabled: false, open: false}, muted: false, outputMuted: false,
   models: [], model: 'seeduplex', modelDisabled: false,
   grok: {voices: [], voice: null, hint: '', listenHref: './compare', listenAvailable: false},
   live11: {voices: [], voice: null},
+  live12: {voices: [], voice: null},
   geminiLive: {voices: [], voice: null},
   seedRealtime: {voices: [], voice: null},
   doubao: {voices: [], voice: null},
@@ -204,6 +266,37 @@ export function createCallView(initial = {}) {
       } else if (old?.html && (action === 'click' || action === 'inspect')) {
         set({boardApp:{...old, id, button:value.button, until:now+3500, receipt}});
       } else receipt({shown:false,error:'not-open'});
+    },
+    listening(event, at = Date.now()) {
+      const current = state.listening ?? {lane:'starting', missed:[], count:0};
+      const {kind, reference, reason, id, via, voice, hint, left} = event;
+      if (kind==='room') {
+        set({listening:{...current,room:true,reference,hint,primary:event.person,
+          ...(reference==='off'||reference==='waiting'?{active:null}:{})}});
+      } else if (kind==='active') {
+        set({listening:{...current,active:event.person??null}});
+      } else if (kind==='participant') {
+        let people=current.people??0;
+        for(const n of [event.person,...(event.mixed??[]),...(event.spans??[]).map(s=>s.person)])
+          if(Number.isInteger(n)&&n>0&&n<=10)people=Math.max(people,n);
+        if(people) set({listening:{...current,people}});
+      } else if (kind === 'lab') {
+        set({listening:{...current,record:event.record,recordAt:event.record==='requested' ? at :
+          event.record==='recording' ? (current.record==='recording' ? current.recordAt : at) : null}});
+      } else if (kind==='used' && event.turnId) {
+        const missed=current.missed.filter(x=>x.turnId!==event.turnId);
+        if (missed.length!==current.missed.length) set({listening:{...current,missed,
+          count:Math.max(0,current.count-1),ignored:missed[0]?.at ?? null}});
+      } else if (kind === 'turn') {
+        const missed = current.missed.filter(x => at-x.at < 30000);
+        if (reason && Number.isSafeInteger(id)) missed.unshift({at, id, reason, ...(event.turnId?{turnId:event.turnId}:{}), ...(event.person?{person:event.person}:{}), time:clock(at-(state.callStartedAt ?? at))});
+        set({listening:{...current, reference, until:at+(left || 0), hint, via, voice,
+          ...(event.person?{people:Math.max(current.people??0,event.person)}:{}), count:current.count + (reason ? 1 : 0), missed:missed.slice(0,3), ignored:reason ? at : null}});
+      } else if (kind === 'filtered') {
+        if (['ready','observing'].includes(current.lane)) set({listening:{...current, filtered:at}});
+      } else if (['raw','starting','absent','observing','ready','reset','failed'].includes(kind)) {
+        set({listening:{...current, lane:kind, ...(reference ? {reference} : {}), filtered:null}});
+      }
     },
     message(text, tone = 'info', now = Date.now()) {
       const display = messageDisplay(text, tone);

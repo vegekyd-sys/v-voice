@@ -52,10 +52,20 @@ export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound
       await row.started;
       if(!row.taskId)throw Error('后台任务尚未确认接纳，不能假称取消');
       const receipt=await gateway.request('voice.product.task.cancel',{taskId:row.taskId,reason},{timeoutMs:20000});
-      if(receipt.taskId!==row.taskId||receipt.cancelled!==true&&receipt.completed!==true)throw Error('后台任务取消尚未确认');
-      row.cleanupUnconfirmed=false;row.reject(Error('任务已取消，不播报旧结果'));
+      const {cancelled=false,completed=false}=receipt;
+      if(receipt.taskId!==row.taskId||typeof cancelled!=='boolean'||typeof completed!=='boolean'||cancelled===completed)
+        throw Error('后台任务取消尚未确认');
       log(row,'backend.cancel-observed',{taskId:row.taskId,reason,receipt});
-      return {cancelled:receipt.cancelled===true,...(receipt.completed?{completed:true}:{}),runId:row.runId};
+      if(completed){
+        // A fast model can finish between the last progress read and Stop.
+        // Preserve the original delivery without replaying audio on a retired call.
+        const result=await read(row);
+        if(result.status!=='ok')throw Error('后台任务完成尚未确认');
+        await deliverFinal(row,finished(row,result));
+      }
+      row.cleanupUnconfirmed=false;
+      row.reject(Error(completed?'后台任务已完成':'任务已取消，不播报旧结果'));
+      return {cancelled,...(completed?{completed}:{}),runId:row.runId};
     })().catch(error=>{row.cleanupUnconfirmed=true;row.cancelPromise=null;throw error;});
     return row.cancelPromise;
   }
@@ -114,13 +124,20 @@ export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound
       })();void complete.catch(()=>{});
       const result=await Promise.race([complete,cancelled.promise]);
       if(row.retired)throw Error('任务已取消');
-      const parsed=readBackendResult(result);await taskDelivery?.completed(row.runId,parsed.text).catch(()=>{});
+      const parsed=await deliverFinal(row,result);
       return {backend:'V',runId:row.runId,result:parsed.text,...(parsed.summary?{spokenSummary:parsed.summary}:{})};
     }catch(error){if(!row.retired){await taskDelivery?.failed(row.runId,error).catch(()=>{});if(row.taskId&&!row.terminal)await cancelRow(row,'failure').catch(e=>log(row,'backend.cancel-unconfirmed',{error:e.message}));}throw error;}
     finally{signal?.removeEventListener('abort',abort);await row.cancelPromise?.catch(()=>{});if(active===row&&!row.cleanupUnconfirmed)active=undefined;}
   }
+  function deliverFinal(row,result){
+    const parsed=readBackendResult(result);
+    row.delivery??=taskDelivery?.completed(row.runId,parsed.text).catch(()=>{});
+    return Promise.resolve(row.delivery).then(()=>parsed);
+  }
   function finished(row,result){
+    if(row.finalText)return row.finalText;
     if(typeof result.text!=='string'||!result.text.trim())throw Error('后台没有返回完整结果');
+    row.terminal=true;row.finalText=result.text;
     log(row,'backend.completed',{result:result.text,taskId:row.taskId,finalRunId:result.runId,runs:result.runs});
     log(row,'backend.stages-observed',row.stages.observed());
     return result.text;
@@ -161,15 +178,16 @@ export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound
   }
   return {run,handleEvent,control:async input=>{
     const row=active,params=validateVoiceTaskControl(input);
-    if(!row||row.retired)return {ok:false,active:false,queued:false,reason:'no_active_run',message:'当前电话没有可修改的后台任务。'};
+    if(!row||row.retired||row.terminal)return {ok:false,active:false,queued:false,reason:'no_active_run',message:'当前电话没有可修改的后台任务。'};
     await row.started;
     if(!row.taskId||active!==row||row.retired)return {ok:false,queued:false,reason:'no_active_run'};
     const result=await gateway.request('voice.product.task.control',{taskId:row.taskId,...params},{timeoutMs:15000});
     if(result.taskId!==row.taskId)throw Error('后台控制不属于原任务');
+    if(active!==row||row.retired||row.terminal)return {ok:false,active:false,queued:false,applied:false,reason:'owner_changed'};
     log(row,'backend.control',{mode:params.mode,ok:result.ok===true,queued:result.queued===true,applied:result.applied===true});
     if(['steer','followup'].includes(params.mode)&&result.ok&&result.queued!==true)return {...result,ok:false,reason:'not_accepted'};
     return {...result,...(result.queued?{applied:false,instruction:'原任务已接受条件，尚未确认应用。不要说修改已经完成，也不要重新启动任务。'}:{})};
-  },cancel:async()=>{const row=active;if(!row)return {cancelled:true};const value=await cancelRow(row,'user');await taskDelivery?.cancelled(row.runId).catch(()=>{});if(active===row&&!row.cleanupUnconfirmed)active=undefined;return value;},snapshot:()=>active?{callId:active.callId,runId:active.runId,taskId:active.taskId,retired:active.retired}:null,
+  },cancel:async()=>{const row=active;if(!row)return {cancelled:true};const value=await cancelRow(row,'user');if(value.cancelled)await taskDelivery?.cancelled(row.runId).catch(()=>{});if(active===row&&!row.cleanupUnconfirmed)active=undefined;return value;},snapshot:()=>active?{callId:active.callId,runId:active.runId,taskId:active.taskId,retired:active.retired}:null,
     stage:()=>active&&active.admittedAt&&!active.retired?{...active.stages.snapshot(),admittedAt:active.admittedAt,lastSpoken:active.stages.lastSpoken()}:null,
     stageSpoken:label=>active?.stages.spoken(label),
     /** Where the running task stands, from what this service has itself seen of it: the backend's own

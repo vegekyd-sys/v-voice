@@ -25,3 +25,10 @@ test('a running poll is not a result; an execution speaks its own line once',()=
  f.r.finished({callId:'b',name:'process'},{isError:false},true,{quiet:true});f.advance(30000);assert.deepEqual(f.spoken,[]);
  f.r.finished({callId:'c',name:'process'},{isError:false},true,{line:'视频好了'});f.advance(9000);assert.deepEqual(f.spoken,['视频好了']);
 });
+
+test('iPhone tasks have neither generic lookup progress nor a second result prompt',()=>{
+ const f=fixture(),call={callId:'phone',name:'iphone_task'};
+ f.r.started(call);f.s.pending=1;f.advance(16000);
+ f.r.finished(call,{status:'not_done'},true);f.s.pending=0;f.advance(9000);
+ assert.deepEqual(f.events,[]);assert.deepEqual(f.spoken,[]);
+});

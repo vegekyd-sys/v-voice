@@ -1,0 +1,34 @@
+{
+  "version": "voice-iphone.20261220.1",
+  "verifiedAt": "2026-12-20T17:00:12+08:00",
+  "sourceCommit": "9165e5669bd657c432cf3105bb23d53373d7c3f9",
+  "mergePRs": [
+    465,
+    466
+  ],
+  "previousRunningCommit": "35da87ae37a417bb247c009bee1e886c201d81be",
+  "beforeFeatureCommit": "8f36a632d7d1b862eb838f9c0b4d0d4f51d779e7",
+  "filesSha256": "6ec8d5d05d609f5b9f5c006b234554bb8c42776ab2b2059e1e579e178e2b82a1",
+  "iosShellRevision": "deab4664f6c654bddde348ea2e718844f613c5a35c8289f6564cdf71a2e9d743",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-20 16:58:55 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-20 16:59:08 CST"
+    }
+  },
+  "validation": [
+    "合入后的 main 通过 CI。两个节点发布同一份 375 文件产物，已恢复通话准入。正式站点 iOS 页面版本与发布包一致。",
+    "用生产电话目录解析已登记的本人私聊，重新进入后仍使用本人的飞书身份，Gateway 准入和手机任务状态查询通过。群聊、其他私聊和访客未获手机权限。",
+    "两次语音服务切换均保持 Gateway 身份不变。平台接入另行重启了一次 Gateway。"
+  ],
+  "limits": [
+    "发布核对时个人手机尚未连接正式中继。身份与查询通过不代表使用真机完成任务，未代拨正式通话。没有发布原生应用或固件。"
+  ]
+}

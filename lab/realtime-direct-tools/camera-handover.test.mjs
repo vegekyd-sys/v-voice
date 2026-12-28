@@ -198,3 +198,45 @@ test('the camera closed before the seeing voice had the call: it is closed, and 
   assert.equal(t.h.active, 'primary');
   assert.equal(t.h.bridge.cameraOff(), false, 'nothing more to close');
 });
+
+test('Ultra: the first attachment waits for one accepted send, not a live frame tick', async () => {
+  const {deliverCameraFrame} = await import('./live-frame.mjs');
+  const shown = [];
+  let ready;
+  const {bridge} = createCameraHandover({primary:fakeVoice('ultra'), openVision:()=>({
+    connect:()=>new Promise(r=>{ready=r;}),
+    sendImage:(jpeg,options)=>{shown.push([String(jpeg),options.still]);return true;},
+  })});
+  const call = {bridge, state:{}, traits:{}};
+  const send = () => deliverCameraFrame(call,Buffer.from('chosen'),{still:true,attachment:true});
+  bridge.cameraOff();
+  assert.equal(deliverCameraFrame(call,Buffer.from('stale'),{still:true}),false);
+  const receipt = send();
+  assert.equal(typeof receipt.then,'function');
+  assert.equal(bridge.sendImage(Buffer.from('late')),false);
+  assert.deepEqual(shown,[]);
+  ready();
+  assert.equal(await receipt,true);
+  assert.deepEqual(shown,[['chosen',true]]);
+  assert.equal(await send(),true);
+  assert.equal(shown.length,2);
+  bridge.close();
+});
+
+test('a cold still is not acknowledged or replayed after cancellation, timeout or refusal', async () => {
+  for (const reason of ['close','cameraOff','timeout','lost','refuse','reject']) {
+    let ready, fail, timeout, sent = 0;
+    const vision = {connect:()=>new Promise((r,j)=>{ready=r;fail=j;}),sendImage:()=>{sent++;return false;}};
+    const h = createCameraHandover({primary:fakeVoice('ultra'),openVision:()=>vision,
+      setTimer:(fn,ms)=>{if(ms===12000) timeout=fn;return {};},clearTimer(){}});
+    const result = h.bridge.sendImage(Buffer.from('photo'),{still:true});
+    if (reason==='timeout') timeout();
+    if (reason==='lost') h.lost(vision);
+    if (reason==='reject') fail(Error('offline'));
+    if (reason==='close'||reason==='cameraOff') h.bridge[reason]();
+    ready();
+    assert.equal(await result,false,reason);
+    assert.equal(sent,reason==='refuse'?1:0,reason);
+    h.bridge.close();
+  }
+});

@@ -51,7 +51,7 @@ const renderAssistant = (target, item) => {
 };
 if (document.querySelector) mountCallUi(document, view, {
   renderAssistant, onDocumentShown: callId => documentShown(callId),
-  loadBoardPhoto: Object.assign(query => loadBoardPhoto(query), {missing: query => loadBoardPhoto.missing(query), version: query => loadBoardPhoto.version(query)}),
+  loadBoardPhoto: Object.assign(query => loadBoardPhoto(query), {missing: query => loadBoardPhoto.missing(query), version: query => loadBoardPhoto.version(query), route: loadBoardRoute}),
   // The call's shelf of made things: the caller's tap on one, and a picture reported as on screen.
   boardWorks: {visible: ids=>call?.boardAssets?.visible(ids), pick: (id, hold) => call?.boardAssets?.pick(id, hold), shown: (id, ratio) => call?.boardAssets?.shown(id, ratio), save: item => saveBoardPicture(item)},
   actions: {
@@ -69,6 +69,12 @@ if (document.querySelector) mountCallUi(document, view, {
       return response.ok && call === active && (await response.json()).direct === true;
     },
     cameraOwner: () => call?.voiceSessionId,
+    watchShutter: (owner, notify) => {
+      const active = call;
+      if (!active?.directVision || active.voiceSessionId !== owner) return;
+      active.onShutter = notify;
+      return () => { if (active.onShutter === notify) active.onShutter = null; };
+    },
     // The camera stopped sharing (camera.jsx): said at once, not left to be found from the frames stopping.
     cameraOff: owner => { const active = call; if (active?.directVision && active.voiceSessionId === owner) void api('camera-off', {voiceSessionId: owner}).catch(() => {}); },
     // 主动说话 while the camera is shared (camera.jsx): the setting the call now has, or null.
@@ -78,31 +84,38 @@ if (document.querySelector) mountCallUi(document, view, {
       try { const {on: next} = await api('proactive', {voiceSessionId: owner, on: on === true}); return call === active ? next === true : null; }
       catch { return null; }
     },
-    uploadReference: async (file, question) => {
+    uploadReference: async (file, question, onPrepared) => {
       const active = call;
       if (!active?.voiceSessionId || !file || active.referenceUpload) return false;
-      setStatus('正在添加图片');
+      let inline = false;
+      if (!onPrepared) setStatus('正在添加图片');
       const upload = (async () => {
         // The desktop shutter already returns a bounded JPEG. System pickers return a File: always made a bounded
         // JPEG here (a phone's original was several MB over the call's uplink before anything could look at it).
         const photo = file instanceof File ? await photoJpeg(file) : file;
+        if (onPrepared) { onPrepared(photo); inline = true; }
         if (photo.size > 8 * 1024 * 1024) throw Error('请选择小于 8 MB 的图片');
         if (call !== active) return false;
         const url = new URL(apiUrl('reference-image'), document.baseURI);
         url.searchParams.set('call', active.voiceSessionId);
         if (active.directVision) {
           url.searchParams.set('still','1');
-          if (!question) url.searchParams.set('attachment','1');
+          if (!question) {
+            url.searchParams.set('attachment','1');
+            // Capture source is a UI hint, not a permission. Retries with ambiguous blobs remain uploads.
+            if(file instanceof File)url.searchParams.set('captureSource','album');
+            else if(file?.fromViewfinder===true)url.searchParams.set('captureSource','shutter');
+          }
         }
         const response = await fetch(url, {method: 'POST', body: photo, headers: {'content-type': photo.type}});
         const receipt = await response.json();
         if (!response.ok || !receipt?.id) throw Error(receipt?.error || '添加图片失败');
         if (call !== active) return false;
         if (!active.directVision || receipt.referenceSaved) active.boardAssets?.poke?.();
-        setStatus(question ? '照片已添加，正在提问' : receipt.referenceSaved === false ? '可以问这张图，暂未存入素材' : active.directVision ? '照片已添加，可以直接问' : '参考图已放到画布上', {tone: 'success'});
+        if (!inline || receipt.referenceSaved === false) setStatus(question ? '照片已添加，正在提问' : receipt.referenceSaved === false ? '可以问这张图，暂未存入素材' : active.directVision ? '照片已添加，可以直接问' : '参考图已放到画布上', {tone: 'success'});
         return true;
       })().catch(error => {
-        if (call === active) setStatus(error.message || '添加图片失败', {tone: 'problem'});
+        if (!inline && call === active) setStatus(error.message || '添加图片失败', {tone: 'problem'});
         return false;
       });
       active.referenceUpload = upload;
@@ -122,7 +135,16 @@ if (document.querySelector) mountCallUi(document, view, {
     copyBinding: () => void copyIosBinding(),
     revokeBinding: id => void revokeIosBinding(id),
     closeSessionSheet: () => { view.set({ sessionSheet:null }); const url=new URL(window.location.href);url.searchParams.delete('call');window.history.replaceState(null,'',url); },
-    dial: () => { redials = 0; lessonStartAt = 0; void startCall(); }, hangup: () => void stopCall(),
+    armRecording(value) { if (!call && view.get().ultraRecording) view.set({recordNext:value===true}); },
+    recordListening(start) { call?.relay?.recordListening?.(start); },
+    inspectListening(id, show) {
+      const owner=call;
+      if(!owner || !owner.relay?.inspectListening)return;
+      owner.preview={id,show};
+      owner.relay.inspectListening(id);
+      return ()=>{ if(owner.preview?.show===show)owner.preview=null; };
+    },
+    dial: () => { redials = 0; lessonStartAt = 0; void startCall({manual:true}); }, hangup: () => void stopCall(),
     dialLesson: index => { redials = 0; lessonStartAt = Math.max(0, Number(index) | 0); void startCall(); },
     redial: () => void stopCall().then(() => startCall()),
     resume: () => void recoverPlaybackGesture(),
@@ -139,7 +161,7 @@ if (document.querySelector) mountCallUi(document, view, {
     speaker: () => setOutputMuted(!view.get().outputMuted),
     compose: open => view.set(state => ({ composer: { ...state.composer, open } })),
     composerOpen: () => view.get().composer.open,
-    chooseModel: id => { if (view.get().models.some(model => model.id === id && model.available)) view.set({ model: id }); },
+    chooseModel: id => { if (view.get().models.some(model => model.id === id && model.available)) view.set(state=>({model:id,recordNext:id===state.model && state.recordNext===true})); },
     chooseGrokVoice: id => view.set(state => ({ grok: { ...state.grok, voice: id } })),
     // The caller's voice for a model (Settings): kept in this browser, sent with the next dial.
     chooseVoice: (model, id) => { const slot = VOICE_SLOTS[model]; if (!slot || !view.get()[slot.state].voices.some(voice => voice.id === id)) return; try { localStorage.setItem(slot.storage, id); } catch {} view.set(state => ({ [slot.state]: { ...state[slot.state], voice: id } })); },
@@ -649,6 +671,13 @@ async function saveBoardPicture(item) {
 // gallery drawn again) it is looked for again. (One more try after 2.5 s used
 // to give up while the picture would have come a few seconds later.)
 const BOARD_PHOTO_RETRY_MS = [2500, 6000];
+async function loadBoardRoute(query) {
+  const active = call;
+  if (!active?.board) return null;
+  const response = await fetch(apiUrl('board-image'), {method: 'POST', headers: {'content-type': 'application/json'},
+    body: JSON.stringify({voiceSessionId: active.voiceSessionId, query, preview: true})});
+  return response.ok && call === active ? (await response.json()).route : null;
+}
 function loadBoardPhoto(query) {
   const active = call;
   if (!active?.board || typeof query !== 'string') return Promise.resolve(null);
@@ -860,7 +889,8 @@ async function stopCall({failure}={}) {
   if (starting === active) starting = null;
   if (active) {
     active.improv?.finish('call');
-    view.set({improv:null,recordings:[]});
+    active.preview=null;
+    view.set({improv:null,recordings:[],listening:null});
     for(const clip of active.recordings?.values()??[])if(clip.recording)URL.revokeObjectURL(clip.recording);
     active.avatarTelemetry?.close();
     active.avatarReactions?.dispose();
@@ -886,9 +916,11 @@ async function stopCall({failure}={}) {
   tasks.reset(); taskState(); setVoiceState("idle");
   resetTranscript();
   if ($("steerText")) $("steerText").value = "";
-  setCallState("idle");
-  view.set(state => ({ dial: { ...state.dial, disabled: false }, stopLabel: "结束通话", badge: liveReady ? "可以拨号" : "暂未连接",
-    composer: { enabled: false, open: false }, modelDisabled: false }));
+  const reconnecting = Boolean(redialing?.controls);
+  setCallState(reconnecting ? "dialing" : "idle");
+  view.set(state => ({ dial: { ...state.dial, disabled: reconnecting }, stopLabel: reconnecting ? "取消重连" : "结束通话",
+    badge: reconnecting ? "正在重新连接…" : liveReady ? "可以拨号" : "暂未连接",
+    composer: { enabled: false, open: false }, modelDisabled: reconnecting }));
   view.set({failureCode:failure?.code??null});
   setStatus(failure?.message??"拨号后，直接说话。",{tone:failure&&failure.code!=='RELAY_REDIALING'?"error":"info"});
   if (active) {
@@ -925,11 +957,11 @@ async function redialWhenOnline(pending, context, lost) {
   const online = await waitForNetwork(Math.max(0, pending.until - performance.now()));
   if (redialing !== pending || call || starting) { await context?.close().catch(() => {}); return; }
   if (!online || performance.now() >= pending.until) {
-    redialing = null; await context?.close().catch(() => {});
-    view.set({failureCode: 'RELAY_CLOSED'}); setStatus('连接已中断，请重新呼叫', {tone: 'error'});
+    void context?.close().catch(() => {});
+    await stopCall({failure:Object.assign(Error('连接已中断，请重新呼叫'),{code:'RELAY_CLOSED'})});
     return;
   }
-  await startCall({context, resumed: lost, redial: pending});
+  await startCall({context, resumed: lost, redial: pending, muted: pending.controls?.muted});
 }
 // This redial never connected: not hung up on the service (its next dial closes it as a redial, so the board
 // and V's last words still go on), and tried again after a moment while the window lasts.
@@ -956,8 +988,11 @@ async function redialLostCall(active, failure, closed = {}) {
   // The lost call is not closed from here: the service saw its socket go, and an explicit close is a hang-up
   // there (it lets the call's board go, which the call that follows is to carry on).
   active.voiceSessionId = null;
+  // Keep manual privacy controls across retries. Never carry recording consent.
+  const controls = modelTraits(active.provider).resumePlayback
+    ? {muted:view.get().muted, outputMuted:view.get().outputMuted, startedAt:view.get().callStartedAt} : null;
+  const pending = redialing = {until: performance.now() + REDIAL_WINDOW_MS, controls};
   await stopCall({failure: Object.assign(Error('连接断了一下，正在接回…'), {code: 'RELAY_REDIALING'})});
-  const pending = redialing = {until: performance.now() + REDIAL_WINDOW_MS};
   await redialWhenOnline(pending, context, lost);
 }
 // Both action replies and long polls use the same monotone sequence.
@@ -1047,10 +1082,12 @@ async function startCall(options = {}) {
   for (const name of ["voice.dial.requested", "voice.microphone.ready", "voice.reservation.ready", "voice.connection.ready", "voice.output.received", "voice.output.rendered"])
     performance.clearMarks?.(name);
   markVoiceTiming("voice.dial.requested");
-  view.set(state => ({ dial: { ...state.dial, disabled: true }, stopLabel: "取消拨号", badge: "连接中", modelDisabled: true }));
+  view.set(state => ({ dial: { ...state.dial, disabled: true }, stopLabel: options.redial?.controls ? "取消重连" : "取消拨号", badge: options.redial?.controls ? "正在重新连接…" : "连接中", modelDisabled: true }));
   setCallState("dialing"); setStatus(options.resumed ? "连接断了一下，正在接回…" : "正在连接 V…");
   resetTranscript();view.set({failureCode:null});
   const chosenModel = options.lessonFrom || lessonRequest ? 'ultra' : view.get().model;
+  const recordOnConnect = options.manual===true && chosenModel==='ultra' && view.get().ultraRecording===true && view.get().recordNext===true;
+  view.set({recordNext:false});
   const active = { redial:options.redial ?? null, resumed:options.resumed ?? null, directVision:view.get().models.some(m=>m.id===chosenModel && m.directVision), pc:tvHost&&tvArraySupportsModel(chosenModel)?null:new RTCPeerConnection(), captureAbort: new AbortController(), dialStartedAt:performance.now() }; call = active; starting = active;
   if(tvHost)console.info('VTVAudio stats '+JSON.stringify({standby:standbyStats,transportState:standbySocket?.readyState??null,claimed:desktopRequest?.id===options.homeRequest}));
   if(desktopRequest&&desktopRequest.id===options.homeRequest){
@@ -1155,8 +1192,11 @@ async function startCall(options = {}) {
     document.body.dataset.avatarReactionApplied='0';
     document.body.dataset.avatarReactionResult='waiting';
     document.body.dataset.avatarReactionTimeline='[]';
+    // A lost relay clears active.voiceSessionId to skip hangup. Late
+    // telemetry still belongs to the original reservation.
+    const avatarCallId=reservation.voiceSessionId;
     active.avatarTelemetry = createAvatarTelemetry({snapshot:()=>presentation.snapshot(),
-      send:payload=>api('avatar-events',{voiceSessionId:active.voiceSessionId,...payload},{keepalive:true,signal:AbortSignal.timeout(5000)}),
+      send:payload=>api('avatar-events',{voiceSessionId:avatarCallId,...payload},{keepalive:true,signal:AbortSignal.timeout(5000)}),
     });
     document.body.dataset.avatarImageTimeline='[]';
     // The picture beside the conversation. Like the avatar it only follows the
@@ -1254,7 +1294,7 @@ async function startCall(options = {}) {
     if (reservation.transport === 'gateway-relay') {
       await active.contextResume;
       if(call!==active)return;
-      active.relay=createRelayAudio({context:active.context,stream:active.stream,reservation,connection:active.dialConnection,dialStartedAt:active.dialStartedAt,onTiming:name=>{if(call===active)markVoiceTiming(name);},greeting:!active.fixture,inputGated:Boolean(reservation.speakerRouting),
+      active.relay=createRelayAudio({recordOnConnect,context:active.context,stream:active.stream,reservation,connection:active.dialConnection,dialStartedAt:active.dialStartedAt,onTiming:name=>{if(call===active)markVoiceTiming(name);},greeting:!active.fixture,inputGated:Boolean(reservation.speakerRouting),
         prepareCapture:active.capturePreparation?()=>active.capturePreparation:undefined,
         renderReference:active.capture?.renderReference,
         startCapture:active.capture?.startCapture,
@@ -1280,6 +1320,31 @@ async function startCall(options = {}) {
           if (value.type === 'lesson.transfer' && value.from === active.voiceSessionId) {
             const muted = view.get().muted;
             void stopCall().then(() => startCall({lessonFrom:value.from, muted}));
+            return;
+          }
+          if(value.type==='listening.state'||value.type==='listening.excerpt'){
+            if(active.provider!=='ultra'||value.voiceSessionId!==active.voiceSessionId)return;
+            if(value.type==='listening.state'){
+              view.listening(value);
+              if(['participant','waiting','used'].includes(value.kind)||value.kind==='room'||value.reason==='context'&&value.turnId){
+                // Annotation is local to the screen. Don't retrigger avatar or board work.
+                const snapshot=presentation.consume(value);
+                view.set({transcript:snapshot,
+                  ...(value.reason==='context'?{thinkingAt:null}:{})});
+              }
+            }
+            else if(active.preview && active.preview.id===value.id && typeof value.text==='string'){
+              active.preview.show(value.text);
+              active.preview=null;
+            }
+            return;
+          }
+          if (value.type === 'camera.captured') {
+            if (value.voiceSessionId === active.voiceSessionId && Number.isSafeInteger(value.turn) &&
+                value.turn > (active.lastShutterTurn ?? 0)) {
+              active.lastShutterTurn = value.turn;
+              if (!document.hidden) active.onShutter?.(value.turn);
+            }
             return;
           }
           if (value.type === 'input.caption') {
@@ -1327,11 +1392,13 @@ async function startCall(options = {}) {
           // Side talk the floor judge heard as not said to V: its line quietly steps back.
           if(value.type==='input.speech.ignored'&&value.reason==='not-addressed'&&!reservation.speakerRouting){renderTranscript(presentation.consume(value));view.set({thinkingAt:null});}
         }});
+      if (options.redial?.controls?.outputMuted) setOutputMuted(true);
       await active.relay.start();if(call!==active)return;
+      if (options.redial?.controls?.startedAt != null) view.set({callStartedAt:options.redial.controls.startedAt});
       startPresentationRecovery(active);
       active.readyAt=performance.now();setCallState('connected');view.set({badge:'通话中',stopLabel:'结束通话',composer:{enabled:true,open:false}});
       setStatus('V 正在听，直接说话就好');
-      void active.sounds.connected();
+      if (!options.redial?.controls?.outputMuted) void active.sounds.connected();
       active.heartbeat=setInterval(()=>void api('heartbeat',{voiceSessionId:active.voiceSessionId}).catch(()=>{}),15000);
       return;
     }
@@ -1560,8 +1627,18 @@ function applyEntryStatus(status) {
     if(tvHost&&!lessonRequest&&!tvDefaultModel(models).available){liveReady=false;entryError='电视语音暂不可用，请稍后重试。';}
     const grok = status.models?.find(item => item.id === "grok");
     const grokVoices = grok?.voices ?? [];
-    const live11 = status.models?.find(item => item.id === "gpt-live-11"), liveVoices = live11?.voices ?? [];
-    let liveVoice = null; try { liveVoice = localStorage.getItem('v.gptLive11.voice'); } catch {}
+    const liveSettings = id => {
+      const live = status.models?.find(item => item.id === id), voices = live?.voices ?? [];
+      let saved = null;
+      try {
+        saved = localStorage.getItem(VOICE_SLOTS[id].storage);
+        if (id === 'gpt-live-12' && !saved && !status.models?.some(m => m.id === 'gpt-live-11')) {
+          saved = localStorage.getItem(VOICE_SLOTS['gpt-live-11'].storage);
+        }
+      } catch {}
+      const voice = [saved, live?.voice].find(value => voices.some(v => v.id === value)) ?? voices[0]?.id ?? null;
+      return {voices: voices.map(({id, label}) => ({id, label})), voice};
+    };
     const doubao = status.models?.find(item => item.id === "seeduplex"), doubaoVoices = doubao?.voices ?? [];
     const geminiSlot = VOICE_SLOTS['gemini-4-live'];
     const gemini = status.models?.find(item => VOICE_SLOTS[item.id] === geminiSlot);
@@ -1572,15 +1649,13 @@ function applyEntryStatus(status) {
     let realtimeVoice = null;
     try { realtimeVoice = localStorage.getItem(VOICE_SLOTS.seedrealtime.storage); } catch {}
     let doubaoVoice = null; try { doubaoVoice = localStorage.getItem(VOICE_SLOTS.seeduplex.storage); } catch {}
-    view.set({ models, model, confirmOnDial:status.confirmationAvailable===true&&status.unidentified===true&&!guestDialAllowed, confirmationAvailable:status.confirmationAvailable===true, accessContext:status.accessContext??null, publicHref:status.publicHref??null, accountLoginHref: status.accountLoginHref??null, accountLabel: status.accountLabel??null, conversation: status.conversation ?? null, iosBindingAvailable: status.iosBindingAvailable === true, unidentified:status.unidentified===true, grok: {
+    view.set({ models, model, ultraRecording:status.ultraRecording===true && !tvHost, confirmOnDial:status.confirmationAvailable===true&&status.unidentified===true&&!guestDialAllowed, confirmationAvailable:status.confirmationAvailable===true, accessContext:status.accessContext??null, publicHref:status.publicHref??null, accountLoginHref: status.accountLoginHref??null, accountLabel: status.accountLabel??null, conversation: status.conversation ?? null, iosBindingAvailable: status.iosBindingAvailable === true, unidentified:status.unidentified===true, grok: {
       voices: grokVoices.map(voice => ({ id: voice.id, label: voice.label })),
       voice: grokVoices.some(voice => voice.id === "iris") ? "iris" : grokVoices[0]?.id ?? null,
       hint: [grok?.speed && grok.speed !== 1 ? `${grok.speed}× 语速` : "", grok?.expressiveTags ? "自主表达试用" : ""].filter(Boolean).join(" · "),
       listenHref: `./compare${window.location.search}`, listenAvailable: status.comparisonAvailable === true,
-    }, live11: {
-      voices: liveVoices.map(voice => ({ id: voice.id, label: voice.label })),
-      voice: liveVoices.some(voice => voice.id === liveVoice) ? liveVoice : liveVoices.some(voice => voice.id === live11?.voice) ? live11.voice : liveVoices[0]?.id ?? null,
-    }, geminiLive: {voices:geminiVoices,voice:geminiVoices.some(v => v.id === geminiVoice) ? geminiVoice : gemini?.voice ?? null}, seedRealtime: {voices:realtimeVoices,voice:realtimeVoices.some(v => v.id === realtimeVoice) ? realtimeVoice : realtime?.voice ?? null}, doubao: {
+    }, live11: liveSettings('gpt-live-11'), live12: liveSettings('gpt-live-12'),
+    geminiLive: {voices:geminiVoices,voice:geminiVoices.some(v => v.id === geminiVoice) ? geminiVoice : gemini?.voice ?? null}, seedRealtime: {voices:realtimeVoices,voice:realtimeVoices.some(v => v.id === realtimeVoice) ? realtimeVoice : realtime?.voice ?? null}, doubao: {
       // (A service that lists no voices for Doubao gets none sent: the dial is the one it always was.)
       voices: doubaoVoices.map(voice => ({ id: voice.id, label: voice.label })),
       voice: doubaoVoices.some(voice => voice.id === doubaoVoice) ? doubaoVoice : doubaoVoices.some(voice => voice.id === doubao?.voice) ? doubao.voice : doubaoVoices[0]?.id ?? null,

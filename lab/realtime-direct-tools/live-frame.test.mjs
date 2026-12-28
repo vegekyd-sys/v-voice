@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createLiveFrames,liveFrameUse,liveFramePolicy,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,liveFrameContext,LIVE_FRAME_MAX_AGE_MS,LIVE_FRAME_STALE_MS} from './live-frame.mjs';
+import {deliverCameraFrame,createLiveFrames,liveFrameUse,liveFramePolicy,namesLiveFrame,withLiveFrameLink,namesSelfImage,withSelfImageLink,liveFrameContext,LIVE_FRAME_MAX_AGE_MS,LIVE_FRAME_STALE_MS} from './live-frame.mjs';
 import {MODEL_TRAITS,modelTraits} from './capabilities.mjs';
 import {validateTool} from './tools.mjs';
 
@@ -76,4 +76,19 @@ test('a task asks for the picture with a flag; other tools do not take it',()=>{
   // A yes written as text, as SeedRealtime sends it, is the same yes (for every model, like a number as text).
   assert.equal(validateTool('delegate_to_v',{question:'x',use_camera_frame:'True'}).use_camera_frame,true);
   assert.equal(validateTool('delegate_to_v',{question:'x',use_camera_frame:'false'}).use_camera_frame,false);
+});
+
+test('all camera models preserve a full detail frame for creation across thumbnail heartbeats',async()=>{
+  const models=Object.entries(MODEL_TRAITS).filter(([,traits])=>traits.directVision||traits.videoInput);
+  assert(models.length>=4);
+  for(const [id,traits] of models){
+    const frames=createLiveFrames(),picture=Buffer.from([255,216,255,10]),thumb=Buffer.from([255,216,255,11]);
+    const bridge={sendImage:()=>true,repeatImage:()=>true},state={};
+    const call={id,bridge,state,traits,frames,keepFrame:true,micLateMs:300,audit:()=>{}};
+    assert(await deliverCameraFrame(call,picture,{kind:'detail'}),id);
+    assert(await deliverCameraFrame(call,thumb,{kind:'same'}),id);
+    assert.equal(frames.latest(id).bytes,picture,id);
+    assert(await deliverCameraFrame({...call,keepFrame:false,id:'guest'},picture,{still:true}));
+    assert.equal(frames.latest('guest'),null,id);
+  }
 });

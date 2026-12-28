@@ -18,7 +18,8 @@ export function loadToolStartClips() {
   clips=loaded;return clips;
 }
 export function toolStartClip(call,loaded=loadToolStartClips()) {
-  if(['end_call','cancel_task','delegate_to_v','process','show_content','set_speaker_volume','look'].includes(call.name))return null;
+  // Phone delegation already owns an acknowledgement and a final reply. It isn't a lookup.
+  if(['end_call','cancel_task','iphone_task','delegate_to_v','process','show_content','set_speaker_volume','look'].includes(call.name))return null;
   const {name}=call;
   return loaded[name==='memory_search'?'memory':['web_search','web_fetch'].includes(name)?'web':'other'];
 }

@@ -28,7 +28,9 @@ const readerWindow={get location(){return {href:current?.baseURL??'https://voice
 const content = createContentView(document,readerWindow,{mediaSaveLabel:()=>current?.capabilities?.mediaSave?'保存':'分享链接',onSaveMedia:async entry=>{if(current?.capabilities?.mediaSave){view.set({message:null});try{await post('saveMedia',{url:entry.url,kind:entry.kind});}catch(error){view.message(String(error.message??error),'problem');throw error;}return '已存到相册';}await send('share',{text:entry.url,title:entry.title}).catch(()=>{});},onReading:reading=>{view.set({reading});void post('reading',{reading}).catch(()=>{});if(!reading){reactions?.resume();if(pendingDocument)requestAnimationFrame(openPending);}}});
 const cards=new Map();
 mountCallUi(document,view,{
-  loadBoardPhoto:query=>loadBoardPhoto(query),
+  loadBoardPhoto:Object.assign(query=>loadBoardPhoto(query),{
+    route:async query=>board?(await page('board-image',{query,preview:true},owner))?.route:null,
+  }),
   // (Saved by the App from an address: a made thing's own, or the one a found photograph is lent out under.)
   // (`viewing`: a picture or video is being looked at large. The App is told the way it is told of a document
   // being read, and takes its settings button off the corner the view's own close button is in.
@@ -75,12 +77,27 @@ mountCallUi(document,view,{
       if (owner !== id || !current?.active || !current.visible) return false;
       return (await post('uploadReference',{jpeg,still},id)).direct === true;
     },
-    async uploadReference(file, question) {
+    async uploadReference(file, question, onPrepared) {
       const callID = owner;
       const live = () => current?.active && owner === callID;
+      let inline = false;
       try {
-        view.message('正在添加图片');
-        const encoded = await encodePhoto(file instanceof File ? await photoJpeg(file) : file);
+        if (!onPrepared) view.message('正在添加图片');
+        const photo = file instanceof File ? await photoJpeg(file) : file;
+        if (onPrepared) { onPrepared(photo); inline = true; }
+        const encoded = await encodePhoto(photo);
+        // Returning from a picker can precede the foreground / connected
+        // snapshot. Wait before the first POST; never replay an uncertain ACK.
+        const ready = () => current?.visible && current.canControl;
+        if (live() && !ready()) {
+          view.message('通话恢复后将添加图片');
+          await new Promise(resolve => {
+            const finish = () => { clearTimeout(timer); unsubscribe(); resolve(); };
+            const timer = setTimeout(finish, 30000);
+            const unsubscribe = view.subscribe(() => { if (!live() || ready()) finish(); });
+          });
+          if (live() && !ready()) throw Error('通话尚未恢复，请稍后重试');
+        }
         if (!live()) return false;
         const receipt = await post('uploadReference', {jpeg: encoded, still:true, attachment:!question}, callID);
         if (!live()) return false;
@@ -90,16 +107,16 @@ mountCallUi(document,view,{
           if (!live()) return false;
           view.set(s => ({composer: {...s.composer, open: false}}));
           view.message(receipt.message, 'success');
-        } else view.message(receipt.referenceSaved === false ? '可以问这张图，暂未存入素材' : view.get().models.some(m=>m.id===view.get().model && m.directVision) ? '照片已添加，可以直接问' : '参考图已放到画布上', 'success');
+        } else if (!inline || receipt.referenceSaved === false) view.message(receipt.referenceSaved === false ? '可以问这张图，暂未存入素材' : view.get().models.some(m=>m.id===view.get().model && m.directVision) ? '照片已添加，可以直接问' : '参考图已放到画布上', 'success');
         return true;
       } catch (error) {
-        if (live()) view.message(error.message || '添加图片失败，请重试。', 'problem');
+        if (!inline && live()) view.message(error.message || '添加图片失败，请重试。', 'problem');
         return false;
       }
     },
     async steer(text){try{const receipt=await send('steer',{text});view.set(s=>({composer:{...s.composer,open:false}}));view.message(receipt.message,'success');return true;}catch{return false;}},
     async cancelTasks(){try{await send('cancel');view.message('已请求取消后台任务。','success');}catch{}},
-    chooseModel:id=>{defaultModel.chosen(id);void send('model',{id}).catch(()=>{});},chooseGrokVoice:id=>void send('voice',{id}).catch(()=>{}),
+    chooseModel:id=>{defaultModel.chosen();void send('model',{id}).catch(()=>{});},chooseGrokVoice:id=>void send('voice',{id}).catch(()=>{}),
   },
 });
 mountChangelog(document,window);
@@ -130,9 +147,13 @@ function stopVisuals(){film.stop();reactions?.dispose();reactions=null;telemetry
 // feature needs a service route and this page, not an App update.
 const pageRequests=()=>current?.capabilities?.pageRequests>=1;
 const page=(name,body,callID)=>post('service',{route:'page/'+name,body},callID);
-// The service's default model, picked once per page load while idle (default-model.mjs), as the web page does.
-const defaultModel=createDefaultModelFollower({fetchDefault:callID=>page('default-model',{},callID),choose:id=>post('model',{id}).then(result=>{if(result?.snapshot)receive(result.snapshot);}),
-  remember:(model,callID)=>page('model-choice',{model},callID)});
+const defaultModel=createDefaultModelFollower({
+  fetchDefault:callID=>page('default-model',{},callID),
+  choose:async (id,callID)=>{
+    const result=await post('model',{id},callID);
+    if(current?.callID===callID&&!current.active&&result?.snapshot?.callID===callID)receive(result.snapshot);
+  },
+});
 // The call board.
 function stopBoard(){board?.dispose();board=null;boardAssets?.dispose();boardAssets=null;boardTasks='';clearInterval(boardTimer);boardTimer=null;boardFollow=null;boardPhotos.clear();view.set({referenceUpload:false,board:null,boardCanvas:null,boardSpoken:null,boardAssets:null});}
 function loadBoardPhoto(query){
@@ -218,7 +239,17 @@ function receive(snapshot){
   document.body.dataset.avatarState=snapshot.tasks.length>1?'very-busy':snapshot.tasks.length?'busy':'idle';
   let entry=null;
   if(!snapshot.bound)entry={kind:'link',title:'绑定一个会话',description:'从飞书或网页电话获取绑定链接，再到右上角设置绑定。'};
+  // The v1 native bridge already carries the room roster and row decisions.
+  // Rebuild the shared view on every snapshot, including after a WK reload.
   const people=snapshot.people;
+  const roster=people.filter(p=>p.id.startsWith('room:'));
+  const ordinal=id=>id?.startsWith('room:')?Number(id.slice(5)):undefined;
+  const primary=ordinal(roster.find(p=>p.label==='你')?.id);
+  const listening=snapshot.active && roster.length ? {
+    room:true,people:roster.length,primary,reference:primary?'matched':'waiting',
+    active:ordinal(snapshot.lastSpeakerID),missed:[],
+    listeningRows:snapshot.transcript.history.filter(r=>r.listenOnly && r.speakerId?.startsWith('room:')).length,
+  } : null;
   const notice=snapshot.notice?{...snapshot.notice,at:Date.now()}:null;
   view.set({nativeSettings:true,directVision:snapshot.capabilities?.photoUpload===1,nativeCamera:snapshot.capabilities?.cameraPreview===1, cameraForeground:snapshot.visible,accessContext:snapshot.accessContext??null,entrySummary:snapshot.entrySummary,call,voice:snapshot.voice,thinkingAt:snapshot.thinking?Date.now():null,callStartedAt:snapshot.startedAt,
     muted:snapshot.muted,models:snapshot.models,model:snapshot.model,modelDisabled:snapshot.active||cleaningUp,
@@ -228,7 +259,7 @@ function receive(snapshot){
     tasks:snapshot.tasks,cancelEnabled:snapshot.tasks.length>0,transcript:snapshot.transcript,
     // The caller's words while still speaking; an older App sends none and nothing shows.
     callerCaption:typeof snapshot.callerCaption==='string'&&snapshot.active?snapshot.callerCaption:'',
-    speaker:{multi:people.length>0,people,lastSpeakerId:snapshot.lastSpeakerID,listenOnly:snapshot.listenOnly,status:notice},
+    listening,speaker:{multi:people.length>0,people,lastSpeakerId:snapshot.lastSpeakerID,listenOnly:snapshot.listenOnly,status:notice},
     composer:{...view.get().composer,enabled:snapshot.canControl,open:snapshot.active&&view.get().composer.open},
   });
   if(snapshot.active&&call!=='dialing'&&!reactions)startVisuals(snapshot.callID);

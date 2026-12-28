@@ -33,7 +33,7 @@ def summarize(events):
         if kind == 'call.created' and e.get('provider') in closed:
             opened[k] = dict(provider=e['provider'], playing=False, finals=0, pending=None,
                              ids=set(), first=[], over=[], floor=[], outcomes=Counter(), gaps=[],
-                             stats=False, under=None, starts=None, dry=0, prepared=0, withdrawn=0, pcm=[])
+                             stats=False, under=None, starts=None, dry=0, prepared=0, withdrawn=0, pcm=[], final_pcm=[], input_pcm=[])
         c = opened.get(k)
         if not c:
             continue
@@ -69,7 +69,15 @@ def summarize(events):
                 value = e.get('stats', {}).get(field)
                 if isinstance(value, int) and value >= 0:
                     c[name] = max(c[name] or 0, value)
-        elif kind == 'call.provider-status' and e.get('tailOverlap') is True:
+        elif kind == 'call.provider-status':
+            # No inference from event adjacency: superseded ASR finals and
+            # tool turns need not correspond one-to-one to audible replies.
+            if e.get('stage') == 'ultra-turn' and type(e.get('finalToFirstPcmMs')) is int:
+                c['final_pcm'].append(e['finalToFirstPcmMs'])
+                if type(e.get('inputEndToFirstAudioMs')) is int:
+                    c['input_pcm'].append(e['inputEndToFirstAudioMs'])
+            if e.get('tailOverlap') is not True:
+                continue
             if e.get('stage') == 'ultra-held-withdrawn':
                 c['withdrawn'] += 1
             if e.get('stage') == 'ultra-turn' and isinstance(e.get('finalToFirstPcmMs'), int):
@@ -86,7 +94,9 @@ def summarize(events):
                           withStats=sum(c['stats'] for c in calls), withUnderflowCounter=sum(c['under'] is not None for c in calls),
                           observedDry=sum(bool(c['under']) for c in calls), withBurstCounter=sum(c['starts'] is not None for c in calls),
                           burstStarts=sum(c['starts'] or 0 for c in calls), burstUnderflows=sum(c['dry'] for c in calls),
-                          **(dict(tailPcm=percentiles(series('pcm')), tailWithdrawals=sum(c['withdrawn'] for c in calls),
+                          **(dict(finalToFirstPcm=percentiles(series('final_pcm')),
+                                  inputEndToFirstAudioEstimate=percentiles(series('input_pcm')),
+                                  tailPcm=percentiles(series('pcm')), tailWithdrawals=sum(c['withdrawn'] for c in calls),
                                   heldPieces=sum(c['prepared'] for c in calls)) if model == 'ultra' else {}))
 
 

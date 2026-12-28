@@ -242,9 +242,17 @@ test('the 3D skill recreates the complete accepted cue prompt, only on a matchin
   const {createHash} = await import('node:crypto');
   const {createBoardDirector, modelInstructions} = await import('./board-director.mjs');
   const {cueTurns} = await import('./board-cue.mjs');
-  // CANVAS_CUE_INSTRUCTIONS from f5ad72e5 before its move into a skill.
+  // Pin the approved 3D vocabulary independently of the evolving gallery
+  // and place instructions. Both sections must reach the illustrator intact.
+  const {readFile} = await import('node:fs/promises');
+  const {stripFrontmatter} = await import('../voice-ai.mjs');
+  const skill = await readFile(new URL('./skills/visual-3d/SKILL.md',import.meta.url),'utf8');
+  assert.equal(createHash('sha256').update(skill).digest('hex'), 'd72f3547cb12f8cfa344b2117476147460883fa96b66c40f85b11eae6130c8cb');
+  const [kit,guidance] = stripFrontmatter(skill).trim().split('\n\n');
   const expected = await modelInstructions(CANVAS_CUE_INSTRUCTIONS);
-  assert.equal(createHash('sha256').update(expected).digest('hex'), '45f6f343fec359ce834a76c9d8b0911c1b6b36ac6eb075f2881b6dec4f46f7a1');
+  assert.ok(expected.includes(kit+'\n\n任何区块都可以写'));
+  assert.ok(expected.includes(guidance+'\n- 谁克谁、谁影响谁'));
+  assert.equal(expected.replace(kit+'\n\n','').replace(guidance+'\n',''), CANVAS_CUE_INSTRUCTIONS);
   const wire = [];
   const complete = async function* ({messages, budget}) {
     wire.push({messages,budget});

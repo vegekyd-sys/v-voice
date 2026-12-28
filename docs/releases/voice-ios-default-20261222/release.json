@@ -1,0 +1,32 @@
+{
+  "version": "voice-ios-default.20261222.1",
+  "verifiedAt": "2026-12-22T12:29:53+08:00",
+  "sourceCommit": "94bb5f5c5661c7872971fb872bd9cd7a846ecb85",
+  "mergePRs": [
+    474
+  ],
+  "previousRunningCommit": "cc052b567a89de5dbc756fa80aa95755d9fbe834",
+  "filesSha256": "4986730562d534d6d02196f3a167f7f9d1000fcb7607a458821411a81ef9e4fa",
+  "iosShellRevision": "3838e75dbdfac2bbd72149ddad0d14af03dc6fecf3452a5239afd5059b645651",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Tue 2026-12-22 12:29:29 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Tue 2026-12-22 12:29:36 CST"
+    }
+  },
+  "validation": [
+    "主分支 CI 通过。双节点版本和产物一致，均已恢复接入，Gateway 身份未变。",
+    "正式入口回读 iOS 页面包与发布包一致，逐文件 SHA-256 校验通过。",
+    "浏览器模拟原生桥：正式页面包打开和连续两次挂断均恢复服务默认模型，手动选择用于下一通，通话中未自动切换。"
+  ],
+  "limits": [
+    "未进行 iPhone 真机通话或冷启动快捷拨号验证。未更换原生 App 或固件。"
+  ]
+}

@@ -14,8 +14,9 @@ export const AVATAR_SEQUENCES = Object.freeze(Object.fromEntries(Object.keys(AVA
   Object.freeze(pose === 'idle' ? [AVATAR_POSES.idle] : Array.from({length:pose==='reaction'?APPROVED_REACTION_ADDITIONS.length:6}, (_,i)=>`v-operator-square-${pose}-${i}-512.webp`))])));
 export const HOME_AVATAR_FILE = 'v-operator-home-1024.webp';
 export const AVATAR_FILES = [HOME_AVATAR_FILE, ...Object.values(AVATAR_SEQUENCES).flatMap(files => files.flatMap(file => [file,file.replace('-512.webp','-256.webp')]))];
-export const ACTIVITY_LABELS = Object.freeze({memory:'正在查记忆', web:'正在查资料', calendar:'正在查日程', background:'后台处理中'});
+export const ACTIVITY_LABELS = Object.freeze({phone:'正在操作手机', memory:'正在查记忆', web:'正在查资料', calendar:'正在查日程', background:'后台处理中'});
 export function taskActivity(name, args = {}) {
+  if (name === 'iphone_task') return 'phone';
   if (['end_call','openclaw_end_call','openclaw_live_call_control','cancel_task','current_time','set_speaker_volume'].includes(name)) return 'control';
   if (['memory_search','memory_get'].includes(name)) return 'memory';
   if (['web_search','web_fetch'].includes(name)) return 'web';
@@ -37,13 +38,16 @@ export function createAvatarTasks() {
         const activity = Object.hasOwn(ACTIVITY_LABELS, event.activity) || event.activity === 'control'
           ? event.activity : taskActivity(event.name);
         if (activity !== 'control' && !pending.has(event.callId)) pending.set(event.callId, activity);
-        if (activity !== 'control' && !details.has(event.callId)) details.set(event.callId, {startedAt: now, stage: event.execution==='foreground'&&typeof event.stage==='string'?event.stage.slice(0,80):null, step: 0,...(event.afterCall===true?{afterCall:true}:{}),...(['group','direct'].includes(event.resultsIn)?{resultsIn:event.resultsIn}:{}),...(event.execution==='foreground'?{execution:'foreground'}:{})});
+        if (activity !== 'control' && !details.has(event.callId)) details.set(event.callId, {startedAt: now, stage: (activity==='phone'||event.execution==='foreground')&&typeof event.stage==='string'?event.stage.slice(0,80):null, step: 0,...(event.afterCall===true?{afterCall:true}:{}),...(['group','direct'].includes(event.resultsIn)?{resultsIn:event.resultsIn}:{}),...(event.execution==='foreground'?{execution:'foreground'}:{})});
       } else if (event.type === 'tool.progress' && pending.has(event.callId) && typeof event.stage === 'string' && event.stage) {
         const detail = details.get(event.callId);
-        if (detail && detail.stage !== event.stage) { detail.stage = event.stage; detail.step++; }
+        if (detail && pending.get(event.callId) === 'phone') {
+          detail.stage = event.stage.slice(0, 80);
+          if (Number.isSafeInteger(event.step) && event.step <= 1_000_000) detail.step = Math.max(detail.step, event.step);
+        } else if (detail && detail.stage !== event.stage) { detail.stage = event.stage; detail.step++; }
       } else if (['tool.result','tool.error'].includes(event.type) && pending.delete(event.callId)) {
         details.delete(event.callId);
-        completion = {id:event.callId, ok:event.type === 'tool.result'};
+        completion = {id:event.callId, ok:event.type === 'tool.result' && !event.failed && !event.cancelled};
       }
     },
     clear() { pending.clear(); completion = null; },
@@ -54,6 +58,6 @@ export function createAvatarTasks() {
     },
     get completion() { return completion; },
     get size() { return pending.size; },
-    get pose() { return [...pending.values()].at(-1) ?? 'idle'; },
+    get pose() { const activity = [...pending.values()].at(-1); return activity === 'phone' ? 'background' : activity ?? 'idle'; },
   };
 }

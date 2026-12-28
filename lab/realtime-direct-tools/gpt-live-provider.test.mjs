@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {EventEmitter} from 'node:events';
-import {GptLiveBridge,GPT_LIVE_MODEL,GPT_LIVE_IDENTITY,gptLiveDelegationPolicy,gptLiveInitialItems,gptLiveResultText,gptLiveText,gptLiveVoice,SERVICE_MARKER} from './gpt-live-provider.mjs';
+import {GptLiveBridge,GPT_LIVE_MODEL,GPT_LIVE_12_MODEL,GPT_LIVE_IDENTITY,gptLiveDelegationPolicy,gptLiveInitialItems,gptLiveResultText,gptLiveText,gptLiveVoice,SERVICE_MARKER} from './gpt-live-provider.mjs';
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
 import {createDelegationRouter} from './gpt-live-router.mjs';
 const signal=()=>({listeners:[],subscribe(fn){this.listeners.push(fn);},emit(v){for(const fn of this.listeners)fn(v);}});
@@ -33,12 +33,12 @@ async function fixture({tools,route,resolveAuth,model,now,replyJudge,resume,scre
 const item=(id,textValue)=>({type:'delegation.created',item:{id,type:'delegation',target:'client',content:[{type:'input_text',text:textValue}]},offset_ms:5000});
 async function ready(f){const p=f.bridge.connect();await new Promise(r=>setTimeout(r,5));f.ws.emit('open');f.ws.emit('message',Buffer.from(JSON.stringify({type:'session.started',session:{id:f.ws.options?'rtc_u23_Em7Mvp3oMOyinaFyEylD7nKHGz6ZmT38':'x',status:'active'}})),false);await p;}
 
-test('opens the call on the ChatGPT login over WebRTC and declares client delegation',async()=>{
-  const f=await fixture({model:'gpt-live-1.1-codex'});const opening=f.bridge.connect();await new Promise(r=>setTimeout(r,5));
+for(const model of [GPT_LIVE_MODEL,GPT_LIVE_12_MODEL])test(model+' opens on the ChatGPT login over WebRTC and declares client delegation',async()=>{
+  const f=await fixture({model});const opening=f.bridge.connect();await new Promise(r=>setTimeout(r,5));
   assert.equal(f.fetches[0].url,'https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas');
   const {headers,body}=f.fetches[0].init,sent=JSON.parse(body);
   assert.equal(headers.Authorization,'Bearer tok');assert.equal(headers['chatgpt-account-id'],'acct');assert.equal(headers['OpenAI-Alpha'],'quicksilver=v2');
-  assert.equal(sent.sdp,'v=0\r\noffer');assert.equal(sent.session.model,GPT_LIVE_MODEL);assert.deepEqual(sent.session.delegation,{type:'client'});assert.deepEqual(sent.session.audio,{output:{voice:'sol'}});
+  assert.equal(sent.sdp,'v=0\r\noffer');assert.equal(sent.session.model,model);assert.deepEqual(sent.session.delegation,{type:'client'});assert.deepEqual(sent.session.audio,{output:{voice:'sol'}});
   assert.match(sent.session.instructions,/^你是 V。\nBackchannel policy:/u);assert.match(sent.session.instructions,/Delegation policy:\nBackend tools:\n- 搜索：/u);
   // The ChatGPT login ignores `instructions`; the same text is what the conversation starts with.
   assert(sent.session.initial_items.length>=1);assert(sent.session.initial_items.every(i=>i.type==='message'&&i.role==='developer'&&i.content.length===1&&i.content[0].type==='input_text'));

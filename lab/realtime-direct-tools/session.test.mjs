@@ -34,11 +34,11 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
   invocations.push(args);
   if(method==='voice.product.task.start'){sdkTask={taskId:'sdk-fixture-task',runId:'sdk-fixture-run',runs:['sdk-fixture-run'],status:'running',progress:[]};return {taskId:sdkTask.taskId,runId:sdkTask.runId};}
   if(method==='voice.product.task.read'){await delay(1);return {...sdkTask,progress:[...sdkTask.progress]};}
-  if(method==='voice.product.task.cancel'){sdkTask.status='cancelled';return {taskId:sdkTask.taskId,cancelled:true};}
+  if(method==='voice.product.task.cancel'){if(sdkTask.status==='ok')return {taskId:sdkTask.taskId,cancelled:false,completed:true};sdkTask.status='cancelled';return {taskId:sdkTask.taskId,cancelled:true};}
   return invoke(args,method);
  }};
- const service=createDirectVoiceService({gateway,...(options.relayPingMs?{relayPingMs:options.relayPingMs}:{}),...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:options.contentAckTimeoutMs??20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
- const reservation=await service.reserve({model,openClass:options.openClass,transferClass:options.transferClass,improv:options.improv,ownerMedia:options.ownerMedia,workspaceOwner:options.workspaceOwner,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter});
+ const service=createDirectVoiceService({gateway,iphone:options.iphone,...(options.relayPingMs?{relayPingMs:options.relayPingMs}:{}),...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:options.contentAckTimeoutMs??20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
+ const reservation=await service.reserve({model,resumeScope:options.resumeScope,openClass:options.openClass,transferClass:options.transferClass,improv:options.improv,ownerMedia:options.ownerMedia,workspaceOwner:options.workspaceOwner,registeredPhone:options.registeredPhone,groupPhone:options.groupPhone,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter,terminalKind:options.terminalKind});
  const client=new EventEmitter();client.readyState=1;client.sent=[];if(options.pings)client.ping=()=>{client.pings=(client.pings??0)+1;};client.send=raw=>{const value=JSON.parse(raw);client.sent.push(value);if(value.type==='backend.result'&&options.autoContentAck!==false)queueMicrotask(()=>service.contentShown(value.voiceSessionId,value.callId));};client.close=()=>{client.readyState=3;client.emit('close');};
  if(options.beforeAttach)await options.beforeAttach({service,reservation,client,peers});
  service.upgrade({},client,Buffer.alloc(0),reservation.voiceSessionId,reservation.relayTicket);
@@ -4739,7 +4739,7 @@ test('Ultra speaks the completed task after showing the full report, with one ba
  const conclusion='周四下午三点在松林厅开会，共十七人。',speech=[],requests=[];
  const f=await fixture(undefined,'ultra',{
   ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
-   chat:scriptedUltra(createUltraChat, async function* ({messages}){
+   async *chat({messages}){
     requests.push(messages);
     if(requests.length===1){
      yield {type:'text',text:'我去核对。'};
@@ -4748,7 +4748,7 @@ test('Ultra speaks the completed task after showing the full report, with one ba
     }
     const receipt=messages.find(m=>m.tool_call_id==='report-1');
     yield {type:'text',text:receipt&&JSON.parse(receipt.content).status==='completed'?conclusion:'还在核对。'};
-   }),
+   },
    async speak(text,{onPcm}){speech.push(text);onPcm(Buffer.alloc(4800,speech.length));}},
  });
  t.after(()=>f.service.dispose());
@@ -4775,12 +4775,12 @@ test('Ultra owns its tools and goodbye even when the host would insist on anothe
   mediaCli:{forCall:async()=>({execute:async()=>assert.fail('unexpected tool')})},
   taskPromise:judge,mediaPromise:judge,taskPromiseTiming:{settleMs:5,silentMs:10},
   ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
-   chat:scriptedUltra(createUltraChat, async function* ({messages,tools}){
+   async *chat({messages,tools}){
     schemas.push(tools.map(t=>t.function.name));
     requests.push(messages);
-    if(requests.length===1)yield {type:'tools',calls:[{id:'m',name:'memory_search',args:{query:'车站'}}]};
+    if(requests.length===1)yield {type:'tools',calls:[{id:'m',name:'memory_search',arguments:'{"query":"车站"}'}]};
     else yield {type:'text',text:'好，我来画一张图。'};
-   }),
+   },
    async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}},
  });
  t.after(()=>f.service.dispose());
@@ -4898,10 +4898,10 @@ test('Public Ultra can open a published goal without inheriting history or runni
     openClass(id,item){teach.open(id,item);teach.attach(id,{narrate:({note,leadIn})=>f.service.teachingNarrate(id,note,leadIn),page:ops=>pages.push(ops)});},
     lessonGoal:id=>teach.goalOf(id),onSessionEvent:(id,event)=>teach.voiceEvent(id,event),onLessonEnd:id=>teach.close(id),
     ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
-      chat:scriptedUltra(createUltraChat, async function* (req){requests.push(req);
+      async *chat(req){requests.push(req);
         if(requests.length===1)yield {type:'tools',calls:[{id:'open',name:'play_lesson',arguments:JSON.stringify({name:'太阳'})}]};
         else yield {type:'text',text:'今天我们来认识太阳。'};
-      }),async speak(text,{onPcm}){spoken.push(text);onPcm(Buffer.alloc(4800,1));}}
+      },async speak(text,{onPcm}){spoken.push(text);onPcm(Buffer.alloc(4800,1));}}
   });
   t.after(()=>f.service.dispose());
   f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'我们开始上太阳这一课'})),false);
@@ -4953,4 +4953,572 @@ for (const [profile,options,allowed] of [
    for (const t of ['read','exec','process','openclaw_tool']) assert(!names.includes(t));
    for (const t of ['web_search','memory_search','delegate_to_v','end_call']) assert(names.includes(t));
  }
+});
+
+test('a video call using a direct edit with only V still supplies the real camera frame just like create_visual',async t=>{
+  const commands=[],lent=[];
+  const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,lendFrame:fakeFrameLender(lent),
+    assets:{available:false,share:async query=>query==='standing:v'?{url:'https://lent.test/v-avatar.jpg'}:null},
+    visualSubjects:async ({cameraOn})=>({withV:true,withCamera:cameraOn}),
+    mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,media:{kind:'image',url:'https://cdn.test/made.png'},content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  f.service.sendImage(id,Buffer.from([255,216,255,1,2,3,255,217]),{still:true});
+  f.event({type:'response.function_call_arguments.done',items:[{call_id:'both',name:'exec',
+    arguments:JSON.stringify({command:"makaron edit --image-model gpt-image-2.6-flare --image v '我们一起合影'"})}]});
+  assert(await until(()=>commands.length));
+  assert.match(commands[0],/--image 'https:\/\/lent\.test\/frame-1\.jpg' --ref 'https:\/\/lent\.test\/v-avatar\.jpg'/);
+  assert.equal(commands.length,1);
+  f.service.cameraOff(id);assert.equal(f.service.hasLiveFrame(id),false);
+});
+
+for (const [entry,options,observes,records] of [
+ ['private web',{ownerMedia:true},true,true],
+ ['private web legacy',{ownerMedia:true},true,true],
+ ['web',{terminalKind:'web'},true,false],
+ ['iOS',{terminalKind:'ios',nativeRuntimeVersion:1,ownerMedia:true,inputPolicy:'native'},true,false],
+ ['TV bound H5',{sessionBound:true,ownerMedia:true,inputPolicy:'native'},true,false],
+ ['Feishu',{actorScoped:true,sessionBound:true,callerIdentity:{source:'feishu',displayName:'Test'}},true,false],
+ ['public',{unidentified:true},false,false],
+ ['device',{surface:'speaker',terminalKind:'speaker'},false,false],
+]) test('Ultra call-scoped speaker labels and private recording: '+entry,async t=>{
+ const actions=[],streams=[];
+ const f=await fixture(undefined,'ultra',{...options,ultra:{
+   asrKey:'fixture',createAsr:opts=>{streams.push(opts.speakerInfo);return {connect:async()=>{},append(){},close(){}};},
+   chat:async function*(){},speak:async()=>{},
+   room:()=>{actions.push('observer');return {close(){},push(){}};},
+   recorder:{start(status,{keep}){actions.push(keep?'keep':'start');return {write(){},stop(){actions.push('stop');status('saved');}};}}
+ }});
+ t.after(()=>f.service.dispose());
+ assert.deepEqual(streams,[observes]);
+ const initial=observes?['observer']:[];
+ assert.deepEqual(actions,initial);
+ const retention=entry==='private web legacy'?undefined:'keep';
+ for(const start of [true,true,false,true])f.client.emit('message',Buffer.from(JSON.stringify({type:'listening.record',start,retention})),false);
+ assert.deepEqual(actions,records?[...initial,retention??'start','stop']:initial);
+ assert.deepEqual(f.audit.filter(e=>e.stage==='ultra-recording').map(e=>e.kind),records?['recording','saved']:[]);
+});
+
+for (const shape of ['aside','not yet decided','quiet','playing']) test('Ultra finished task after an independently attributed turn: '+shape,async t=>{
+  let asr,round=0;
+  const verdict=Promise.withResolvers(),spoken=[];
+  const f=await fixture(undefined,'ultra',{ownerMedia:true,narration:{firstMs:60000},
+    ultra:{asrKey:'fixture',speculateMs:0,
+      createAsr:o=>{asr=o;return {connect:async()=>{},append(){},close(){}};},
+      room:()=>({push(){},overlaps:()=>[],close(){}}),
+      async *chat(){
+        round++;
+        if(round===1)yield {type:'tools',calls:[{id:'check',name:'delegate_to_v',arguments:'{"question":"核对这次练习的进度"}'}]};
+        else if(round===2)yield {type:'text',text:'我去核对。'};
+        else {await verdict.promise;yield {type:'text',text:'-'};}
+      },
+      async speak(text,{onPcm}){spoken.push(text);onPcm(Buffer.alloc(960));}
+    }});
+  t.after(()=>{verdict.resolve();return f.service.dispose();});
+  const tone=Buffer.alloc(960);
+  for(let i=0;i<480;i++)tone.writeInt16LE(Math.round(6000*Math.sin(2*Math.PI*i/120)),i*2);
+  const line=(text,start_time,id)=>{
+    for(let i=0;i<60;i++)f.client.emit('message',tone,true);
+    asr.onResult({body:{result:{utterances:[{
+      text,definite:true,start_time,end_time:start_time+1200,additions:{speaker_id:String(id)}
+    }]}}});
+  };
+  const playing=speaking=>f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking})),false);
+  const delivered=()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='check');
+  line('查一下练习进度。',0,1);
+  assert(await until(()=>f.audit.some(e=>e.type==='backend.started')&&spoken.length>0,900),'background started');
+  if(shape==='playing')playing(true);
+  line('第二节开始。',1200,shape==='quiet'?1:2);
+  assert(await until(()=>round===3,500),'decision started');
+  f.completeBackend('已经完成三次练习。');
+  assert(await until(()=>f.audit.some(e=>e.type==='backend.completed'),600),'task completed');
+  if(shape==='quiet')assert.equal(delivered(),false);
+  else assert(await until(delivered,500),'a receipt is available independently of speech');
+  if(shape==='not yet decided')await delay(230);
+  assert(!spoken.includes('已经完成三次练习。'),'the earlier turn is still undecided');
+  verdict.resolve();
+  if(shape==='quiet'||shape==='playing'){
+    await delay(300);assert(!spoken.includes('已经完成三次练习。'));
+    if(shape==='quiet'){assert.equal(delivered(),false);return;}
+    playing(false);
+  }
+  assert(await until(delivered,500),'no need for an additional room-wide pause after a completed aside');
+  assert(await until(()=>spoken.includes('已经完成三次练习。'),500));
+  assert.equal(spoken.filter(v=>v==='已经完成三次练习。').length,1);
+});
+
+test('Ultra reconnect is scoped to the authenticated caller and exact lost call, including a failed retry',async t=>{
+ const sessionKey='agent:makaron:explicit:group-fixture',resumeScope='entry-visitor-A';
+ const speech=[],requests=[];
+ const f=await fixture(undefined,'ultra',{sessionKey,resumeScope,sessionBound:true,actorScoped:true,
+  ultra:{asrKey:'fixture',createAsr:()=>({connect:async()=>{},append(){},close(){}}),
+   async *chat({messages}){requests.push(messages);yield {type:'text',text:'第一段说海风。第二段说灯塔。'};},
+   async speak(text,{onPcm}){speech.push(text);onPcm(Buffer.alloc(48000,2));}}});
+ t.after(()=>f.service.dispose());
+ const wait=async check=>{for(let i=0;i<200&&!check();i++)await delay(5);assert.ok(check());};
+ const send=(c,value)=>c.emit('message',Buffer.from(JSON.stringify(value)),false);
+ send(f.client,{type:'text',text:'今天的暗号是纸船。'});
+ await wait(()=>f.client.sent.some(e=>e.type==='audio'));
+ const previousCall=f.reservation.voiceSessionId;
+ await f.service.close(previousCall,'client-closed:1006');
+ const args={model:'ultra',sessionKey,resumeScope,sessionBound:true,actorScoped:true,resumed:{previousCall}};
+ const resumed=()=>f.audit.filter(e=>e.type==='call.continuation');
+ for(const change of [{resumeScope:'entry-visitor-B'},{resumeScope:null},{sessionKey:sessionKey+'2'},{resumed:{previousCall:'other'}}]){
+  const r=await f.service.reserve({...args,...change});
+  await f.service.close(r.voiceSessionId,'requested');
+  assert.equal(resumed().length,0);
+ }
+ const cut=await f.service.reserve(args);
+ assert.equal(resumed().length,1);
+ await f.service.close(cut.voiceSessionId,'client-closed:1006');
+ const next=await f.service.reserve(args);
+ assert.equal(resumed().length,2);
+ assert.ok(resumed().at(-1).remainingChars>0);
+ const client=new EventEmitter();client.readyState=1;client.sent=[];
+ client.send=raw=>client.sent.push(JSON.parse(raw));client.close=()=>{client.readyState=3;client.emit('close');};
+ f.service.upgrade({},client,Buffer.alloc(0),next.voiceSessionId,next.relayTicket);
+ await wait(()=>client.sent.some(e=>e.type==='ready'));
+ send(client,{type:'greeting'});
+ await wait(()=>client.sent.some(e=>e.type==='audio'));
+ assert.equal(requests.length,1,'continue the spoken text without a fresh model or tool call');
+ send(client,{type:'text',text:'暗号是什么？'});
+ await wait(()=>requests.length===2);
+ assert.ok(requests[1].some(m=>m.role==='user'&&m.content.includes('纸船')));
+ await f.service.close(next.voiceSessionId,'requested');
+ for(const id of [previousCall,next.voiceSessionId]){
+  const r=await f.service.reserve({...args,resumed:{previousCall:id}});
+  await f.service.close(r.voiceSessionId,'requested');
+  assert.equal(resumed().length,2,'consumed or intentionally closed calls cannot be resumed');
+ }
+});
+
+test('Ultra releases the snapshot if hangup arrives after the socket close',async t=>{
+ const sessionKey='agent:makaron:explicit:hangup',resumeScope='visitor-fixture';
+ const f=await fixture(undefined,'ultra',{sessionKey,resumeScope,
+  ultra:{asrKey:'fixture',createAsr:()=>({connect:async()=>{},append(){},close(){}}),
+   async *chat(){},async speak(){}}});
+ t.after(()=>f.service.dispose());
+ const previousCall=f.reservation.voiceSessionId;
+ await f.service.close(previousCall,'client-closed:1005');
+ f.service.forgetContinuation(previousCall);
+ await f.service.reserve({sessionKey,resumeScope,model:'ultra',resumed:{previousCall}});
+ assert(!f.audit.some(e=>e.type==='call.continuation'));
+});
+
+test('the owner iPhone task is declared on SeedDuplex and SeedRealtime as on Grok; SeedRealtime keeps the task line short',async t=>{
+ const iphone={configured:()=>true,run:async()=>({status:'done',result:'好了'})};
+ const toolsOf=f=>f.upstream.sent.find(e=>e.type==='session.create').session.tools;
+ for(const model of ['seeduplex','seedrealtime']){
+  const f=await fixture(undefined,model,{iphone,ownerMedia:true,traitsFor:currentTraits,...(model==='seedrealtime'?{apiKeys:{seedrealtime:'test'}}:{})});t.after(()=>f.service.dispose());
+  const task=toolsOf(f).find(tool=>tool.name==='iphone_task');
+  assert(task,`${model} declares iphone_task`);
+  assert.equal(task.parameters.properties.task.maxLength,currentTraits(model).shortToolCalls?80:300);
+  assert.match(f.upstream.sent.find(e=>e.type==='session.create').session.instructions,/iphone_task/u);
+ }
+ const unconfigured=await fixture(undefined,'seeduplex',{iphone:{...iphone,configured:()=>false},ownerMedia:true,traitsFor:currentTraits});t.after(()=>unconfigured.service.dispose());
+ assert(!toolsOf(unconfigured).some(tool=>tool.name.startsWith('iphone_')),'no phone in the connector file: no phone tools');
+});
+test('iPhone task uses the pinned personal DM for the native iOS owner and keeps its text out of tool audit',async t=>{
+ const key='agent:makaron:feishu:direct:ou_fixture';
+ const {iphoneFromEnv}=await import('../../lib/iphone/from-env.mjs');
+ const iphone=iphoneFromEnv({VOICE_IPHONE_TOOL:'1',VOICE_IPHONE_OWNER_SESSION:key},{log:{}});
+ const receive=async args=>({ok:true,output:{details:{structuredContent:{status:'ok',state:'done',taskId:'fixture',text:'示例播放器已经播放示例歌'}}}});
+ const config={iphone,sessionKey:key,sessionBound:true,ownerMedia:true,nativeRuntimeVersion:1};
+ const owner=await fixture(receive,'grok',config);t.after(()=>owner.service.dispose());
+ const declared=f=>f.upstream.sent.find(e=>e.type==='session.update').session.tools.some(t=>t.name==='iphone_task');
+ assert(declared(owner));
+ owner.call('iphone_task',{task:'示例播放器播放示例歌'},'phone-1');
+ const effects=()=>owner.client.sent.flatMap(e=>e.effects??[]).filter(e=>e.id==='phone-1');
+ assert(await until(()=>effects().some(e=>e.op==='task.remove'&&e.outcome==='success')));
+ assert(!owner.upstream.sent.some(e=>e.item?.output?.includes('working')),'instant terminal is not an in-progress ack');
+ assert(owner.upstream.sent.some(e=>e.item?.output?.includes('示例播放器已经播放示例歌')));
+ assert.deepEqual(owner.invocations.filter(a=>a?.name?.startsWith('iphone_')).map(a=>[a.name,a.sessionKey,a.agentId,a.args]),
+   [['iphone_ask_poki',key,'makaron',{task:'示例播放器播放示例歌',holder:'voice',details:true}]]);
+ assert(effects().some(e=>e.op==='task.upsert'&&e.activity==='phone'&&e.stage==='连接手机'));
+ assert(!JSON.stringify(owner.audit.filter(e=>e.callId==='phone-1')).includes('示例歌'));
+ const actor={...config,ownerMedia:false,actorScoped:true,registeredPhone:true,toolIdentity:{openId:'ou_fixture',tenantKey:'tenant',appId:'app'}};
+ const reentered=await fixture(receive,'grok',actor);t.after(()=>reentered.service.dispose());
+ assert(declared(reentered));
+ reentered.call('iphone_task',{task:'打开计算器'},'phone-2');
+ assert(await until(()=>reentered.invocations.some(x=>x.name==='iphone_ask_poki'&&x.sessionKey===key)));
+ const groupKey='agent:makaron:feishu:group:oc_backup', sent=[];
+ const groupPhone={groupKey,ownerKey:key,invoke:async args=>{sent.push(args);return (await receive()).output.details.structuredContent;}};
+ const opts={...actor,registeredPhone:false,sessionKey:groupKey,groupPhone};
+ const group=await fixture(receive,'grok',opts);t.after(()=>group.service.dispose());
+ assert(declared(group));
+ group.call('iphone_task',{task:'播放示例歌'},'group-phone');
+ assert(await until(()=>sent.length===1));
+ assert.deepEqual(sent,[{task:'播放示例歌'}]);
+ assert.equal(group.invocations.filter(x=>x?.name==='iphone_ask_poki').length,0);
+ for(const diff of [{groupPhone:null},{toolIdentity:{openId:'ou_other'}},{sessionBound:false},
+   {unidentified:true},{sessionKey:groupKey+'2'},{groupPhone:{...groupPhone,ownerKey:key+'2'}}]){
+   const denied=await fixture(receive,'grok',{...opts,...diff});t.after(()=>denied.service.dispose());
+   assert.equal(declared(denied),false);
+ }
+ for(const diff of [{toolIdentity:{openId:'ou_other'}},{registeredPhone:false},{sessionBound:false},{sessionKey:key+'2'},{unidentified:true}]){
+  const other=await fixture(receive,'grok',{...actor,...diff});t.after(()=>other.service.dispose());
+  assert(!declared(other));
+ }
+ for(const opts of [{ownerMedia:false},{sessionKey:key+'2'},{actorScoped:true},{unidentified:true},{surface:'speaker',nativeRuntimeVersion:undefined},{iphone:null}]){
+  const other=await fixture(receive,'grok',{...config,...opts});t.after(()=>other.service.dispose());
+  assert(!declared(other));
+  other.call('iphone_task',{task:'打开计算器'},'no-phone');
+  await delay(12);
+  assert(!other.invocations.some(a=>a?.name?.startsWith('iphone_')));
+ }
+});
+test('iPhone task relinquishes voice polling only when the iOS call hangs up',async t=>{
+ const {createIphoneCaller}=await import('../../lib/iphone/worker.mjs');
+ const events=[];
+ const phone={...createIphoneCaller({checkEveryMs:20000,record:e=>events.push(e)}),configured:()=>true};
+ const f=await fixture(async()=>({ok:true,output:{details:{structuredContent:{taskId:'t1',status:'working',state:'working'}}}}),'grok',
+   {iphone:phone,ownerMedia:true,nativeRuntimeVersion:1});
+ t.after(()=>f.service.dispose());
+ f.call('iphone_task',{task:'放一期播客'},'podcast');
+ assert(await until(()=>f.client.sent.some(e=>e.effects?.some(v=>v.activity==='phone'&&v.stage==='手机操作'))));
+ await f.service.close(f.reservation.voiceSessionId);
+ assert(await until(()=>events.length===1));
+ assert.equal(events[0].status,'detached');
+ assert.equal(f.invocations.filter(a=>a.name==='iphone_ask_poki').length,1);
+});
+
+test('an iPhone job stays quiet through all three Seed progress intervals and delivers the actual verdict',async t=>{
+ const {TOOL_PROGRESS_LINES}=await import('./tool-start-audio.mjs');
+ const clips=TOOL_PROGRESS_LINES.map((text,i)=>({text,pcm:Buffer.alloc(240,i+1),source:'cached-native-tool-progress',sha256:'mock'+i}));
+ let finish,stage;
+ const iphone={configured:()=>true,run:(_,opts)=>new Promise(resolve=>{stage=opts.onStage;finish=resolve;})};
+ const f=await fixture(undefined,'seeduplex',{iphone,ownerMedia:true,nativeRuntimeVersion:1,toolProgressClips:clips});
+ t.after(()=>f.service.dispose());
+ f.event({type:'response.function_call_arguments.done',items:[{call_id:'my-phone',name:'iphone_task',arguments:JSON.stringify({task:'测试操作'})}]});
+ assert(await until(()=>Boolean(finish)));
+ const effects=()=>f.client.sent.flatMap(e=>e.effects??[]).filter(e=>e.id==='my-phone');
+ stage('手机操作',{step:0});stage('手机操作',{step:3});
+ for(let i=0;i<3;i++)assert.equal(f.service.progressNotice(f.reservation.voiceSessionId,i),false);
+ assert(!f.audit.some(e=>e.source==='tool-progress'));
+ assert(effects().some(e=>e.op==='task.upsert'&&e.activity==='phone'&&e.stage==='手机操作'&&e.step===3));
+ assert(!JSON.stringify(effects()).includes('测试操作'));
+ stage('等待本人确认',{step:3});
+ assert(effects().some(e=>e.stage==='等待本人确认'));
+ finish({status:'not_done',message:'未确认完成，请先核对'});
+ assert(await until(()=>effects().some(e=>e.op==='task.remove'&&e.outcome==='error')));
+});
+
+const phoneReceipt=answer=>({ok:true,output:{details:{structuredContent:{taskId:'fixture',status:'ok',...answer}}}});
+const phoneTurn=(f,text,id)=>f.event({type:'conversation.item.input_audio_transcription.completed',transcript:text,item_id:id});
+const phoneFunction=(f,id,name='iphone_task',task='另一个示例任务')=>f.event({type:'response.function_call_arguments.done',items:[{call_id:id,name,arguments:JSON.stringify(name==='iphone_task'?{task}:{question:'另一个示例任务'})}]});
+
+for(const model of ['seedrealtime','seeduplex']){
+ test(model+' iPhone dispatches on the first admitted turn without a model call and suppresses unsupported speech and duplicate actions',async t=>{
+  const {createIphoneCaller}=await import('../../lib/iphone/worker.mjs');
+  const first=Promise.withResolvers(),accept=Promise.withResolvers(),finish=Promise.withResolvers();
+  const records=[],judged=[];
+  const iphone={configured:()=>true,...createIphoneCaller({checkEveryMs:1,record:e=>records.push(e)}),
+    judge:async input=>{judged.push(input);return judged.length===1?first.promise:'follow';}};
+  const f=await fixture(async a=>a.args.check?finish.promise:accept.promise,model,
+    {ownerMedia:true,iphone,traitsFor:currentTraits,apiKeys:{[model]:'fixture'},auditToolArguments:true});
+  t.after(()=>f.service.dispose());
+  const starts=()=>f.invocations.filter(a=>a.name==='iphone_ask_poki'&&a.args.task);
+  const spoken=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text);
+  phoneTurn(f,'在手机上打开示例时钟','first');
+  f.event({type:'response.created',response:{id:'r'}});
+  f.event({type:'response.output_text.done',response_id:'r',text:'无凭据的口头承诺'});
+  f.event({type:'response.output_audio.delta',response_id:'r',delta:Buffer.alloc(960,3).toString('base64')});
+  f.event({type:'response.done',response:{id:'r',status:'completed'}});
+  assert.equal(starts().length,0);
+  first.resolve('dispatch');
+  assert(await until(()=>starts().length));
+  assert.equal(starts()[0].args.task,'在手机上打开示例时钟');
+  assert.equal(spoken().length,0);
+  assert(!f.client.sent.some(e=>e.type==='audio'||e.text==='无凭据的口头承诺'));
+  phoneFunction(f,'late');phoneFunction(f,'fallback','delegate_to_v');
+  assert(!JSON.stringify(f.upstream.sent).includes('"accepted":true'));
+  accept.resolve(phoneReceipt({state:'working',status:'working'}));
+  assert(await until(()=>spoken().some(line=>line.includes('已接单'))));
+  phoneTurn(f,'我喜欢极简风格','pref');
+  phoneFunction(f,'repeat');
+  assert(await until(()=>spoken().some(line=>line.includes('没有另发'))));
+  assert.equal(judged[1].last.status,'working');
+  finish.resolve(phoneReceipt({state:'done',text:'已显示模拟表盘',ms:40}));
+  assert(await until(()=>spoken().includes('已显示模拟表盘')));
+  phoneTurn(f,'怎么还没好','follow');
+  phoneFunction(f,'after-terminal','iphone_task','在手机上打开示例时钟');
+  await delay(10);
+  assert.equal(starts().length,1);
+  assert(!f.invocations.some(a=>a.question));
+  assert.equal(records[0].timing.serviceMs,40);
+  assert(Number.isFinite(records[0].timing.turnToInvokeMs));
+  assert(f.audit.some(e=>e.type==='tool.delivered'&&e.status==='done'&&e.resultToBridgeMs>=0));
+  assert(!JSON.stringify(f.audit.filter(e=>e.type.startsWith('tool.')||e.type.startsWith('iphone.'))).includes('示例时钟'));
+ });
+}
+
+test('Seed iPhone turn gates recover ordinary conversation, ask only on ambiguity and retire stale work',async t=>{
+ const first=Promise.withResolvers();
+ const verdicts=[first.promise,'other','clarify','dispatch'];
+ const iphone={configured:()=>true,judge:async()=>verdicts.shift(),run:async()=>assert.fail('no task')};
+ const f=await fixture(undefined,'seeduplex',{ownerMedia:true,iphone});t.after(()=>f.service.dispose());
+ phoneTurn(f,'示例旧指令','a');
+ phoneTurn(f,'普通聊天','b');
+ f.event({type:'response.output_text.done',response_id:'r',text:'普通回答'});
+ first.resolve('dispatch');
+ assert(await until(()=>f.client.sent.some(e=>e.text==='普通回答')));
+ phoneTurn(f,'必要对象不明确','c');
+ f.event({type:'response.output_text.done',response_id:'question',text:'你指的是哪一个？'});
+ assert(await until(()=>f.client.sent.some(e=>e.text==='你指的是哪一个？')));
+ assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'));
+ phoneTurn(f,'新请求','d');
+ await f.service.close(f.reservation.voiceSessionId);
+ assert(!f.audit.some(e=>e.type==='tool.call'&&e.name==='iphone_task'));
+});
+
+for (const opening of ['', '我看看书签。']) test('Ultra preserves iPhone schema and final state '+(opening?'with speech':'without speech'),async t=>{
+ const {createIphoneCaller}=await import('../../lib/iphone/worker.mjs');
+ const {IPHONE_TOOLS,IPHONE_ROUTING}=await import('../../lib/iphone/tools.mjs');
+ const ack=Promise.withResolvers(),finish=Promise.withResolvers(),requests=[],schemas=[];
+ let decisions=0;
+ const task='打开示例阅读器查看书签';
+ const iphone={configured:()=>true,...createIphoneCaller({checkEveryMs:1}),judge:async()=>{decisions++;return 'dispatch';}};
+ const f=await fixture(async a=>a.args.check?finish.promise:ack.promise,'ultra',{
+   ownerMedia:true,iphone,sessionBound:true,sessionKey:'agent:makaron:feishu:direct:ou_fixture',
+   ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
+     async *chat({messages,tools}){
+       schemas.push(tools.map(t=>t.function));requests.push(structuredClone(messages));
+       if(requests.length===1)yield {type:'tools',calls:[{id:'owner-tool',name:'iphone_task',arguments:JSON.stringify({task,voice:opening})}]};
+       else yield {type:'text',text:'收到。'};
+     },async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}},
+ });
+ t.after(()=>f.service.dispose());
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'示例手机请求'})),false);
+ assert(await until(()=>f.invocations.some(a=>a.name==='iphone_ask_poki')));
+ assert.equal(requests.length,1);
+ const {type,...schema}=IPHONE_TOOLS[0];
+ const modelSchema=schemas[0].find(tool=>tool.name==='iphone_task');
+ const {voice,...properties}=modelSchema.parameters.properties;
+ assert.equal(voice.type,'string');
+ assert.deepEqual(modelSchema.parameters.required,['voice',...schema.parameters.required]);
+ assert.deepEqual({...modelSchema,parameters:{...modelSchema.parameters,properties,
+   required:modelSchema.parameters.required.slice(1)}},schema);
+ assert(!Object.hasOwn(f.invocations.find(a=>a.name==='iphone_ask_poki').args,'voice'));
+ assert(!requests[0][0].content.includes(IPHONE_ROUTING));
+ assert.equal(f.invocations.find(a=>a.name==='iphone_ask_poki').args.task,task);
+ ack.resolve(phoneReceipt({state:'working',status:'working'}));
+ const results=()=>requests.map(messages=>messages.find(m=>m.role==='tool'&&m.tool_call_id==='owner-tool')?.content).filter(Boolean).map(JSON.parse);
+ if (!opening) assert(await until(()=>results().some(e=>e.accepted===true)));
+ finish.resolve(phoneReceipt({state:'not_done',text:'模拟设备未打开'}));
+ assert(await until(()=>results().some(e=>e.status==='not_done'&&e.detail.includes('模拟设备未打开'))));
+ if(opening) assert.equal(requests.length,2,'acceptance should not elicit a second preface');
+ const invocation=requests.flat().flatMap(m=>m.tool_calls??[]).find(c=>c.id==='owner-tool');
+ assert.deepEqual(JSON.parse(invocation.function.arguments),{task});
+ assert.equal(decisions,0);
+ assert.equal(f.invocations.filter(a=>a.args?.task).length,1);
+});
+
+test('Seed iPhone decision cannot start work without the pinned owner, even if tools are forged',async t=>{
+ let judged=0;
+ const iphone={configured:key=>key==='agent:makaron:feishu:direct:ou_fixture',judge:async()=>{judged++;return 'dispatch';}};
+ for(const changes of [{ownerMedia:false},{actorScoped:true},{sessionKey:'agent:makaron:feishu:direct:ou_someone'},{unidentified:true}]){
+  const f=await fixture(undefined,'seeduplex',{ownerMedia:true,sessionBound:true,sessionKey:'agent:makaron:feishu:direct:ou_fixture',iphone,...changes});
+  t.after(()=>f.service.dispose());
+  phoneTurn(f,'示例请求','user');
+  assert(!f.upstream.sent.find(e=>e.type==='session.create').session.tools.some(t=>t.name==='iphone_task'));
+  assert(!f.invocations.some(a=>a.name==='iphone_ask_poki'));
+ }
+ assert.equal(judged,0);
+});
+
+test('Seed simultaneous native and host paths submit once and never claim an offline phone accepted',async t=>{
+ const {createIphoneCaller}=await import('../../lib/iphone/worker.mjs');
+ for(const route of ['dispatch','native']){
+  const iphone={...createIphoneCaller(),configured:()=>true,judge:async()=>route};
+  const f=await fixture(async()=>phoneReceipt({status:'offline',taskId:null}),'seeduplex',{iphone,ownerMedia:true});
+  t.after(()=>f.service.dispose());
+  phoneTurn(f,'手机上的模拟任务','turn');
+  phoneFunction(f,'native-id');
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.status==='offline')));
+  assert.equal(f.invocations.filter(a=>a.name==='iphone_ask_poki').length,1);
+  assert(!f.upstream.sent.some(e=>JSON.stringify(e).includes('working')));
+  assert(f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text.includes('没有连到')));
+  assert(!f.client.sent.some(e=>e.stage==='手机操作'));
+ }
+});
+
+for(const model of ['seedrealtime','seeduplex']){
+ test(model+' iPhone native calls win before and after every decision without a premature receipt',async t=>{
+  const {createIphoneCaller}=await import('../../lib/iphone/worker.mjs');
+  const {phoneJudge}=await import('../../lib/iphone/turns.mjs');
+  for(const first of ['tool','decision'])for(const route of ['clarify','unavailable','other','native','dispatch','follow']){
+   const decision=Promise.withResolvers(),ack=Promise.withResolvers();
+   const iphone={configured:()=>true,...createIphoneCaller({checkEveryMs:1}),judge:phoneJudge({choose:()=>decision.promise})};
+   const f=await fixture(async a=>a.args.check?phoneReceipt({state:'done',text:'真实回执示例'}):ack.promise,model,
+     {iphone,ownerMedia:true,traitsFor:currentTraits,apiKeys:{[model]:'fixture'}});
+   t.after(()=>f.service.dispose());
+   const starts=()=>f.invocations.filter(a=>a.name==='iphone_ask_poki'&&a.args.task);
+   const decide=()=>decision.resolve(route==='unavailable'?null:{name:route,confidence:route==='clarify'?0.4:0.99});
+   phoneTurn(f,'在示例应用内打开第一个条目','one');
+   if(first==='decision'){decide();await delay(5);}
+   phoneFunction(f,'phone-native','iphone_task','原生模型补全的对象');
+   // Do not resolve the judge before verifying the actual service invocation.
+   assert.equal(starts()[0]?.args.task,'原生模型补全的对象',first+' '+route);
+   if(first==='tool')decide();
+   f.event({type:'response.output_text.done',text:'不可信接单提示',response_id:'r'});
+   f.event({type:'response.output_audio.delta',response_id:'r',delta:Buffer.alloc(960).toString('base64')});
+   phoneFunction(f,'duplicate');
+   await delay(3);
+   assert(!f.client.sent.some(e=>e.type==='audio'||e.text==='不可信接单提示'||e.stage==='手机操作'));
+   assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'||JSON.stringify(e).includes('working')));
+   ack.resolve(phoneReceipt({status:'working',state:'working'}));
+   assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.status==='done')));
+   phoneFunction(f,'late');
+   assert.equal(starts().length,1);
+   assert(f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text==='真实回执示例'));
+  }
+ });
+}
+
+test('Ultra iPhone standard route is private to the enabled owner call, even with both chat adapters installed',async t=>{
+ const {iphoneFromEnv}=await import('../../lib/iphone/from-env.mjs');
+ const key='agent:makaron:feishu:direct:ou_fixture';
+ const attempts=[];
+ const chat=route=>async function*(){attempts.push(route);yield {type:'text',text:'好。'};};
+ for(const [enabled,tool,options,expected] of [
+  ['1','1',{},'standard'],['0','1',{},'fast'],[undefined,'1',{},'fast'],['1','0',{},'fast'],
+  ['1','1',{ownerMedia:false},'fast'],['1','1',{actorScoped:true},'fast'],['1','1',{sessionKey:key+'other'},'fast']
+ ]){
+  const iphone=iphoneFromEnv({VOICE_IPHONE_TOOL:tool,VOICE_IPHONE_OWNER_SESSION:key,VOICE_IPHONE_ULTRA_STANDARD:enabled},{log:{}});
+  const f=await fixture(undefined,'ultra',{ownerMedia:true,sessionKey:key,sessionBound:true,iphone,...options,
+   ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
+    chat:chat('fast'),iphoneChat:chat('standard'),async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}}});
+  t.after(()=>f.service.dispose());
+  const count=attempts.length;
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'普通示例',standard:true})),false);
+  assert(await until(()=>attempts.length>count));
+  assert.equal(attempts[count],expected);
+ }
+});
+
+test('Ultra group call projects ASR speaker IDs and a silent verdict over the iOS v1 transport',async t=>{
+  let asr;
+  const f=await fixture(undefined,'ultra',{nativeRuntimeVersion:1,inputPolicy:'native',sessionBound:true,
+    ultra:{asrKey:'fixture',speculateMs:0,
+      createAsr:o=>{asr=o;return {connect:async()=>{},append(){},close(){}};},
+      room:()=>({push(){},overlaps:()=>[],close(){}}),
+      async *chat(){yield {type:'text',text:'-'};},async speak(){},
+    }});
+  t.after(()=>f.service.dispose());
+  const effects=()=>f.client.sent.flatMap(v=>v.effects??[]);
+  const tone=Buffer.alloc(960);
+  for(let i=0;i<480;i++)tone.writeInt16LE(Math.round(6000*Math.sin(2*Math.PI*i/120)),i*2);
+  for(const [i,text] of ['把灯关一下。','窗户也关一下。'].entries()){
+    for(let k=0;k<60;k++)f.client.emit('message',tone,true);
+    asr.onResult({body:{result:{utterances:[{text,start_time:i*1200,end_time:(i+1)*1200,
+      definite:true,additions:{speaker_id:String(i+1)}}]}}});
+    assert(await until(()=>effects().some(e=>e.row?.text===text && e.row.listenOnly),800));
+  }
+  const ignored=effects().filter(e=>e.row?.listenOnly).map(e=>e.row);
+  assert.deepEqual(ignored.map(r=>r.speakerLabel),['说话人 A','说话人 B']);
+  assert.equal(effects().findLast(e=>e.people).people.length,2);
+  assert(!f.client.sent.some(v=>v.type==='listening.state'));
+});
+
+test('Ultra candidate negotiates reversible playback only on opted-in calls',async t=>{
+ for (const agentFloor of [false,true]) {
+  const f=await fixture(undefined,'ultra',{nativeRuntimeVersion:1,nativePlaybackPolicy:'assisted',
+   floorJudge:async()=>({toV:true}),ultra:{agentFloor,asrKey:'fixture',speculateMs:0,
+   createAsr(){return {connect:async()=>{},append(){},close(){}};}, async *chat(){},async speak(){}}});
+  t.after(()=>f.service.dispose());
+  assert.equal(f.reservation.nativeRuntime.playback.localPause,true);
+  assert.equal(f.reservation.nativeRuntime.playback.speechYield,agentFloor?undefined:'duck');
+  assert.equal(f.reservation.nativeSpeechYield,agentFloor?undefined:'duck');
+ }
+});
+
+test('the acoustic pause is a personal web Ultra opt-in only',async t=>{
+ for(const [agentFloor,nativeRuntimeVersion,unidentified,expected,floorOverSpeech=true] of [
+   [true,undefined,false,'pause'],[false,undefined,false,undefined],
+   [true,1,false,undefined],[true,undefined,true,undefined],[true,undefined,false,undefined,false]
+ ]){
+  const f=await fixture(undefined,'ultra',{nativeRuntimeVersion,unidentified,nativePlaybackPolicy:'assisted',
+    traitsFor:model=>({...currentTraits(model),floorOverSpeech}),
+    floorJudge:async()=>({toV:true}),ultra:{agentFloor,pairedVoiceProbe:true,asrKey:'fixture',speculateMs:0,
+    createAsr(){return {connect:async()=>{},append(){},close(){}};}, async *chat(){},async speak(){}}});
+  t.after(()=>f.service.dispose());
+  assert.equal(f.reservation.localSpeechYield,expected);
+  assert.equal(f.reservation.pairedVoiceProbe,expected==='pause'?true:undefined);
+  const media=f.audit.find(e=>e.type==='call.media');
+  const active=agentFloor&&!unidentified&&floorOverSpeech;
+  assert.equal(media.agentFloor,active?true:undefined);
+  assert.equal(media.localProbe,active?expected==='pause':undefined);
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.cursor',responseId:'foreign',paused:true,playedMs:10})),false);
+  assert(!f.audit.some(e=>e.type==='client.playback-cursor'));assert.equal(f.client.readyState,1);
+ }
+});
+
+test('call control reports a task that finished just before Stop as completed, never cancelled',async t=>{
+ const f=await fixture();t.after(()=>f.service.dispose());
+ f.call('delegate_to_v',{question:'后台查询'});
+ assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));
+ f.completeBackend('刚刚完成的结果');
+ const receipt=await f.service.steer(f.reservation.voiceSessionId,{mode:'cancel',text:'取消后台'});
+ assert.equal(receipt.cancelled,false);
+ assert.equal(receipt.completed,true);
+ assert.equal(receipt.ok,false);
+ assert.equal(receipt.processCleanupFailures,0);
+ assert(f.audit.some(e=>e.type==='backend.completed'&&e.result==='刚刚完成的结果'));
+});
+
+test('portrait six-turn binding: capture, continue, recapture, stale id, revisit, continue',async t=>{
+ const {createAssetShelf,SELF_IMAGE}=await import('../gpt-live-h5/board-assets.mjs');
+ const assets=createAssetShelf({standing:[SELF_IMAGE]}),commands=[];
+ assets.share=async q=>q==='standing:v'?{url:'https://fixture.test/V.jpg'}:null;
+ const f=await fixture(undefined,'grok',{assets,ownerMedia:true,mediaCli:{forCall:async()=>({execute:async command=>{
+  commands.push(command);
+  return {isError:false,media:{kind:'image',url:'https://fixture.test/result'+commands.length+'.jpg'},content:[{type:'text',text:'done'}],details:{status:'completed'}};
+ }})}});
+ t.after(()=>f.service.dispose());
+ const owner=f.reservation.voiceSessionId;
+ const photo=name=>assets.add(owner,{url:'https://fixture.test/'+name+'.jpg',source:'upload',name:'测试原片'}).id;
+ const run=async(images,photo,command=false)=>{
+   const id='portrait'+commands.length;
+   f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'测试请求'+id,item_id:id});
+   const args={kind:'image',prompt:'站在旁边'+id,images,...(photo?{photo}:{})};
+   if(command)f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare --image v '站在旁边'"},id);
+   else f.call('create_visual',args,id);
+   assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===id)));
+   return assets.page(owner).assets.at(-1).id;
+ };
+ const a=photo('A'),one=await run(['v'],null,true);
+ await run([one]);
+ const b=photo('B'),two=await run([b,'v']);
+ photo('C');await run([two,'v']);
+ await run([a,'v'],'previous');
+ await run([one],'continue');
+ const refs=commands.map(c=>[...c.matchAll(/https:\/\/fixture.test\/([A-Za-z0-9]+)\.jpg/g)].map(m=>m[1]).join('+'));
+ t.diagnostic('fixture: '+refs.join(','));
+ assert.deepEqual(refs,['A+V','A+V','B+V','C+V','A+V','A+V']);
+ assert.ok(commands.every(c=>c.includes('--image-model gpt-image-2.6-flare')&&!c.includes('以下只落实')));
+});
+
+test('camera shutter is a one-shot live edit cue, never a frame tick, still upload or retry',async t=>{
+ const commands=[];
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,lendFrame:fakeFrameLender([]),
+   mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+ t.after(()=>f.service.dispose());
+ const id=f.reservation.voiceSessionId, cues=()=>f.client.sent.filter(x=>x.type==='camera.captured');
+ const frame=still=>f.service.sendImage(id,Buffer.from([255,216,255,1,2,3,255,217]),{still});
+ const edit=async callId=>{
+   f.event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',
+     arguments:JSON.stringify({kind:'image',prompt:'拍一张照片',images:['camera']})}]});
+   assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===callId)));
+ };
+ frame(false);phoneTurn(f,'拍一张照片','first');
+ assert.equal(cues().length,0);
+ await edit('first');
+ assert.deepEqual(cues(),[{type:'camera.captured',turn:1,voiceSessionId:id}]);
+ frame(false);await edit('retry');
+ assert.equal(cues().length,1);
+ frame(false);phoneTurn(f,'再拍一张','second');await edit('second');
+ assert.equal(cues().length,2);
+ frame(true);phoneTurn(f,'改上传的照片','still');await edit('still');
+ assert.equal(cues().length,2);
+ assert.equal(commands.length,4);
 });

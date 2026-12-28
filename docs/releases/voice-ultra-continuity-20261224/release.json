@@ -1,0 +1,34 @@
+{
+  "version": "voice-ultra-continuity.20261224.1",
+  "verifiedAt": "2026-12-25T00:02:39+08:00",
+  "sourceCommit": "1814106fa89821518e005cc372ba4b3c29fdded1",
+  "mergePRs": [
+    480
+  ],
+  "previousRunningCommit": "2098a1d01fbf846316031139be82a879f09eaf3f",
+  "filesSha256": "ce5c8b2a9a87af1de8743c0964d829351597851c051779acce8f5ecbe6aa34df",
+  "iosShellRevision": "16e2f46a809f1fd36ae7267f42fa6f849f8066ef10e07aeff3871ef8cb68eb6a",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2026-12-25 00:01:42 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2026-12-25 00:01:47 CST"
+    }
+  },
+  "validation": [
+    "主分支 Voice、Android TV 检查通过。正式包 388 个文件与验收包相比，仅设备包元数据的源提交不同；网页与设备节点均已恢复接入，运行提交、摘要和 iOS 共用页面修订一致，切换前后 Gateway 身份和私有配置不变。",
+    "正式入口的网页、电视及 iOS 共用资源与发布包逐字节比对通过。手机与桌面尺寸浏览器可打开、滚动并关闭「Ultra｜长回答，少一点说说停停」，上一条更新仍可查阅。",
+    "隔离候选使用预录虚构输入、真实语音服务和浏览器播放。正常通话的中、英、法六个短答均通过实播核对。长回答约 20 秒，最长静音约 0.32 秒，插话后约 0.3 秒停声。",
+    "另一次故障注入中两次 HTTP 回退均按 Opus 实播；主路模拟延迟约 2.05 秒时有预备分句按序接续。独立限速回放中，20 kB/s 下断流从 13 次降至 0 次，100 kB/s 下均为 0 次。"
+  ],
+  "limits": [
+    "首句内停发仍会卡顿。故障注入前有一次相邻音频包相隔 2.06 秒，对应实播停顿约 1.62 秒，暂不能区分供应商与网络。该通另一个短答只匹配 5/7 个波形窗口，未计为完整实播。",
+    "限速回放结果不代表任意线上网络。未发布原生 App 或固件，未在生产切换后拨打真机电话，服务和页面验证不替代真人听感验收。"
+  ]
+}

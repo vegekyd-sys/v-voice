@@ -216,7 +216,7 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project)
     if (names.size) titleHint = (project ? '共享讲解（最新在前，仅为名称）' : '已有讲解名（数据）')+JSON.stringify([...names.values()]);
   }).catch(()=>{});
   return {
-    ready:Promise.all([skills,titles]), cancel, adapt, app, preparing:screen?.preparing,
+    signal:lifetime.signal, ready:Promise.all([skills,titles]), cancel, adapt, app, preparing:screen?.preparing,
     readingCurrent(calls) {
       return currentFile && calls.some(c=>{
         if (c.function.name !== 'read_file') return false;

@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {frameJpeg, cameraPicture, encodeFrame, pictureSignature, createFramePlanner} from '../camera-photo.mjs';
+import {stillJpeg, cameraPicture, encodeFrame, pictureSignature, createFramePlanner} from '../camera-photo.mjs';
 
 function FlipIcon() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 10a9 9 0 0 1 15-5l2 2M20 3v4h-4M21 14a9 9 0 0 1-15 5l-2-2M4 21v-4h4"/></svg>;
@@ -60,15 +60,45 @@ function CameraResult({result}) {
   </button>;
 }
 
-export function Camera({onPhoto, onClose, onFrame, onShareEnd, nativePreview, owner, setProactive, result}) {
+// This overlay never touches the preview canvas, camera stream or audio.
+function ExposureCue() {
+  return <div className="shot-cue">
+    <div className="shot-corners" aria-hidden="true"><i/><i/><i/><i/></div>
+    <span className="shot-stamp" role="status">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+        <path d="M3 7h4l2-3h5l2 3h4a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9q0-2 1-2Z"/>
+        <circle cx="12" cy="13" r="3.7"/>
+        <path d="m20 0 1 2.6L24 4l-3 1-1 3-1-3-3-1 3-1.4Z" fill="#ffe29c" stroke="none"/>
+      </svg>已定格
+    </span>
+  </div>;
+}
+
+export function Camera({watchShutter, attachment, onPhoto, onClose, onFrame, onShareEnd, nativePreview, owner, setProactive, result}) {
   const video = useRef(null), canvas = useRef(null), latest = useRef(null), nextDevice = useRef(null);
   const lastFrameRequest = useRef(0), currentCamera = useRef('');
   const close = useRef(onClose), capturePending = useRef(false), generation = useRef(0);
   close.current = onClose;
-  const [lens,setLens] = useState({facing:'environment',deviceId:''});
+  const [lens,setLens] = useState(() => ({facing:onFrame ? 'user' : 'environment',deviceId:''}));
   const [ready,setReady] = useState(false), [canFlip,setCanFlip] = useState(false);
   const [mirrored,setMirrored] = useState(false), [error,setError] = useState('');
   const [delivered,setDelivered] = useState(false), [preview,setPreview] = useState('');
+  const [shot,setShot] = useState(null);
+  useEffect(() => {
+    if (!ready || !onFrame || error || !watchShutter) return;
+    let timer, last = -Infinity;
+    const reset = () => { clearTimeout(timer); setShot(null); };
+    const off = watchShutter(owner, turn => {
+      const now = performance.now();
+      if (document.hidden || now - last < 800) return;
+      last = now;
+      clearTimeout(timer);
+      setShot(turn);
+      timer = setTimeout(reset, 1250);
+    });
+    document.addEventListener('visibilitychange',reset);
+    return () => { off?.(); document.removeEventListener('visibilitychange',reset); reset(); };
+  },[ready,owner,onFrame,error,watchShutter,lens]);
   const proactive = useProactive(onFrame ? setProactive : undefined, owner, Boolean(onFrame));
   // Sharing ends (the camera closed, or the call changed): the service hears of it now.
   useEffect(() => { if (!onFrame || !onShareEnd) return; return () => onShareEnd(owner); }, [onShareEnd, owner, Boolean(onFrame)]);
@@ -183,7 +213,7 @@ export function Camera({onPhoto, onClose, onFrame, onShareEnd, nativePreview, ow
           [[0.5,0.5],[0.15,0.15],[0.85,0.15],[0.15,0.85],[0.85,0.85]].every(([fx,fy]) => inside(box.left + box.width*fx, box.top + box.height*fy));
         // (The 主动说话 light: only its dot is cut out, not its tap area. The page under the App's live layer shows a copy
         // of the picture that lags it, and a hole as large as the tap area showed it as an odd ring, 12/05.)
-        const holes = [...el.querySelectorAll('.camera-top button:not(.camera-live),.camera-live-dot,.camera-message,.camera-hint,.camera-actions button,.camera-foot button')].slice(0,8).map(item => {
+        const holes = [...el.querySelectorAll('.camera-top button:not(.camera-live),.camera-live-dot,.camera-message,.camera-hint,.camera-actions button,.camera-foot button,.shot-stamp')].slice(0,8).map(item => {
           const r = item.getBoundingClientRect(), radius = parseFloat(getComputedStyle(item).borderTopLeftRadius) || 0;
           return [round(r.left),round(r.top),round(r.width),round(r.height),Math.min(radius,r.height/2)];
         });
@@ -202,18 +232,18 @@ export function Camera({onPhoto, onClose, onFrame, onShareEnd, nativePreview, ow
   // What is taken, as a photo or a live frame, is what the viewfinder shows: the middle of the camera's
   // picture in the viewfinder's own shape (it fills the frame, object-fit: cover).
   const shape = () => { const box = section.current?.getBoundingClientRect(); return box?.width && box?.height ? box.width / box.height : 0; };
-  const cropped = async blob => { const bitmap = await createImageBitmap(blob); try { return await frameJpeg(bitmap,bitmap.width,bitmap.height,{aspect:shape()}); } finally { bitmap.close?.(); } };
-  const frame = () => nativePreview ? latest.current && cropped(latest.current) : frameJpeg(video.current,video.current.videoWidth,video.current.videoHeight,{aspect:shape()});
+  const nativeFrame = async () => {
+    const jpeg = await nativePreview.frame(owner,currentCamera.current);
+    if (!jpeg) throw Error('没有拍到画面');
+    return new Blob([Uint8Array.from(atob(jpeg),c=>c.charCodeAt(0))],{type:'image/jpeg'});
+  };
   // What is shared is mostly small live frames (640 px), paced by how the uplink copes; a picture that has
   // stopped moving goes once more as a sharp frame for reading what is in it, then only a thumbnail now and
   // then while it stays the same (createFramePlanner). The shutter still takes a full photo.
   // On the App the picture shared is taken from the camera at that moment: the preview copy refreshes once
   // a second, and a frame up to a second old showed the model what had just been taken away (12/02 22:47).
   const freshNative = async () => {
-    try {
-      const jpeg = await nativePreview.frame(owner,currentCamera.current);
-      if (jpeg) latest.current = new Blob([Uint8Array.from(atob(jpeg),c=>c.charCodeAt(0))],{type:'image/jpeg'});
-    } catch {}
+    try { latest.current = await nativeFrame(); } catch {}
     return latest.current;
   };
   useEffect(() => {
@@ -258,8 +288,9 @@ export function Camera({onPhoto, onClose, onFrame, onShareEnd, nativePreview, ow
     capturePending.current = true;
     const current = generation.current;
     try {
-      const jpeg = await frame();
-      if (jpeg && generation.current === current) { onPhoto(jpeg); onClose(); }
+      // A shutter must never send the cached preview if this request fails.
+      const jpeg = await stillJpeg(nativePreview ? await nativeFrame() : video.current, shape());
+      if (jpeg && generation.current === current && !document.hidden) { if(attachment)Object.defineProperty(jpeg,'fromViewfinder',{value:true}); onPhoto(jpeg); onClose(); }
     } catch { if (generation.current === current) setError('没有拍到照片，请重试'); }
     finally { capturePending.current = false; }
   }
@@ -272,6 +303,7 @@ export function Camera({onPhoto, onClose, onFrame, onShareEnd, nativePreview, ow
     {nativePreview ? preview && <img src={preview} alt="相机预览"/> : <><video ref={video} muted playsInline aria-hidden="true"/><canvas ref={canvas} role="img" aria-label="相机预览"/></>}
     {/* Sharing: 主动说话 as a live light in the upper left (the call bar's camera button stops sharing), the lens switch in
         the upper right, what was made as a card in the lower right (Tianyi, 12/05: fewer words, one style with the page). */}
+    {onFrame && ready && !error && shot !== null && <ExposureCue key={shot}/>}
     <div className="camera-top">
       {onFrame && setProactive && <button className="camera-live" type="button" aria-pressed={proactive.on} data-pending={proactive.pending || undefined}
         disabled={proactive.pending} onClick={() => void proactive.toggle()} aria-label={proactive.on ? '主动说话开着，点一下关掉' : '主动说话关着，点一下打开'}
@@ -285,7 +317,7 @@ export function Camera({onPhoto, onClose, onFrame, onShareEnd, nativePreview, ow
     {error ? <p className="camera-message" role="alert">{error}<button type="button" onClick={()=>setLens({...lens})}>重试</button></p> : !ready && <span className="sr-only" role="status">正在打开相机</span>}
     {!onFrame && <div className="camera-actions">
       {/* Photo mode (the model in this call takes photos, not the live camera): what to do, said the inviting way. */}
-      <p className="camera-hint">给 V 拍张照，让 V 看看你在看什么</p>
+      <p className="camera-hint">{attachment ? '仅发送按下快门时的照片' : '给 V 拍张照，让 V 看看你在看什么'}</p>
       <button className="camera-shutter" type="button" onClick={capture} disabled={!ready} aria-label="拍一张发给 V" title="拍一张发给 V"><span/></button>
     </div>}
   </section>;

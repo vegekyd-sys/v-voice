@@ -1,8 +1,8 @@
-import {scriptedUltra} from '../../scripts/candidate/scripted-ultra.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createUltraSpeech, ultraChatFromEnv, UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES} from './ultra-voice-provider.mjs';
-import {boardSkills} from '../gpt-live-h5/board-director.mjs';
+import {createUltraSpeech, ultraChatFromNexus, UltraVoiceBridge, createSpeechChunker, createThoughtFilter, createHintSplitter, chatTools, createUltraChat, ULTRA_SPEECH_RULES, ULTRA_OWN_WORDS_RULES, ULTRA_BOARD_HINT_RULES, ULTRA_BOARD_HINT_FRAME} from './ultra-voice-provider.mjs';
+import {observeRoom} from './ultra-room.mjs';
+import {TOOLS} from './tools.mjs';
 import {modelTraits, RELAY_MODELS} from './capabilities.mjs';
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
@@ -14,7 +14,7 @@ const LESSON = {type: 'function', name: 'explain_on_board', parameters: {type: '
 function harness({replies = [], playbackEcho = () => false, scripted = () => false, ttsMs = 1, options = {}, tools = [SEARCH, LESSON]} = {}) {
   const events = [], audio = [], transcripts = [], calls = [], clears = [], done = [], requests = [];
   let asrOptions = null;
-  const scriptChat = ({messages, tools, signal, maxTokens}) => {
+  const chat = ({messages, tools, signal, maxTokens}) => {
     const script = replies[requests.length] ?? [{type: 'text', text: '好的。'}];
     requests.push({messages, tools, signal, maxTokens});
     return (async function* () {
@@ -25,11 +25,8 @@ function harness({replies = [], playbackEcho = () => false, scripted = () => fal
       }
     })();
   };
-  const commands = replies.flat().flatMap(item => item.calls ?? []);
-  const chat = commands.length ? scriptedUltra(createUltraChat, scriptChat) : scriptChat;
-  tools = [...tools, ...[...new Set(commands.map(c => c.name))].filter(name => !tools.some(t => t.name === name)).map(name => ({name}))];
   const speak = async (text, {onPcm, signal}) => { await tick(ttsMs); if (!signal?.aborted) onPcm(Buffer.from(Array.from(text).map((_, i) => i % 256))); };
-  const request = {instructions: '你是 V。', tools, ...(options.boardNotes ? {onBoardNotes: options.boardNotes, boardSkills} : {}), ...(options.hintRules ? {boardHintRules: options.hintRules} : {}), ...(options.wordless ? {wordless: options.wordless} : {}), ...(options.floorAnswer ? {onFloorAnswer: options.floorAnswer} : {}),
+  const request = {instructions: '你是 V。', tools, ...(options.boardNotes ? {onBoardNotes: options.boardNotes} : {}), ...(options.hintRules ? {boardHintRules: options.hintRules} : {}), ...(options.wordless ? {wordless: options.wordless} : {}), ...(options.floorAnswer ? {onFloorAnswer: options.floorAnswer} : {}),
     inputSampleRate: 16000,
     onEvent: e => events.push(e), onAudio: (pcm, meta) => audio.push({pcm, ...meta}), onTranscript: (role, text, final, source, meta) => transcripts.push({role, text, final, source, ...meta}),
     onToolCall: call => calls.push(call), onClearAudio: (reason, meta) => clears.push({reason, ...meta}), onResponseDone: e => done.push(e),
@@ -71,12 +68,19 @@ test('ASR tail uses the input clock', async () => {
   h.say('还有其他选择吗');
   await settle();
   assert.equal(h.events.find(e=>e.diagnostic?.stage==='ultra-input').diagnostic.asrTailMs,500);
+  const turn=h.events.find(e=>e.diagnostic?.stage==='ultra-turn').diagnostic;
+  assert.equal(turn.asrTailMs,500);
+  assert.equal(turn.inputEndToFirstAudioMs,500+turn.speechEndToFirstAudioMs);
+  h.say('再讲个例子。');
+  await settle();
+  const next=h.events.filter(e=>e.diagnostic?.stage==='ultra-turn').at(-1).diagnostic;
+  assert.notEqual(next,turn);
+  assert.equal(next.inputEndToFirstAudioMs,undefined,'no estimate when ASR is ahead of the input clock');
   h.bridge.close();
 });
 
 test('tools reach Ultra as chat functions; the speech rules follow the call instructions', () => {
-  const [tool] = chatTools([{type: 'function', name: 'end_call', description: '挂断', parameters: {type: 'object'}}]);
-  assert.deepEqual([tool.name, tool.description, tool.inputSchema], ['end_call', '挂断', {type: 'object'}]);
+  assert.deepEqual(chatTools([{type: 'function', name: 'end_call', description: '挂断', parameters: {type: 'object'}}]), [{type: 'function', function: {name: 'end_call', description: '挂断', parameters: {type: 'object'}}}]);
   const h = harness();
   assert.ok(h.bridge.instructions.startsWith('你是 V。'));
   assert.ok(h.bridge.instructions.endsWith(ULTRA_SPEECH_RULES));
@@ -102,7 +106,7 @@ test('what the page put up on the question reaches the next answer, in order', a
 });
 
 test('a caller turn is answered and said in order, with its words recorded', async () => {
-  const h = harness({replies: [[{type: 'reasoning'}, {type: 'text', text: '可以呀，'}, {type: 'text', text: '我们先看看日程。'}, {type: 'usage', usage: {promptTokens: 100, completionTokens: 20}}]]});
+  const h = harness({replies: [[{type: 'reasoning'}, {type: 'text', text: '可以呀，'}, {type: 'text', text: '我们先看看日程。'}, {type: 'usage', usage: {prompt_tokens: 100, completion_tokens: 20}}]]});
   await h.bridge.connect();
   assert.equal(h.asrOptions().endWindowMs, 400);
   h.say('明天下午有空吗', {final: false});
@@ -159,6 +163,41 @@ test('the caller speaking over V stops V; a short backchannel and V\'s own echo 
   await settle();
   assert.equal(h.done[0].status, 'cancelled');
   assert.ok(h.bridge.history.some(m => m.role === 'assistant' && m.content.includes('被打断')) || h.bridge.mergeNext === '讲讲计划');
+});
+
+test('Ultra decides a room interruption between streaming clauses, even with an empty playout buffer', async t=>{
+  for(const addressed of [false,true]){
+    const gate=Promise.withResolvers(), waiting=Promise.withResolvers(), verdicts=[];
+    const voice=Object.assign(({signal})=>({serial:true,close(){},async speak(text,{onPcm}){
+      if(text==='第二句。'){waiting.resolve();await gate.promise;}
+      if(!signal.aborted)onPcm(Buffer.from(text));
+    }}),{warm(){},release(){}});
+    const h=harness({replies:[
+      [{type:'text',text:'[lang:fr]Bonjour ![lang:zh]第二句。'}],
+      [{type:'text',text:addressed?'好，停下。':'-'}],
+      [{type:'text',text:'-'}],
+    ],options:{room:()=>({push(){},close(){},overlaps:()=>[]}),speech3:{forVoice:()=>voice},
+      floorAnswer:answer=>{verdicts.push(answer);return false;}}});
+    t.after(()=>{gate.resolve();h.bridge.close();});
+    await h.bridge.connect();
+    h.say('讲两句');
+    await waiting.promise;
+    await tick();
+    assert.equal(h.audio.length,1);
+    const first=h.bridge.response;
+    h.say('有人说话了',{final:false});
+    assert.equal(h.clears.length,0);
+    assert.equal(first.live,true);
+    h.say('有人说话了。');
+    await settle();
+    assert.deepEqual(verdicts,[addressed]);
+    if(!addressed)assert.equal(h.bridge.response,first);
+    gate.resolve();await settle();
+    assert.deepEqual(h.audio.map(e=>e.pcm.toString()),['Bonjour !',addressed?'好，停下。':'第二句。']);
+    assert.equal(h.clears.length,Number(addressed));
+    if(addressed)assert.equal(h.clears[0].reason,'addressed');
+    h.bridge.close();
+  }
 });
 
 test('a short word over V is never dropped: over V\'s speech Ultra weighs it, V going on meanwhile', async () => {
@@ -242,6 +281,38 @@ test('picture hints are split from the words: each closes a line, a leading titl
   assert.deepEqual(open.flush(), [{say: '好的。', show: ''}]);
 });
 
+test('a names-only album speaks its labels, not queries, and keeps notes in spoken order', async () => {
+  const noted = [];
+  const h = harness({tools: [SEARCH], options: {boardNotes: n => noted.push(n)}, replies: [[
+    {type:'text', text:'〔标题：海洋〕〔图集：加一张 海'},
+    {type:'text', text:'豚（搜 dolphin 海面）〕\n〔图集：加一张 鲸鱼（搜 whale）〕'},
+  ]]});
+  await h.bridge.connect();
+  h.say('再多找一点图片，每张只说名字');
+  await settle();
+  assert.deepEqual(noted.map(n => n.lines.map(l => l.say)), [['海豚。','鲸鱼。']]);
+  assert.equal(noted[0].title, '海洋');
+  assert.equal(noted[0].lines[0].show, '图集：加一张 海豚（搜 dolphin 海面）');
+  assert.equal(h.transcripts.find(t => t.role==='assistant' && t.final).text, '海豚。鲸鱼。');
+  assert.ok(h.audio.length);
+  h.bridge.close();
+});
+
+test('silence, mixed instructions, unfinished hints and existing narration stay untouched', async () => {
+  const note = '〔图集：加一张 海豚（搜 dolphin）〕';
+  for (const text of ['〔标题：海洋〕', note+'〔draw：圆〕', note+'〔图集：加', note+'海豚。', '〔图集：加一张 <tag>（搜 dolphin）〕']) {
+    const h = createHintSplitter();
+    h.push(text);
+    assert.deepEqual(h.album(), []);
+  }
+  const h = harness({tools:[SEARCH],options:{boardNotes:()=>{}},replies:[[{type:'text',text:'…'+note}]]});
+  await h.bridge.connect();
+  h.say('我想看');
+  await settle();
+  assert.equal(h.audio.length, 0);
+  h.bridge.close();
+});
+
 test('with a board that takes hints, Ultra writes them; they reach the board and are never said', async () => {
   const noted = [];
   const h = harness({tools: [SEARCH], options: {boardNotes: notes => noted.push(notes)},
@@ -258,18 +329,22 @@ test('with a board that takes hints, Ultra writes them; they reach the board and
   assert.ok(!harness({options: {boardNotes: () => {}}}).bridge.instructions.includes(ULTRA_BOARD_HINT_RULES));
 });
 
-test('an unillustrated long answer gets the main reminder without inheriting the writer policy', async () => {
-  const h = harness({tools: [SEARCH], options: {boardNotes: () => {}, hintRules: '虚构的冗长画面说明'},
-    replies: [[{type: 'text', text: '火车先是马拉的。后来装上了蒸汽机。再后来用上了电。'}]]});
-  assert.ok(h.bridge.instructions.includes('〔model：') && !h.bridge.instructions.includes('虚构的冗长'));
-  assert.doesNotMatch(h.bridge.instructions, /〔画面提示〕/);
-  assert.match(h.bridge.instructions, /整个讲解就用一个 model 当主图/);
-  assert.doesNotMatch(h.bridge.instructions, /八十字以内|只讲三四个|零件的支点/);
+test('the board\'s own hint rules, when the call has them, follow the frame in place of the short ones', () => {
+  const h = harness({tools: [SEARCH], options: {boardNotes: () => {}, hintRules: '# 画面提示 show\n- 虚构的规则'}});
+  assert.ok(h.bridge.instructions.includes(`${ULTRA_BOARD_HINT_FRAME}\n# 画面提示 show\n- 虚构的规则`));
+  assert.ok(!h.bridge.instructions.includes(ULTRA_BOARD_HINT_RULES));
+});
+
+test('a long answer written without hints gets Ultra a reminder for the answers after it', async () => {
+  const h = harness({tools: [SEARCH], options: {boardNotes: () => {}}, replies: [[{type: 'text', text: '火车先是马拉的。后来装上了蒸汽机。再后来用上了电。'}], [{type: 'text', text: '好的。'}]]});
   await h.bridge.connect();
   h.say('火车怎么来的');
   await settle();
-  assert.deepEqual(h.bridge.history.map(m => m.role), ['user', 'assistant', 'system']);
-  assert.equal(h.bridge.history.at(-1).boardReminder, true);
+  assert.equal(h.bridge.history.at(-1).role, 'system');
+  assert.match(h.bridge.history.at(-1).content, /画面提示/u);
+  h.say('谢谢');
+  await settle();
+  assert.equal(h.bridge.history.filter(m => m.role === 'system').length, 1, 'a short answer is not reminded');
 });
 
 test('a short answer with no hints sends the board nothing', async () => {
@@ -305,7 +380,7 @@ test('thinking that leaks into the text is never said', async () => {
 
 test('a tool round: the short line is said, the call goes out, and the answer follows it without cutting it', async () => {
   const h = harness({replies: [
-    [{type: 'text', text: '好，我查一下。'}, {type: 'tools', calls: [{id: 'c1', name: 'web_search', args: {"query":"周末天气"}}]}],
+    [{type: 'text', text: '好，我查一下。'}, {type: 'tools', calls: [{id: 'c1', name: 'web_search', arguments: '{"query":"周末天气"}'}]}],
     [{type: 'text', text: '周末是晴天。'}]]});
   await h.bridge.connect();
   h.say('周末天气怎么样');
@@ -323,7 +398,7 @@ test('a tool round: the short line is said, the call goes out, and the answer fo
 });
 
 test('words said while a lookup is out are answered once, with its result, not before it and again after', async () => {
-  const h = harness({replies: [[{type: 'text', text: '我看看。'}, {type: 'tools', calls: [{id: 'c2', name: 'web_search', args: {}}]}], [{type: 'text', text: '今天晴，明天有雨。'}]]});
+  const h = harness({replies: [[{type: 'text', text: '我看看。'}, {type: 'tools', calls: [{id: 'c2', name: 'web_search', arguments: '{}'}]}], [{type: 'text', text: '今天晴，明天有雨。'}]]});
   await h.bridge.connect();
   h.say('查一下天气');
   await settle();
@@ -340,7 +415,7 @@ test('words said while a lookup is out are answered once, with its result, not b
 });
 
 test('a lookup that does not come back in time: the words are answered without it, sent as running', async () => {
-  const h = harness({options: {toolWaitMs: 50}, replies: [[{type: 'text', text: '我看看。'}, {type: 'tools', calls: [{id: 'c3', name: 'web_search', args: {}}]}], [{type: 'text', text: '好的。'}]]});
+  const h = harness({options: {toolWaitMs: 50}, replies: [[{type: 'text', text: '我看看。'}, {type: 'tools', calls: [{id: 'c3', name: 'web_search', arguments: '{}'}]}], [{type: 'text', text: '好的。'}]]});
   await h.bridge.connect();
   h.say('查一下');
   await settle();
@@ -353,7 +428,7 @@ test('a lookup that does not come back in time: the words are answered without i
 });
 
 test('a tool result after V already answered with the call: "-" says nothing, and nothing is said twice', async () => {
-  const h = harness({replies: [[{type: 'text', text: '双击机身的键就行。'}, {type: 'tools', calls: [{id: 'c4', name: 'process', args: {}}]}], [{type: 'text', text: '- 双击机身的键就行。'}]]});
+  const h = harness({replies: [[{type: 'text', text: '双击机身的键就行。'}, {type: 'tools', calls: [{id: 'c4', name: 'process', arguments: '{}'}]}], [{type: 'text', text: '- 双击机身的键就行。'}]]});
   await h.bridge.connect();
   h.say('怎么切到 USB');
   await settle();
@@ -363,12 +438,34 @@ test('a tool result after V already answered with the call: "-" says nothing, an
   assert.deepEqual(h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text), ['双击机身的键就行。']);
 });
 
-const searchRound = [{type:'tools',calls:[{id:'pending',name:'web_search',args: {"query":"天气"}}]}];
+const searchRound = [{type:'tools',calls:[{id:'pending',name:'web_search',arguments:'{"query":"天气"}'}]}];
 const wordsOf = h => h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text);
 const advance = async (t, ms = 0) => {
   t.mock.timers.tick(ms);
   await new Promise(resolve => setImmediate(resolve));
 };
+
+test('a silent lookup learns only on its own audible receipt, and never after a turn change',async t=>{
+  for (const stale of [false,true]) {
+    const h=harness({options:{agentFloor:true,floorAnswer(){},room:()=>({push(){},close(){},overlaps:()=>[]})},
+      replies:[searchRound,[{type:'text',text:'周五有雨。'}]]});
+    const b=h.bridge;
+    t.after(()=>b.close());
+    await b.connect();
+    b.sendAudio(pcm(vowel(1.6,-24,160)));
+    b.heard({body:{result:{utterances:[{text:'查查周五天气',definite:true,start_time:0,end_time:1600}]}}});
+    await settle();
+    const origin=b.roomTurn;
+    assert.ok(origin?.used);
+    assert(!origin.answered);
+    assert.equal(h.audio.length,0);
+    if(stale)b.roomTurn={id:'another'};
+    b.submitToolResult('pending',{result:'周五有雨'});
+    await settle();
+    assert.ok(h.audio.length>0);
+    assert.equal(Boolean(origin.answered),!stale);
+  }
+});
 
 test('acoustic pauses start one draft; neither active speech nor a lagging fragment starts a request', async t => {
   t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
@@ -393,6 +490,44 @@ test('acoustic pauses start one draft; neither active speech nor a lagging fragm
   await advance(t);
   assert.equal(h.calls.length, 1);
   assert.equal(h.requests.length, 1);
+});
+
+test('only a repeated partial covering the newer speech may retry an unstarted draft', async t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
+  for (const which of ['caught up','repeated','short','moved','voice resumed','playing','disabled']) {
+    const h = harness({options:{now:Date.now, speculateMs:50, room:()=>({
+      push(){},close(){},overlaps:()=>[],
+      watchEnds:which==='disabled'?undefined:()=>({push(){},close(){}}),
+    })},replies:[searchRound]});
+    await h.bridge.connect();
+    const stream=(end_time,start_time=0)=>h.asrOptions().onResult({body:{result:{utterances:[{
+      text:'查一下天气', start_time, end_time, definite:false, additions:{source:'stream'},
+    }]}}});
+    const voice=()=>h.bridge.sendAudio(pcm(vowel(0.2,-24,160)));
+    const quiet=()=>h.bridge.sendAudio(Buffer.alloc(200*32));
+    voice();voice();
+    stream(200);
+    await advance(t,50);
+    assert.equal(h.requests.length,0);
+    if (which==='playing') h.bridge.room.playbackStarted('new');
+    quiet();
+    const end=which==='repeated'?200:which==='short'?360:600;
+    stream(end,which==='moved'?120:0);
+    if (which==='voice resumed') voice();
+    await advance(t,50);
+    assert.equal(h.requests.length,Number(which==='caught up'),which);
+    if (which==='caught up') {
+      quiet();stream(800);
+      await advance(t,50);
+      assert.equal(h.calls.length+h.audio.length+h.transcripts.length,0);
+      assert.equal(h.requests.length,1);
+      h.bridge.utteranceEnded('查一下天气。',{start:0,end:800});
+      await advance(t);
+      assert.equal(h.calls.length,1);
+      assert.equal(h.requests.length,1);
+    }
+    h.bridge.close();
+  }
 });
 
 test('a final during voiced audio always goes through immediately, even on short utterances', async t => {
@@ -528,8 +663,8 @@ test('an interruption and the result that came while hearing it produce one answ
 test('a fresh lookup answers while an earlier picture is still rendering; each parallel set answers once', async t => {
   t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
   const h = harness({options: {now: Date.now}, replies: [
-    [{type:'tools',calls:[{id:'image', name:'create_visual', args: {}}]}],
-    [{type:'tools',calls:['today','tomorrow'].map(id=>({id, name:'web_search', args: {}}))}],
+    [{type:'tools',calls:[{id:'image', name:'create_visual', arguments:'{}'}]}],
+    [{type:'tools',calls:['today','tomorrow'].map(id=>({id, name:'web_search', arguments:'{}'}))}],
     [{type:'text',text:'今天晴，明天有雨。'}],
     [{type:'text',text:'好，图也出来了。'}],
   ]});
@@ -607,7 +742,7 @@ test('a wait expiring during an echo still answers the real question exactly onc
 test('parallel memory lookups have one model reply and no host speech', async t => {
   t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
   const h = harness({options: {now: Date.now}, replies: [
-    [{type:'tools', calls: ['a', 'b'].map(id => ({id, name:'memory_search', args: {}}))}],
+    [{type:'tools', calls: ['a', 'b'].map(id => ({id, name:'memory_search', arguments:'{}'}))}],
     [{type:'text', text:'之前选的是周五。'}],
   ]});
   t.after(() => h.bridge.close());
@@ -632,7 +767,7 @@ test('parallel memory lookups have one model reply and no host speech', async t 
 for (const event of ['fast', 'ready', 'talk', 'close', 'held']) test('a late lookup has no host speech: '+event, async t => {
   t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 10000});
   const h = harness({options: {now: Date.now}, ttsMs: 500, replies: [
-    [{type:'tools', calls:[{id:'a', name:'memory_search', args: {}}]}],
+    [{type:'tools', calls:[{id:'a', name:'memory_search', arguments:'{}'}]}],
     [{type:'text', text:'约的是周五。'}],
   ]});
   t.after(() => h.bridge.close());
@@ -655,7 +790,7 @@ for (const event of ['fast', 'ready', 'talk', 'close', 'held']) test('a late loo
 for(const kind of ['image','video'])test(kind+' completion reaches Ultra once without a canned notice or a new instruction',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
   const h=harness({options:{now:Date.now},replies:[
-    [{type:'text',text:'好，换成蓝色。'},{type:'tools',calls:[{id:'a',name:'create_visual',args:{kind}}]}],
+    [{type:'text',text:'好，换成蓝色。'},{type:'tools',calls:[{id:'a',name:'create_visual',arguments:JSON.stringify({kind})}]}],
     [{type:'text',text:'屋顶现在是深蓝色的。'}],
   ]});
   t.after(()=>h.bridge.close());
@@ -672,7 +807,7 @@ for(const kind of ['image','video'])test(kind+' completion reaches Ultra once wi
 });
 
 test('a lesson: V says its short line, nothing more until the script, which is said word for word', async () => {
-  const h = harness({replies: [[{type: 'text', text: '我想想怎么讲。'}, {type: 'tools', calls: [{id: 'L1', name: 'explain_on_board', args: {"topic":"彩虹"}}]}]]});
+  const h = harness({replies: [[{type: 'text', text: '我想想怎么讲。'}, {type: 'tools', calls: [{id: 'L1', name: 'explain_on_board', arguments: '{"topic":"彩虹"}'}]}]]});
   await h.bridge.connect();
   h.say('彩虹是怎么来的');
   await settle();
@@ -692,7 +827,7 @@ test('a lesson: V says its short line, nothing more until the script, which is s
 const DELEGATE = {type: 'function', name: 'delegate_to_v', parameters: {type: 'object', properties: {question: {type: 'string'}}}};
 const meeting = '## 评审记录\n周四下午三点，松林厅，十七人。';
 const taskReply = {result: meeting, spokenSummary: '周四下午三点在松林厅开会，共十七人。'};
-const taskRequest = {id: 'task1', name: 'delegate_to_v', args: {question: '核对评审记录'}};
+const taskRequest = {id: 'task1', name: 'delegate_to_v', arguments: '{"question":"核对评审记录"}'};
 const accepted = [{type: 'text', text: '好，我去查。'}, {type: 'tools', calls: [taskRequest]}];
 
 test('a completed delegation replaces the working receipt, even across another exchange, and is spoken once', async t => {
@@ -754,7 +889,7 @@ test('a report arriving with the admission acknowledgement cannot restart the wa
 });
 
 test('report narration keeps another tool in the same batch paired with its own result', async t => {
-  const lookup = {id: 'lookup', name: 'web_search', args: {query: '天气'}};
+  const lookup = {id: 'lookup', name: 'web_search', arguments: '{"query":"天气"}'};
   const h = harness({tools: [SEARCH, DELEGATE], replies: [
     [{type: 'tools', calls: [taskRequest, lookup]}],
     [{type: 'text', text: '今天多云。'}], [{type: 'text', text: taskReply.spokenSummary}],
@@ -857,7 +992,7 @@ test('retired, cancelled or already delivered task IDs cannot trigger report spe
 test('a report to tell whole: Ultra tells it in its own words with hints, and the board takes it as a result', async () => {
   const notes = [];
   const h = harness({tools: [DELEGATE], options: {boardNotes: n => notes.push(n)}, replies: [
-    [{type: 'text', text: '好，我去查。'}, {type: 'tools', calls: [{id: 'T1', name: 'delegate_to_v', args: {"question":"虚构小镇两日游"}}]}],
+    [{type: 'text', text: '好，我去查。'}, {type: 'tools', calls: [{id: 'T1', name: 'delegate_to_v', arguments: '{"question":"虚构小镇两日游"}'}]}],
     [{type: 'text', text: '两天就够了。〔timeline：第一天 / 第二天〕第一天看老街。〔photo：虚构小镇 老街〕'}]]});
   await h.bridge.connect();
   h.say('帮我排个两天的行程');
@@ -1176,21 +1311,19 @@ test('Ultra streams text and gathers tool calls from the gateway\'s chunks', asy
     {usage: {prompt_tokens: 9, completion_tokens: 3}, choices: []},
   ].map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n';
   let sent = null;
-  const chat = createUltraChat({apiKey: 'test-key', effort: 'low', fetchImpl: async (url, init) => { sent = {url, body: JSON.parse(init.body), auth: init.headers.authorization}; return new Response(lines); }});
+  const chat = createUltraChat({effort: 'low', fetchImpl: async (url, init) => { sent = {url, body: JSON.parse(init.body), auth: init.headers.authorization}; return new Response(lines); }});
   const items = [];
   for await (const item of chat({messages: [{role: 'user', content: '嗨'}], tools: chatTools([{name: 'web_search'}])})) items.push(item);
-  assert.equal(sent.url, 'https://openrouter.ai/api/v1/chat/completions');
-  assert.equal(sent.body.model, 'deepseek/deepseek-v4.1-flash-1214');
-  assert.deepEqual(sent.body.reasoning, {effort: 'low'});
-  assert.deepEqual(sent.body.provider, {only: ['fireworks/ultrafast'], allow_fallbacks: false});
-  assert.ok(!('reasoning_effort' in sent.body));
+  assert.equal(sent.url, 'https://api.fireworks.ai/inference/v1/chat/completions');
+  assert.equal(sent.body.model, 'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast');
+  assert.equal(sent.body.reasoning_effort, 'low');
+  assert.ok(!('reasoning' in sent.body));
+  assert.ok(!('provider' in sent.body));
   assert.ok(!('max_tokens' in sent.body));
   assert.equal(sent.body.stream, true);
-  assert.equal(sent.auth, 'Bearer test-key');
-  assert.deepEqual(sent.body.messages, [{role: 'user', content:'嗨'}]);
+  assert.equal(sent.auth, undefined);
   assert.deepEqual(items.map(i => i.type), ['reasoning', 'text', 'usage', 'tools']);
-  assert.deepEqual(items.at(-1).calls, [{id:'x1',type:'function',function:{name:'web_search',arguments:'{"q":1}'}}]);
-  items.at(-1).confirm();
+  assert.deepEqual(items.at(-1).calls, [{id: 'x1', name: 'web_search', arguments: '{"q":1}'}]);
   assert.equal(createUltraChat({}), null);
 });
 
@@ -1209,7 +1342,7 @@ test('ultra is a relay model that reports its own turns and takes tools as funct
 test('Ultra tail overlap prepares speech now but releases no external effect before drain',async t=>{
   const board=[],synth=[];
   const h=harness({tools:[SEARCH],options:{boardNotes:n=>board.push(n),speak:async(text,{onPcm})=>{synth.push(text);onPcm(Buffer.alloc(960));}},
-    replies:[[{type:'text',text:'可以，去河边。〔照片：河岸〕'},{type:'tools',calls:[{id:'map',name:'web_search',args: {}}]}]]});
+    replies:[[{type:'text',text:'可以，去河边。〔照片：河岸〕'},{type:'tools',calls:[{id:'map',name:'web_search',arguments:'{}'}]}]]});
   t.after(()=>h.bridge.close());
   await h.bridge.connect();
   h.bridge.playbackState(true);
@@ -1231,7 +1364,7 @@ test('Ultra tail overlap prepares speech now but releases no external effect bef
 test('Ultra tail overlap can be withdrawn without leaking a draft to the board, tool or audio',async t=>{
   const board=[];
   const h=harness({tools:[SEARCH],options:{boardNotes:n=>board.push(n)},replies:[
-    [{type:'text',text:'先看看火车。〔照片：火车〕'},{type:'tools',calls:[{id:'train',name:'web_search',args: {}}]}],
+    [{type:'text',text:'先看看火车。〔照片：火车〕'},{type:'tools',calls:[{id:'train',name:'web_search',arguments:'{}'}]}],
     [{type:'text',text:'好，换成飞机。'}]]});
   t.after(()=>h.bridge.close());await h.bridge.connect();
   h.bridge.playbackState(true);h.say('火车');await settle();
@@ -1310,9 +1443,9 @@ test('a held Ultra answer only prepares its first two pieces, then drains the en
 });
 
 test('words left unanswered while a picture is made (only a status check): the picture\'s round answers them as well', async () => {
-  const h = harness({options: {toolWaitMs: 50}, replies: [
-    [{type: 'text', text: '行，我做一张。'}, {type: 'tools', calls: [{id: 'p1', name: 'exec', args: {}}]}],
-    [{type: 'tools', calls: [{id: 'p2', name: 'process', args: {}}]}],
+  const h = harness({tools: TOOLS, options: {toolWaitMs: 50}, replies: [
+    [{type: 'text', text: '行，我做一张。'}, {type: 'tools', calls: [{id: 'p1', name: 'exec', arguments: '{}'}]}],
+    [{type: 'tools', calls: [{id: 'p2', name: 'process', arguments: '{}'}]}],
     [{type: 'text', text: '做好了。刚才讲到琥珀，接着讲。'}]]});
   await h.bridge.connect();
   h.say('做张合影');
@@ -1331,7 +1464,7 @@ test('words left unanswered while a picture is made (only a status check): the p
 
 test('a picture\'s result after the caller\'s words were answered: only what is new, or "-"', async () => {
   const h = harness({options: {toolWaitMs: 50}, replies: [
-    [{type: 'text', text: '行，我做一张。'}, {type: 'tools', calls: [{id: 'q1', name: 'exec', args: {}}]}],
+    [{type: 'text', text: '行，我做一张。'}, {type: 'tools', calls: [{id: 'q1', name: 'exec', arguments: '{}'}]}],
     [{type: 'text', text: '好，接着讲：后来富兰克林放了风筝。'}],
     [{type: 'text', text: '-'}]]});
   await h.bridge.connect();
@@ -1352,7 +1485,7 @@ test('a picture done while V is telling a story with more to go: the story stops
   t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
   const story = ['最早是古希腊人拿琥珀在毛皮上蹭，发现它能吸起羽毛。', '后来吉尔伯特写了一本书，给这种现象起了名字。', '再后来富兰克林在雷雨天放了一只风筝。', '伽伐尼看见青蛙腿在金属上抽动。', '伏打把铜片锌片摞起来，做出了第一块电池。'];
   const h = harness({ttsMs: 100, options: {toolWaitMs: 50, now: Date.now}, replies: [
-    [{type: 'text', text: '行，我做一张。'}, {type: 'tools', calls: [{id: 's1', name: 'exec', args: {}}]}],
+    [{type: 'text', text: '行，我做一张。'}, {type: 'tools', calls: [{id: 's1', name: 'exec', arguments: '{}'}]}],
     [{type: 'text', text: story.join('')}],
     [{type: 'text', text: '合影做好了，你看看。接着说，伏打后来做出了电池。'}]]});
   t.after(() => h.bridge.close());
@@ -1367,7 +1500,6 @@ test('a picture done while V is telling a story with more to go: the story stops
   assert.ok(h.transcripts.filter(x => x.role === 'assistant' && !x.final).map(x => x.text).join('').includes(story[0]));
   assert.ok(!wordsOf(h).some(text => text.includes(story.at(-1))));
   h.bridge.submitToolResult('s1', {result: 'ok'});
-  await advance(t); // Deliver SDK receipts before advancing the TTS clock.
   for (let i = 0; i < 8; i++) await advance(t, 100);
   assert.equal(h.requests.length, 3);
   const messages = h.requests[2].messages;
@@ -1418,7 +1550,7 @@ test('a result arriving before the first syllable waits for just one story sente
   t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
   const lines=['第一段说的是小猫。','第二段讲一只小狗。','第三段说一只狐狸。','第四段说一只松鼠。'];
   const h=harness({ttsMs:100,options:{toolWaitMs:50,now:Date.now},replies:[
-    [{type:'text',text:'好，我来画。'},{type:'tools',calls:[{id:'art',name:'exec',args: {}}]}],
+    [{type:'text',text:'好，我来画。'},{type:'tools',calls:[{id:'art',name:'exec',arguments:'{}'}]}],
     [{type:'text',text:lines.join('')}],
     [{type:'text',text:'画好了。'}],
   ]});
@@ -1430,7 +1562,6 @@ test('a result arriving before the first syllable waits for just one story sente
   await advance(t,60);
   assert.equal(h.requests.length,2);
   h.bridge.submitToolResult('art',{result:'ok'});
-  await advance(t); // Deliver SDK receipts before advancing the TTS clock.
   for (let i=0;i<8;i++) await advance(t,100);
   assert.deepEqual(wordsOf(h),['好，我来画。',lines[0],'画好了。']);
   assert.equal(h.requests[2].messages.at(-1).role,'tool');
@@ -1469,22 +1600,50 @@ test('typed question and returning tool share a single model round without a tra
   h.bridge.close();
 });
 
-test('Ultra only authenticates with the OpenRouter credential, independently of the script writer', async () => {
-  const env = {VOICE_LESSON_THINK_GATEWAY_API_KEY:'lesson', VOICE_ULTRA_GATEWAY_API_KEY:'legacy'};
-  assert.equal(ultraChatFromEnv(env), null);
-  const seen = [];
-  const route = ultraChatFromEnv({...env, OPENROUTER_API_KEY:'test-router'}, async (url, init) => {
-    seen.push([new URL(url).hostname, init.headers.authorization, JSON.parse(init.body)]);
+// Mirror the interface of the host module, without a credential or network.
+function managedNexus(nexusFetch, overrides = {}) {
+  return {
+    nexusFetch,
+    voiceRoute(create, standard) {
+      const model = standard ? 'deepseek-v4p1-flash-1214' : 'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast';
+      const options = {apiKey:'managed', model, effort:'low', endpoint:'https://api.fireworks.ai/inference/v1/chat/completions', fetchImpl:nexusFetch, ...overrides};
+      return {model, effort:'low', chat:create(options)};
+    },
+  };
+}
+
+test('Ultra requires the host-managed Nexus route even if a legacy key is available', async () => {
+  const attempts = [];
+  const transport = async (url, init) => {
+    attempts.push({url, init});
     return new Response('data: [DONE]\n\n');
-  });
-  for await (const _ of route.chat({messages:[]})) {}
-  assert.equal(seen.length, 1);
-  const [[host, auth, body]] = seen;
-  assert.equal(host, 'openrouter.ai');
-  assert.equal(auth, 'Bearer test-router');
-  assert.equal(body.model, route.model);
-  assert.equal(body.reasoning.effort, 'low');
-  assert.equal(body.max_tokens, undefined);
+  };
+  assert.equal(createUltraChat({apiKey:'legacy'}), null);
+  await assert.rejects(ultraChatFromNexus({load:async()=>{throw Error('Nexus unavailable');}}), /Nexus unavailable/);
+  for (const wrong of [{endpoint:'https://openrouter.ai/api/v1/chat/completions'}, {model:'legacy'}, {effort:'high'}, {fetchImpl:fetch}]) {
+    await assert.rejects(ultraChatFromNexus({load:()=>managedNexus(transport, wrong)}),/Unexpected Ultra Nexus/);
+  }
+  assert.equal(attempts.length, 0);
+  const route = await ultraChatFromNexus({load:()=>managedNexus(transport)});
+  for await (const _ of route.chat({messages:[], disposition:true})) {}
+  assert.equal(attempts.length, 1);
+  const [{url,init}] = attempts;
+  assert.equal(url, 'https://api.fireworks.ai/inference/v1/chat/completions');
+  assert.equal(init.redirect, 'error');
+  assert.equal(init.headers.authorization, undefined);
+  assert.equal(JSON.parse(init.body).reasoning_effort, 'none');
+});
+
+test('Ultra propagates subscription errors without changing provider or retrying through a router', async () => {
+  for (const status of [401, 429, 503]) {
+    const sent = [];
+    const route = await ultraChatFromNexus({load:()=>managedNexus(async url=>{
+      sent.push(url);
+      return new Response('fixture',{status});
+    })});
+    await assert.rejects(route.chat({messages:[]}).next(), {status});
+    assert.deepEqual(sent,['https://api.fireworks.ai/inference/v1/chat/completions']);
+  }
 });
 
 test('a goal on the call: its rules and tools join the call\'s own, its state ends every request, and the words are ours unless it owns them', async () => {
@@ -1497,7 +1656,7 @@ test('a goal on the call: its rules and tools join the call\'s own, its state en
   await settle(); await tick(500); await settle();
   const sent = h.requests.at(-1);
   assert.ok(sent, 'the caller\'s words were a turn of ours');
-  assert.deepEqual(sent.tools.map(tool => tool.name), ['web_search', 'lesson_continue'], 'the call\'s own tools stay; the one the goal stands in for is put away');
+  assert.deepEqual(sent.tools.map(tool => tool.function.name), ['web_search', 'lesson_continue'], 'the call\'s own tools stay; the one the goal stands in for is put away');
   assert.match(sent.messages[0].content, /# 目标模式/u);
   assert.match(sent.messages[0].content, /# 上课目标/u);
   assert.equal(sent.messages.at(-1).role, 'system');
@@ -1509,7 +1668,7 @@ test('a goal on the call: its rules and tools join the call\'s own, its state en
   assert.equal(h.requests.length, before, 'words the goal owns are not a turn of ours');
   assert.equal(h.transcripts.filter(row => row.role === 'user').at(-1).text, '同学们看黑板');
   h.bridge.setGoal(null);
-  assert.deepEqual(h.bridge.tools.map(tool => tool.name), ['web_search', 'explain_on_board'], 'the call is as it was');
+  assert.deepEqual(h.bridge.tools.map(tool => tool.function.name), ['web_search', 'explain_on_board'], 'the call is as it was');
   assert.doesNotMatch(h.bridge.instructions, /目标模式/u);
   h.bridge.close();
 });
@@ -1599,7 +1758,7 @@ for (const lesson of [false, true]) test('Ultra preserves a long lookup on the n
   const ids = Array.from({length: 16}, (_,i)=>'query-'+i);
   const h = harness({replies: [
     [{type:'tools',calls:ids.map(id=>({id,name:'web_search',arguments:'{}'}))}],
-    [{type:'text',text:'查到了。'}, {type:'usage',usage:{promptTokens:50_000}}],
+    [{type:'text',text:'查到了。'}, {type:'usage',usage:{prompt_tokens:50_000}}],
     [{type:'text',text:'比较第二组。'}],
   ]});
   await h.bridge.connect();
@@ -1620,7 +1779,7 @@ for (const lesson of [false, true]) test('Ultra preserves a long lookup on the n
 });
 
 test('Ultra uses reported prompt tokens rather than a 700k character cutoff and retires complete turns', async () => {
-  const h=harness({replies:[[{type:'text',text:'收到。'},{type:'usage',usage:{promptTokens:699_999}}]]});
+  const h=harness({replies:[[{type:'text',text:'收到。'},{type:'usage',usage:{prompt_tokens:699_999}}]]});
   await h.bridge.connect();
   const history=h.bridge.history;
   history.push({role:'user',content:'之前的问题'},{role:'assistant',content:'',tool_calls:[{id:'a'}]},
@@ -1653,7 +1812,6 @@ test('prepared slides replace ordinary board obligations but keep optional diagr
     replies:[plain, plain, [{type:'text',text:'月亮在这里。〔photo：月球〕'}]]});
   await h.bridge.connect();
   h.say('介绍月亮'); await settle();
-  assert.equal(h.bridge.history.at(-2).content, plain[0].text);
   assert.equal(h.bridge.history.at(-1).boardReminder, true);
   const original = h.bridge.instructions;
   h.bridge.setGoal({kind:'lesson', preparedSlides:true, instructions:'按讲稿上课', state:({incoming})=>incoming?'插话中':'课件书签', tools:[]});
@@ -1671,7 +1829,7 @@ test('prepared slides replace ordinary board obligations but keep optional diagr
   h.bridge.updateTerminalContext('新终端');
   h.bridge.setGoal(null);
   assert.equal(h.bridge.instructions, original+'\n新终端');
-  assert.ok(h.bridge.messagesWith()[0].content.includes(ULTRA_BOARD_HINT_RULES));
+  assert.ok(h.bridge.messagesWith().some(m=>m.content.includes('刚才这段回答没有写画面提示')));
   h.bridge.close();
 });
 
@@ -1834,312 +1992,498 @@ test('marked internal spans are filtered regardless of stream boundaries', () =>
     }
   }
 });
-const frameResponse = (deltas, finish_reason = 'stop') => new Response([...deltas.map(delta => ({delta})), {delta: {}, finish_reason}].map(
-  choice => 'data: ' + JSON.stringify({choices: [choice]}) + '\n\n').join('') + 'data: [DONE]\n\n', {headers:{'content-type':'text/event-stream'}});
 
-test('the real harness continues a two-tool batch once, with the original roles, ids and schemas', async t => {
-  const wire = [], calls = [], spoken = [], errors = [];
-  const chat = createUltraChat({apiKey:'unit', fetchImpl:async (_, init)=>{
-    wire.push(JSON.parse(init.body));
-    if(wire.length===1) return frameResponse([{content:'我查查。'}, {tool_calls:['一','二'].map((query,index)=>({
-      id:'call-'+index, index, type:'function', function:{name:'web_search', arguments:JSON.stringify({query})}}))}], 'tool_calls');
-    return frameResponse([{content:'结果都到了。'}]);
-  }});
-  const h = harness({tools:[SEARCH],options:{chat}});
-  h.bridge.request.onToolCall = c => calls.push(c);
-  h.bridge.request.onDiagnostic = e => { if(e.stage==='ultra-failed')errors.push(e.message); };
-  h.bridge.request.onTranscript = (role, text, final) => { if(role==='assistant' && final) spoken.push(text); };
+test('an audible fallback to an overloaded model is never a successful turn in latency data',async t=>{
+  const chat=createUltraChat({fetchImpl:async()=>new Response('fixture only',{status:503})});
+  const h=harness({options:{chat}});
   t.after(()=>h.bridge.close());
   await h.bridge.connect();
-  h.say('两地天气呢');
+  assert.equal(h.asrOptions().hotwords,undefined);
+  h.say('可以听见吗？');
   await settle();
-  assert.equal(calls.length, 2, JSON.stringify(errors));
-  assert.deepEqual(wire[0].tools,[{type:'function',function:{name:SEARCH.name,description:SEARCH.description,parameters:SEARCH.parameters}}]);
-  assert.deepEqual(wire[0].messages.map(m=>m.role),['system','user']);
-  assert.deepEqual(calls.map(c=>c.args.query),['一','二']);
-  h.bridge.submitToolResult('call-1', {result:'雨'});
-  await tick(5);
-  assert.equal(wire.length,1);
-  h.bridge.submitToolResult('call-0', {result:'晴'});
-  await settle();
-  assert.deepEqual(errors,[]);
-  assert.equal(wire.length,2);
-  assert.deepEqual(wire[1].messages.map(m=>m.role),['system','user','assistant','tool','tool']);
-  assert.deepEqual(wire[1].messages.slice(-2).map(m=>[m.tool_call_id, JSON.parse(m.content).result]),[['call-0','晴'],['call-1','雨']]);
-  assert.deepEqual(spoken,['我查查。','结果都到了。']);
+  assert.equal(h.audio.length,1);
+  const turn=h.events.find(e=>e.diagnostic?.stage==='ultra-turn')?.diagnostic;
+  assert.equal(turn.failed,true);
+  assert.equal(turn.status,503);
+  assert.equal(JSON.stringify(turn).includes('fixture only'),false);
 });
 
-test('the real harness discards a completed speculative tool when the final question changes', async t => {
-  const wire=[];
-  const chat=createUltraChat({apiKey:'unit',fetchImpl:async (_,init)=>{
-    wire.push(JSON.parse(init.body));
-    return wire.length===1?frameResponse([{tool_calls:[{id:'stale',index:0,type:'function',function:{name:'web_search',arguments:'{"query":"旧话"}'}}]}],'tool_calls')
-      :frameResponse([{content:'新话题。'}]);
-  }});
-  const h=harness({tools:[SEARCH],options:{chat,speculateMs:1}});
-  t.after(()=>h.bridge.close());
-  await h.bridge.connect();
-  h.say('帮我查一下天气',{final:false});await settle();
-  assert.equal(wire.length,1);
-  assert.equal(h.calls.length,0);
-  h.say('不对我想讲别的');await settle();
-  assert.equal(wire.length,2);
-  assert.equal(h.calls.length,0);
-  assert.equal(h.bridge.history.at(-1).content,'新话题。');
-  assert.ok(!JSON.stringify(wire[1].messages).includes('旧话'));
-});
+for (const room of [false,true]) for (const typed of [false,true]) {
+  test(`a report between words cannot swallow the next ${typed?'typed':'spoken'} question (room=${room})`,async t=>{
+    const question='三加五是多少';
+    const h=harness({tools:[DELEGATE],options:room?{room:()=>({push(){},close(){},overlaps:()=>[]})}:{},
+      replies:[accepted,[{type:'text',text:'八。'}],[{type:'text',text:taskReply.spokenSummary}]]});
+    t.after(()=>h.bridge.close());
+    await h.bridge.connect();
+    h.say('请核对评审记录');await settle();
+    h.bridge.beginBackgroundTool('task1','核对评审记录');
+    if(typed) h.bridge.playbackState(true);
+    else h.say('三加五',{final:false});
+    h.bridge.completeBackgroundTool('task1',taskReply,{whole:true});
+    if(typed) {
+      h.bridge.sendUserMessage(question,{typed:true});
+      h.bridge.playbackState(false);
+    } else h.say(question);
+    await settle();
+    assert.equal(h.requests.length,3);
+    assert.equal(h.requests[1].messages.at(-1).content,question);
+    assert.equal(h.requests[2].messages.at(-1).tool_call_id,'task1');
+    assert(!h.requests[2].messages.some(m=>m.content?.includes(question)));
+    assert.deepEqual(h.requests[2].tools,[]);
+    assert.equal(h.calls.length,1);
+    assert.deepEqual(wordsOf(h),['好，我去查。','八。',taskReply.spokenSummary]);
+  });
+}
 
-test('a cancelled or timed-out harness operation stops the HTTP stream and leaves the next caller alone', {timeout: 4000}, async () => {
-  for (const mode of ['caller', 'timeout']) {
-    const started = Promise.withResolvers();
-    const controller = new AbortController();
-    let pending, attempts = 0;
-    const chat = createUltraChat({apiKey: 'unit', timeoutMs: mode === 'timeout' ? 100 : 1800, fetchImpl: async (_, init) => {
-      if (++attempts > 1) return frameResponse([{content:'听到了。'}]);
-      pending = init.signal;
-      started.resolve();
-      return new Promise((_, reject) => pending.addEventListener('abort', () => reject(pending.reason), {once:true}));
-    }});
-    const messages = [{role:'user',content:'一个问题'}];
-    const first = Array.fromAsync(chat({messages, signal:controller.signal}));
-    await started.promise;
-    const second = Array.fromAsync(chat({messages}));
-    if (mode === 'caller') controller.abort();
-    await assert.rejects(first, {name:mode === 'caller' ? 'AbortError' : 'TimeoutError'});
-    assert.ok(pending.aborted);
-    assert.deepEqual(await second, [{type:'text', text:'听到了。'}]);
-    assert.equal(attempts, 2);
+test('owner iPhone selects standard on the same Nexus subscription and retains Low effort',async()=>{
+  const bodies=[];
+  for(const standard of [false,true]){
+    const route=await ultraChatFromNexus({standard,load:()=>managedNexus(async(url,init)=>{
+      assert.equal(url,'https://api.fireworks.ai/inference/v1/chat/completions');
+      bodies.push(JSON.parse(init.body));
+      return new Response('data: [DONE]\n\n');
+    })});
+    for await(const _ of route.chat({messages:[]})){}
   }
+  const [fast,standard]=bodies;
+  assert.equal(fast.model,'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast');
+  assert.deepEqual(standard,{...fast,model:'deepseek-v4p1-flash-1214'});
+  assert.equal(standard.reasoning_effort,'low');
+  assert.equal(standard.provider,undefined);
 });
 
-test('the harness fails closed on malformed tools, suppresses raw diagnostics and never retries a provider failure', async t => {
-  const logged = [];
-  for (const method of ['log','error','warn','debug','info']) t.mock.method(console, method, (...args) => logged.push(args));
-  const bad = 'private-unparseable';
-  let attempts = 0;
-  const ask = fetchImpl => Array.fromAsync(createUltraChat({apiKey:'unit',fetchImpl})({
-    messages:[{role:'user',content:'一个问题'}],tools:chatTools([SEARCH]),
-  }));
-  await assert.rejects(ask(async () => {
-    attempts++;
-    return Response.json({error:{message:bad}},{status:503});
-  }), {message:'Ultra HTTP 503'});
-  assert.equal(attempts,1);
-  for (const args of ['{' + bad,'[1]']) {
-    const items = await ask(async () => frameResponse([{tool_calls:[{id:'rejected', index:0, type:'function',
-      function:{name:'web_search', arguments:args}}]}], 'tool_calls'));
-    assert.ok(!items.some(item => item.type === 'tools'));
-  }
-  assert.ok(!JSON.stringify(logged).includes(bad));
-});
-
-test('the SDK refuses unknown names, including a complete offered name followed by another fragment', async () => {
-  for (const parts of [['unavailable'], ['web_'], ['web_search', '_private']]) {
-    const invoked = [], messages = [{role:'user',content:'试一下'}];
-    const chat = createUltraChat({apiKey:'offline', fetchImpl:async () => frameResponse(parts.map((name,i) => ({
-      tool_calls:[{index:0, ...(i === 0 && {id:'denied',type:'function'}), function:{name,arguments:i === 0 ? '{}' : ''}}],
-    })), 'tool_calls')});
-    const items = await Array.fromAsync(chat({messages,tools:chatTools([SEARCH], call => invoked.push(call))}));
-    const denied = items.find(item => item.type === 'tools');
-    assert.equal(denied.calls[0].function.name, parts.join(''));
-    const {promise, resolve} = Promise.withResolvers();
-    denied.confirm(receipts => { resolve(receipts); return false; });
-    const [receipt] = await promise;
-    assert.equal(receipt.tool_call_id, 'denied');
-    assert.deepEqual(JSON.parse(receipt.content), {ok:false,reason:'not-available'});
-    assert.deepEqual(invoked, []);
-  }
-});
-
-test('Ultra uses the call transport for both model and speech, without sharing it with the next call', async () => {
-  const dispatcher = {}, model = [], audio = [];
-  const chat = createUltraChat({apiKey:'offline', fetchImpl:async (_, init) => {
-    model.push(init.dispatcher);
-    return frameResponse([{content:'好。'}]);
-  }});
-  const speak = createUltraSpeech({apiKey:'fixture', fetchImpl:async (_, init) => {
-    audio.push(init.dispatcher);
-    return new Response('{}');
-  }});
-  for (const transport of [dispatcher, undefined]) {
-    await Array.fromAsync(chat({messages:[{role:'user',content:'你好'}], dispatcher:transport}));
-    await speak('好。', {speaker:'unit', onPcm() {}, dispatcher:transport});
-  }
-  for (const seen of [model, audio]) {
-    assert.equal(seen.length, 2);
-    assert.equal(seen[0], dispatcher);
-    assert.equal(seen[1], undefined);
-  }
-});
-
-test('an isolated picture label never causes the model directions to be read out', () => {
-  const split = createHintSplitter();
-  const feed = '这是第一级。〔画面提示〕 model：完整火箭。现在分开。〔model：拉远镜头〕看这里。〔画面提示〕draw：轨迹';
-  const spoken = [...feed].map(ch => split.push(ch).speech).join('');
-  assert.equal(spoken, '这是第一级。现在分开。看这里。');
-  assert.deepEqual(split.flush().map(({show}) => show), ['model：完整火箭。','model：拉远镜头','draw：轨迹']);
-});
-
-test('Ultra streams the first PCM sample before EOF and carries split samples across TTS frames', async () => {
-  const {createUltraSpeech} = await import('./ultra-voice-provider.mjs');
-  const first = Promise.withResolvers(), chunks = [];
-  let body;
-  const synth = createUltraSpeech({apiKey:'k', fetchImpl:async (_,init)=>{
-    const req = JSON.parse(init.body);
-    assert.equal(req.user.uid,'v-voice-ultra');
-    assert.equal(req.req_params.audio_params.sample_rate,24000);
-    return new Response(new ReadableStream({start(stream){body=stream;}}));
-  }});
-  const task = synth('第一步。',{speaker:'test',onPcm:pcm=>{chunks.push([...pcm]);first.resolve();}});
-  const frame = data => JSON.stringify({code:0,data:Buffer.from(data).toString('base64')});
-  const opening = Buffer.from(frame([1,2,3])+'\n');
-  body.enqueue(opening.subarray(0,5)); body.enqueue(opening.subarray(5));
-  await first.promise;
-  assert.deepEqual(chunks,[[1,2]]);
-  body.enqueue(Buffer.from(frame([4,5,6])));
-  body.close(); await task;
-  assert.deepEqual(chunks,[[1,2],[3,4,5,6]]);
-});
-
-test('the harness forwards individual deltas before the provider closes a sentence or a stream', async () => {
-  const sent = Promise.withResolvers(), first = Promise.withResolvers();
-  let stream;
-  const frame = content => Buffer.from('data: ' + JSON.stringify({choices:[{delta:{content}}]}) + '\n\n');
-  const chat = createUltraChat({apiKey:'unit',fetchImpl:async () => new Response(new ReadableStream({
-    start(s) { stream=s; s.enqueue(frame('第一段。')); sent.resolve(); },
-  }), {headers:{'content-type':'text/event-stream'}})});
-  const reading = (async () => {
-    const text=[];
-    for await (const event of chat({messages:[{role:'user',content:'你好'}]})) {
-      if (event.type === 'text') { text.push(event.text); first.resolve(event.text); }
-    }
-    return text;
-  })();
-  await sent.promise;
-  // Send the next delta on the next event-loop turn. A 100 ms coalescing
-  // buffer would return both at EOF and the first text would be wrong.
-  await new Promise(resolve=>setImmediate(resolve));
-  stream.enqueue(frame('第二段。'));
-  stream.enqueue(Buffer.from('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
-  stream.close();
-  assert.deepEqual(await reading, ['第一段。','第二段。']);
-  assert.equal(await first.promise,'第一段。');
-});
-
-// Assertions below exercise the real harness, mocking only HTTP and speaker I/O.
-const functionCall = (id, query, index = 0) => ({id, index, type:'function',
-  function:{name:SEARCH.name, arguments:JSON.stringify({query})}});
-
-test('one harness operation runs parallel search, a dependent search, then one spoken answer', async t => {
-  const wire = [], dispatched = [];
-  let operations = 0;
-  const chat = createUltraChat({apiKey:'offline', fetchImpl:async (_, init) => {
-    const request = JSON.parse(init.body);
-    wire.push(request);
-    if (wire.length === 1) return frameResponse([{content:'好，我查查。'}, {tool_calls:[functionCall('x','甲'),functionCall('y','乙',1)]}], 'tool_calls');
-    if (wire.length === 2) return frameResponse([{tool_calls:[functionCall('z','丙')]}], 'tool_calls');
-    return frameResponse([{content:'三项都查完了。'}]);
-  }});
-  const h = harness({tools:[SEARCH],options:{chat:args => { operations++; return chat(args); }}});
-  t.after(() => h.bridge.close());
-  h.bridge.request.onToolCall = ({callId}) => {
-    dispatched.push(callId);
-    if (callId === 'y') {
-      h.bridge.submitToolResult('y', {result:'乙'});
-      h.bridge.submitToolResult('x', {result:'甲'});
-    }
-    if (callId === 'z') h.bridge.submitToolResult('z', {result:'丙'});
-  };
-  await h.bridge.connect();
-  h.say('对比三项数据');
+test('agent holds an unrelated report while another voice continues across the end of playback',async t=>{
+  const h=harness({tools:[DELEGATE],options:{agentFloor:true,floorAnswer:()=>false},
+    replies:[accepted,[{type:'text',text:'八。'}],[{type:'text',text:taskReply.spokenSummary}]]});
+  const b=h.bridge;
+  t.after(()=>b.close());
+  await b.connect();
+  h.say('请核对评审记录');await settle();
+  b.beginBackgroundTool('task1','核对评审记录');
+  b.playbackState(true);
+  b.completeBackgroundTool('task1',taskReply,{whole:true});
+  b.partial('三加');
+  b.input.competing=true;
+  b.room={changed:()=>true,reset(){},close(){}};
+  b.playbackState(false);
   await settle();
-  assert.equal(operations, 1);
-  assert.deepEqual(dispatched,['x','y','z']);
-  assert.deepEqual(wire.map(w => w.messages.filter(m => m.role === 'tool').map(m => m.tool_call_id)), [[],['x','y'],['x','y','z']]);
-  assert.deepEqual(wordsOf(h),['好，我查查。','三项都查完了。']);
-  assert.ok(!JSON.stringify(wire).includes('receipts'));
-  assert.equal(h.bridge.toolsOut(),false);
-});
-
-test('model budget leaves a last answer and a fresh caller gets a fresh budget', async t => {
-  const wire = [];
-  const chat = createUltraChat({apiKey:'offline', fetchImpl:async (_, init) => {
-    wire.push(JSON.parse(init.body));
-    return wire.length < 8 ? frameResponse([{tool_calls:[functionCall('x'+wire.length,'独立资料'+wire.length)]}], 'tool_calls')
-      : frameResponse([{content:wire.length === 8 ? '先说已经确认的。' : '我还在。'}]);
-  }});
-  const h = harness({tools:[SEARCH],options:{chat}});
-  t.after(() => h.bridge.close());
-  h.bridge.request.onToolCall = ({callId}) => h.bridge.submitToolResult(callId,{result:callId});
-  await h.bridge.connect();
-  h.say('需要好多步的事');
+  b.room=null;
+  assert.equal(h.requests.length,1);
+  b.utteranceEnded('三加五呢？');
   await settle();
-  assert.equal(wire.length,8);
-  assert.equal(wire[7].tools,undefined);
-  assert.equal(wire[7].messages.filter(m => m.role === 'tool').length,7);
-  h.say('还在吗');
-  await settle();
-  assert.equal(wire.length,9);
-  assert.equal(wire[8].tools.length,1);
-  assert.deepEqual(wordsOf(h),['先说已经确认的。','我还在。']);
-});
-
-test('a preempted draft does not even start its HTTP request; no side effect escapes', async t => {
-  const wire = [];
-  const chat = createUltraChat({apiKey:'offline', fetchImpl:async (_, init) => {
-    wire.push(JSON.parse(init.body));
-    return frameResponse([{content:'听清了。'}]);
-  }});
-  const h = harness({tools:[SEARCH],options:{chat}});
-  t.after(() => h.bridge.close());
-  await h.bridge.connect();
-  h.say('查一下周四');
-  h.say('改成周五');
-  await settle();
-  assert.equal(wire.length,1);
-  assert.match(wire[0].messages.at(-1).content,/周四.*周五/u);
-  assert.deepEqual(h.calls,[]);
-  assert.deepEqual(wordsOf(h),['听清了。']);
-});
-
-test('a slow tool survives the model deadline; the next model step has a new timeout', async t => {
-  const wire = [];
-  const chat = createUltraChat({apiKey:'offline', timeoutMs:120, fetchImpl:async (_, init) => {
-    wire.push(JSON.parse(init.body));
-    return wire.length === 1 ? frameResponse([{tool_calls:[functionCall('slow','慢查询')]}], 'tool_calls')
-      : frameResponse([{content:'查询结束。'}]);
-  }});
-  const h = harness({tools:[SEARCH],options:{chat}});
-  t.after(() => h.bridge.close());
-  await h.bridge.connect();
-  h.say('慢一点的查询');
-  await tick(180);
+  assert.deepEqual(wordsOf(h),['好，我去查。','八。',taskReply.spokenSummary]);
   assert.equal(h.calls.length,1);
-  h.bridge.submitToolResult('slow',{result:'查到了'});
-  await settle();
-  assert.equal(wire.length,2);
-  assert.equal(wire[1].messages.at(-1).tool_call_id,'slow');
-  assert.deepEqual(wordsOf(h),['查询结束。']);
 });
 
-test('a closed call and an abandoned correction never start a new step from late tool results', async t => {
-  const wire = [];
-  const chat = createUltraChat({apiKey:'offline', fetchImpl:async (_, init) => {
-    wire.push(JSON.parse(init.body));
-    return frameResponse([{tool_calls:[functionCall('q','查询')]}], 'tool_calls');
-  }});
-  const h = harness({tools:[SEARCH],options:{chat}});
-  t.after(() => h.bridge.close());
-  await h.bridge.connect();
-  h.say('查个资料');
+test('a provisional speaker change cannot publish a draft over the same caller finishing a question',async t=>{
+  const h=harness({options:{agentFloor:true,floorAnswer:()=>false},
+    replies:[[{wait:6},{type:'text',text:'这是一座城市。'}],[{type:'text',text:'这里的人通常骑车。'}]]});
+  const b=h.bridge;
+  t.after(()=>b.close());
+  await b.connect();
+  b.utteranceEnded('说说这座城');
+  b.room={competing:()=>true,close(){}};
+  b.partial('这里的居民');
+  b.room=null;
   await settle();
-  assert.equal(h.calls.length,1);
-  h.say('我还有',{final:false});
-  h.bridge.submitToolResult('q',{result:'资料'});
-  await settle();
-  h.bridge.close();
-  await settle();
-  assert.equal(wire.length,1);
-  assert.equal(h.bridge.calls.size,0);
   assert.deepEqual(h.audio,[]);
+  b.utteranceEnded('这里的居民怎么通勤？');
+  await settle();
+  assert.equal(h.requests.at(-1).messages.at(-1).content,'说说这座城，这里的居民怎么通勤？');
+  assert.deepEqual(wordsOf(h),['这里的人通常骑车。']);
+});
+
+test('only the first confirmed foreground turn can leave a wholly declined opening out of the request',t=>{
+  for (const mode of ['opening','same voice','no rise','older voice','waiting','overlap','draft','mixed',
+    'changed','answered','played','lookup','tool','reset','provider','floor','closed']) {
+    const b=harness({options:{agentFloor:mode!=='floor',floorAnswer(){}}}).bridge;
+    const evidence={between(a,c){return {voicedMs:c-a,peakDb:a<10000||mode==='no rise'?-34:-19};}};
+    const room=b.room=observeRoom({speakerTurns:mode!=='provider',evidence,
+      tracker:{push(){},close(){},overlaps:(a,c)=>[{ms:c-a,segment:{id:'x',speakerId:'mix'}}]}});
+    t.after(()=>b.close());
+    b.asr={speakerTurns:true,close(){}};
+    b.history.push({role:'assistant',content:'早安。'});
+    const add=(start,end,person,text,playing=false)=>{
+      room.push(Buffer.alloc((end-start)*32));
+      room.hear({start,end,text,playing,final:true,utterance:{additions:{source:'livetranslate',speaker_id:person}}});
+      const turn=room.accepted('t'+start),m={role:'user',content:text};
+      b.history.push(m);
+      room.remember(m,turn);
+      return turn;
+    };
+    const a=add(0,5000,mode==='older voice'?3:1,'first');
+    if (mode==='answered') room.answered(a,'x');
+    else if(mode!=='waiting')room.aside(a);
+    if(mode==='mixed')a.mixed=[1,2];
+    if(mode==='changed')b.history.at(-1).content+=' changed';
+    if(mode==='played')b.history.push({role:'assistant',content:'yes'});
+    if(mode==='tool')b.history.push({role:'assistant',content:'',tool_calls:[{id:'q',type:'function',function:{name:'web_search',arguments:'{}'}}]},
+      {role:'tool',tool_call_id:'q',content:'value'});
+    const muted=add(5000,10000,1,'second');
+    room.aside(muted);
+    const front=add(10000,12500,mode==='same voice'?1:2,'bonjour',mode==='overlap');
+    if (mode==='reset')room.reset();
+    if (mode==='closed')room.close();
+    const initial=structuredClone(b.history);
+    const request=b.messagesWith(mode==='draft'?{role:'user',content:'next'}:null,mode==='lookup'?'lookup':undefined);
+    assert.deepEqual(b.history,initial,mode);
+    assert.ok(request.some(m=>m.content==='早安。'),mode);
+    const users=request.filter(m=>m.role==='user').map(m=>m.content);
+    assert.ok(users.some(x=>x.includes('bonjour')),mode);
+    assert.equal(users.some(x=>x.includes('first')),mode!=='opening',mode);
+    assert.equal(users.some(x=>x.includes('second')),mode!=='opening',mode);
+    if(mode==='tool')assert.ok(request.some(m=>m.role==='tool'&&m.content==='value'));
+    if(mode==='opening'){
+      assert.equal(users.length,1);
+      assert.match(users[0],/前景人声.*bonjour/);
+      room.answered(front,'play');
+      const later=b.messagesWith().filter(m=>m.role==='user');
+      assert.equal(later.length,3);
+      assert.match(later[0].content,/first/);
+      assert.match(later[1].content,/second/);
+    }
+  }
+});
+
+test('a late final in a busy room does not start another entire correction window', async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const b=Object.create(UltraVoiceBridge.prototype);
+  b.asr={contextualListening:true};
+  b.evidence={at:()=>5200};
+  b.room={multiple:()=>true,referenceSpeaking:()=>false};
+  const fresh=()=>({controller:new AbortController()});
+  let r=fresh();
+  const stale=b.nextRecognition(r,3200);
+  assert.equal(r.nextWords,undefined);
+  await stale;
+  r=fresh();
+  const middle=b.nextRecognition(r,4000);
+  t.mock.timers.tick(399);
+  assert.equal(typeof r.nextWords,'function');
+  t.mock.timers.tick(1);
+  assert.equal(r.nextWords,undefined);
+  await middle;
+  // A genuine reference continuing, a single voice and the old path
+  // retain the full correction opportunity, including across an epoch.
+  for(const reason of ['reference','single','disabled','invalid','absent']) {
+    b.asr.contextualListening=reason!=='disabled';
+    b.room.multiple=()=>reason!=='single';
+    b.room.referenceSpeaking=()=>reason==='reference';
+    r=fresh();
+    const p=b.nextRecognition(r,reason==='invalid'?6400:reason==='absent'?null:3200);
+    t.mock.timers.tick(1599);
+    assert.equal(typeof r.nextWords,'function',reason);
+    r.controller.abort();
+    assert.equal(r.nextWords,undefined);
+    await p;
+  }
+});
+
+test('a raw provider onset only warms a spare transport before the delayed first word',()=>{
+  const b=Object.create(UltraVoiceBridge.prototype),opens=[];
+  let pending=false;
+  const mic=x=>x-100;
+  b.ready=true; b.asrClock={mic}; b.finalEnd=240;
+  b.asr={contextualListening:true,append(){},pendingAfter(t,clock){
+    assert.equal(t,240);assert.equal(clock,mic);return pending;
+  }};
+  b.openSpeech={warm:e=>opens.push(e)};
+  const send=()=>b.sendAudio(Buffer.alloc(640));
+  send();
+  pending=true;
+  send();send();
+  assert.deepEqual(opens,[{speaking:true}]);
+  pending=false;send();
+  pending=true;send();
+  assert.equal(opens.length,2);
+  for(const reason of ['held','closed','input','disabled','speaking']){
+    pending=false;send();
+    b.held=reason==='held';b.closed=reason==='closed';
+    b.clientPlaying=reason==='speaking';
+    b.asr.contextualListening=reason!=='disabled';
+    b.input=reason==='input'?{}:null;
+    pending=true;send();
+    b.held=b.closed=b.clientPlaying=false;b.input=null;b.asr.contextualListening=true;
+  }
+  assert.equal(opens.length,2);
+  assert.equal(b.response,undefined);
+  assert.equal(b.floor,undefined);
+  // A probe failure is not a media failure and never retries every frame.
+  pending=false;send();
+  b.openSpeech.warm=()=>{opens.push(false);throw Error('unavailable')};
+  pending=true;send();send();
+  assert.equal(opens.length,3);
+});
+
+test('an isolated arrival is not talked over on a stale fast keep; a second keep or a final remains authoritative',async()=>{
+  // The first draft is all that the recognizer has emitted at 1520ms.
+  // Someone new can be speaking loudly without matching the last caller.
+  for (const mode of ['new','extended','other activity','floor ended','quiet read','old path','no device pause','prior in progress','no recent voice','late']) {
+    const resumed=[],answers=['K',mode==='extended'?'K':'R'];
+    let at=2230;
+    const b=Object.create(UltraVoiceBridge.prototype);
+    Object.assign(b,{history:[],input:{start:450,end:1520},clientPlaying:mode!=='floor ended',
+      asr:{contextualListening:mode!=='old path',speakerTurns:true,preserveMix:true},
+      chat:async function*(){yield {type:'text',text:answers.shift()};},now:()=>at,
+      request:{pausedOnDevice:()=>mode!=='no device pause',resumePlaying:id=>{resumed.push(id);return true;}},
+      room:{multiple:()=>true,backgroundTail:()=>mode==='other activity',referenceSpeaking:()=>false},
+      evidence:{at:()=>mode==='late'?7000:at,aboveAmbient:()=>true,
+        between:(lo,hi)=>{
+          const active=hi<=450 ? mode==='prior in progress' : mode!=='no recent voice'||lo<=500;
+          return {frames:Math.floor((hi-lo)/20),voice:active,voicedMs:active?200:0,peakDb:active?-18:-63};
+        }}});
+    const x=b.beginOverlap({responseId:'line',said:'Some background',ahead:'More follows'});
+    await x.observe('One idea',mode==='quiet read');
+    const wait=['new','extended','old path'].includes(mode);
+    assert.deepEqual(resumed,wait?[]:['line'],mode);
+    if (!wait) continue;
+    x.retryKeep();
+    assert.deepEqual(resumed,[],mode);
+    if (mode==='extended') {
+      at+=360;
+      await x.observe('One idea is to return');
+      assert.deepEqual(resumed,['line']);
+    } else {
+      x.close('Can I ask something else?');
+      assert.equal(await x.decide('Can I ask something else?',new AbortController().signal),'reply');
+      assert.deepEqual(resumed,[]);
+    }
+  }
+});
+
+test('a fast keep for a bed cannot restart over a new voice straddling this cursor',async()=>{
+  for (const mode of ['arrival','second keep','earlier line','stale','flat','impulse','went quiet',
+    'no cursor','already playing','closed','old path','final','took floor']) {
+    const calls=[];
+    let at=5200;
+    const b=Object.create(UltraVoiceBridge.prototype);
+    Object.assign(b,{enableAgentFloor:true,history:[],clientPlaying:true,playbackWaiters:new Set(),flushResult(){},
+      input:{start:3210,end:5140},asr:{contextualListening:true,speakerTurns:true,preserveMix:mode!=='old path'},
+      chat:async function*(){yield {type:'text',text:'K'};},now:()=>at,
+      request:{pausedOnDevice:()=>mode!=='already playing',resumePlaying:id=>{calls.push(id);return true;}},
+      room:{multiple:()=>true,backgroundTail:()=>true,referenceSpeaking:()=>false},
+      evidence:{at:()=>at,aboveAmbient:()=>true,between(a,z){
+        const quiet=mode==='went quiet' && a>=5220;
+        const strong=a>=4740 && mode!=='flat' && (mode!=='impulse'||a<4840);
+        return {frames:Math.floor((z-a)/20),voice:!quiet,voicedMs:quiet?0:z-a,peakDb:quiet?-70:strong?-14:-30};
+      }}});
+    if(mode!=='no cursor') b.playbackCursor(mode==='earlier line'?'old':'line',true,520);
+    if(mode==='closed') b.playbackCursor('line',false,520);
+    if(mode==='took floor') { b.playbackState(false);b.clientPlaying=true; }
+    // A pending ASR input retires a courtesy probe, not the cursor.
+    if (b.courtesy) b.checkCourtesy();
+    at+=mode==='stale'?1800:600;
+    const x=b.beginOverlap({responseId:'line',said:'A garden',ahead:'There is a stream.'});
+    await x.observe('The forecast',mode==='final');
+    const pending=['arrival','second keep'].includes(mode);
+    assert.deepEqual(calls,pending?[]:['line'],mode);
+    x.retryKeep();
+    assert.deepEqual(calls,pending?[]:['line'],mode);
+    if(mode==='second keep') {
+      await x.observe('The forecast is out');
+      assert.deepEqual(calls,['line']);
+    }
+    if(mode==='arrival') {
+      x.close('The forecast');
+      assert.equal(await x.decide('The forecast',new AbortController().signal),'keep');
+    }
+  }
+});
+
+test('a late first draft covering an independent paused voice waits for a full read, not a stale pause',async()=>{
+  for (const mode of ['bed','quiet start','second read','later stress','short vowel','scattered','one click','quiet review','no longer paused','wrong line',
+    'flat bed','no intervening speech','too early','expired','stale end','ongoing bed','disabled']) {
+    const calls=[], s=5200;
+    let at=s;
+    const b=Object.create(UltraVoiceBridge.prototype);
+    Object.assign(b,{enableAgentFloor:true,history:[],clientPlaying:true,playbackWaiters:new Set(),flushResult(){},
+      input:{start:3100,end:s+(mode==='too early'?-80:mode==='expired'?4000:2600)},
+      asr:{contextualListening:true,speakerTurns:true,preserveMix:mode!=='disabled'},
+      chat:async function*(){yield {type:'text',text:'K'};},now:()=>at,
+      request:{pausedOnDevice:()=>mode!=='no longer paused',resumePlaying:id=>{calls.push(id);return true;}},
+      room:{multiple:()=>true,backgroundTail:()=>true,referenceSpeaking:()=>false},
+      evidence:{at:()=>at,aboveAmbient:()=>true,between(a,z){
+        const rest=mode==='quiet start' && z<=s-340;
+        const quiet=rest || (mode==='no intervening speech' && a>=s+900);
+        const strong=a>=s-340 && mode!=='flat bed' && (mode==='ongoing bed'||a<s+2600);
+        const later=mode==='later stress'||mode==='one click';
+        const stressed=a<s+(mode==='one click'?960:1120) && z>s+880;
+        const peakDb=quiet?-70:!later?(strong?-14:-29):
+          stressed?-13:strong?-20:a>=s+2600?-24:-29;
+        if ((mode==='short vowel'||mode==='scattered') && a===s+2000 && z===s+2600)
+          return {frames:30,voice:mode==='short vowel',voicedMs:120,runMs:mode==='short vowel'?80:20,peakDb};
+        return {frames:Math.floor((z-a)/20),voice:!quiet,voicedMs:quiet?0:z-a,peakDb};
+      }}});
+    b.playbackCursor(mode==='wrong line'?'old':'line',true,520);
+    if(b.courtesy) b.checkCourtesy();
+    at+=mode==='expired'||mode==='stale end'?4600:3200;
+    const x=b.beginOverlap({responseId:'line',said:'A garden',ahead:'There is a stream.'});
+    await x.observe('The forecast',mode==='quiet review');
+    const wait=['bed','quiet start','second read','later stress','short vowel'].includes(mode);
+    assert.deepEqual(calls,wait?[]:['line'],mode);
+    x.retryKeep();
+    assert.deepEqual(calls,wait?[]:['line'],mode);
+    if(mode==='second read'){
+      await x.observe('The forecast continues');
+      assert.deepEqual(calls,['line']);
+    } else if(wait) {
+      x.close('The forecast');
+      assert.equal(await x.decide('The forecast',new AbortController().signal),'keep');
+    }
+  }
+});
+
+test('a late verdict predating an independent paused arrival leaves a bounded chance for the pending words',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const scenario of ['partial','expiry','abort','same bed','before only','no item','played','earlier','covered','stale','not a keep','disabled']) {
+    const start=5600, at=start+(scenario==='stale'?4800:3000);
+    const b=Object.create(UltraVoiceBridge.prototype);
+    Object.assign(b,{
+      enableAgentFloor:true,clientPlaying:true,
+      asr:{contextualListening:true,speakerTurns:true,preserveMix:scenario!=='disabled',
+        pendingAfter:()=>scenario!=='no item'},
+      room:{multiple:()=>true,referenceSpeaking:()=>false},
+      request:{pausedOnDevice:()=>scenario!=='played'},
+      pauseCursor:{id:scenario==='earlier'?'other':'line',start},
+      evidence:{at:()=>at,between(a,z){
+        const strong=scenario!=='same bed' && a>=start-240 && z<=start+(scenario==='before only'?0:800);
+        return {voice:true,voicedMs:z-a,peakDb:strong?-15:-29};
+      }},
+    });
+    const r={controller:new AbortController()};
+    const p=b.nextRecognition(r,scenario==='covered'?start+500:start-240,scenario==='not a keep'?undefined:'line');
+    if(['partial','expiry','abort'].includes(scenario)) {
+      assert.equal(typeof r.nextWords,'function',scenario);
+      if(scenario==='partial')r.nextWords();
+      if(scenario==='abort')r.controller.abort();
+      if(scenario==='expiry')t.mock.timers.tick(1600);
+    }
+    assert.equal(r.nextWords,undefined,scenario);
+    await p;
+  }
+});
+
+const lookupWithVoice = (id, voice) => ({id, name:'web_search', arguments:JSON.stringify({voice,query:id})});
+const finalSpeech = h => h.transcripts.filter(t => t.role === 'assistant' && t.final).map(t => t.text);
+
+test('parallel actions share one voice; action schema, dispatch and history stay native', async () => {
+  const h = harness({replies:[[{type:'tools',calls:[lookupWithVoice('a','我看看。'),lookupWithVoice('b','重复。')]}]]});
+  await h.bridge.connect();
+  h.say('查两地的天气');
+  await settle();
+  assert.deepEqual(h.calls.map(c => c.args), [{query:'a'},{query:'b'}]);
+  assert.equal(SEARCH.parameters.properties.voice, undefined);
+  assert.ok(h.requests[0].tools[0].function.parameters.required.includes('voice'));
+  assert.deepEqual(finalSpeech(h), ['我看看。']);
+  const message = h.bridge.history.find(m => m.tool_calls);
+  assert.deepEqual(message.tool_calls.map(c => JSON.parse(c.function.arguments)), [{query:'a'},{query:'b'}]);
+  h.bridge.close();
+});
+
+test('last receipt wins over an unsent preface, never leaves phantom text', async () => {
+  const h = harness({ttsMs:90,replies:[[{type:'tools',calls:[lookupWithVoice('a','我看看。'),lookupWithVoice('b','')]}],
+    [{type:'text',text:'都晴。'}]]});
+  await h.bridge.connect();
+  h.say('查两地的天气');
+  await settle();
+  h.bridge.submitToolResult('a',{result:'晴'});
+  assert.equal(h.requests.length,1);
+  assert.equal(h.bridge.history.find(m=>m.tool_calls).content,'我看看。');
+  h.bridge.submitToolResult('b',{result:'晴'});
+  await tick(130);
+  assert.deepEqual(finalSpeech(h),['都晴。']);
+  assert.equal(h.requests[1].messages.find(m=>m.tool_calls).content,'');
+  h.bridge.close();
+});
+
+test('no duplicate preface after ordinary speech or on subsequent search', async () => {
+  const h = harness({replies:[[{type:'text',text:'我查一下。'},{type:'tools',calls:[lookupWithVoice('a','重复。')]}],
+    [{type:'tools',calls:[lookupWithVoice('b','再查。')]}]]});
+  await h.bridge.connect();
+  h.say('查天气');
+  await settle();
+  h.bridge.submitToolResult('a',{error:'retry'});
+  await settle();
+  assert.deepEqual(finalSpeech(h),['我查一下。']);
+  assert.equal(h.calls.length,2);
+  h.bridge.close();
+});
+
+test('silent and cancelled actions produce no leaked reply', async () => {
+  for (const voice of ['', '我来看看。']) {
+    const h = harness({ttsMs:90,replies:[[{type:'tools',calls:[lookupWithVoice('x',voice)]}]]});
+    await h.bridge.connect();
+    h.say('查天气');
+    await settle();
+    h.bridge.submitToolResult('x',{cancelled:true});
+    await tick(110);
+    assert.deepEqual(finalSpeech(h),[]);
+    assert.equal(h.audio.length,0);
+    assert.equal(h.requests.length,1);
+    h.bridge.close();
+  }
+});
+
+test('voice as a native tool parameter is not a preface', async () => {
+  const h = harness({tools:[{name:'set_voice',parameters:{type:'object',properties:{voice:{type:'string'}}}}],
+    replies:[[{type:'tools',calls:[{id:'x',name:'set_voice',arguments:'{"voice":"alto"}'}]}]]});
+  await h.bridge.connect();
+  h.say('换音色');
+  await settle();
+  assert.deepEqual(h.calls[0].args,{voice:'alto'});
+  assert.equal(h.audio.length,0);
+  h.bridge.close();
+});
+
+test('a receipt between two opening audio packets preserves both before the answer', async t => {
+  const release = Promise.withResolvers();
+  const h = harness({replies:[
+    [{type:'tools',calls:[lookupWithVoice('a','我查一下。')]}],
+    [{type:'text',text:'晴天。'}],
+  ],options:{async speak(text,{onPcm,signal}) {
+    if (text==='我查一下。') {
+      onPcm(Buffer.alloc(4800,1));
+      await release.promise;
+      if (!signal.aborted) onPcm(Buffer.alloc(4800,2));
+    } else onPcm(Buffer.alloc(4800,3));
+  }}});
+  t.after(()=>{release.resolve();h.bridge.close();});
+  await h.bridge.connect();
+  h.say('查天气');
+  await settle();
+  assert.equal(h.calls.length,1);
+  assert.deepEqual(h.audio.map(x=>x.pcm[0]),[1]);
+  h.bridge.submitToolResult('a',{result:'晴'});
+  await settle();
+  release.resolve();
+  await settle();
+  assert.deepEqual(h.audio.map(x=>x.pcm[0]),[1,2,3]);
+  assert.deepEqual(finalSpeech(h),['我查一下。','晴天。']);
+});
+
+test('playback hints: only a current voiced, non-echo, unequivocal decision can affect its own reply',async()=>{
+  for(const mode of ['L','K','U','malformed','retired','revised','echo','ambiguous','unvoiced','cancelled','disabled','old']){
+    const b=Object.create(UltraVoiceBridge.prototype), gate=Promise.withResolvers(), held=[], probes=[];
+    let id='r1';
+    Object.assign(b,{enableAgentFloor:true,clientPlaying:true,history:[],finalEnd:0,playingSince:10,
+      asrClock:{mic:t=>t},now:Date.now,evidence:{at:()=>2400,between:()=>({voice:mode!=='unvoiced'})},
+      request:{agentYield:mode!=='disabled',isPlaybackEcho:()=>mode==='echo',
+        spokenSoFar:()=>({responseId:id,said:'A',ahead:'B'}),
+        previewYield:target=>target===id && held.push(target)},
+      chat:async function*(req){
+        const index=probes.push(req);await gate.promise;
+        yield {type:'text',text:index>1?'K':['K','U'].includes(mode)?mode:'L'};
+        if(mode==='malformed')yield {type:'text',text:' and more'};
+        if(mode==='ambiguous')yield {type:'tools',calls:[]};
+      }});
+    b.playbackDraft('hold on',500,mode==='old'?850:1900);
+    if(mode==='retired')id='r2';
+    if(mode==='cancelled')b.cancelRead();
+    if(mode==='revised'){b.playbackDraft('keep going',500,2050);assert.equal(probes.length,2);}
+    gate.resolve();await tick();
+    for(const p of probes){assert.deepEqual(p.tools,[]);assert.equal(p.disposition,true);}
+    if(['disabled','old','echo','unvoiced'].includes(mode))assert.equal(probes.length,0,mode);
+    assert.deepEqual(held,mode==='L'?['r1']:[],mode);
+    assert.deepEqual(b.history,[]);
+  }
 });

@@ -1,0 +1,33 @@
+{
+  "version": "voice-portrait.20261228.1",
+  "verifiedAt": "2026-12-28T23:47:27+08:00",
+  "sourceCommit": "86185ba97a0d60904590d765f56731e45e27831e",
+  "mergePRs": [
+    500
+  ],
+  "previousRunningCommit": "a5bd91dd051f84590d1a65394d131d68d3fe613d",
+  "filesSha256": "37e1a7e7da2ced04884383a73e5915c2bbfa676063f9e398e05c0d683468661b",
+  "iosShellRevision": "5352d14c4f4ab81c65a0cd7a8c6a2097ac8cda04f9aee2e9adeebe3f648f3c7c",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Mon 2026-12-28 23:46:26 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Mon 2026-12-28 23:46:35 CST"
+    }
+  },
+  "validation": [
+    "双节点版本、文件摘要、页面修订一致，入站已恢复。网页运行文件与产物逐个匹配，Gateway 未重启。",
+    "正式 HTTPS 手机和桌面视口打开、关闭更新日志，各核对十项资源，含实际加载的网页包及 iOS 壳。",
+    "从公网取回的界面在隔离 Chrome 中回放摄像头、麦克风及快门事件，Ultra/GPT Live 1.2 界面各显示一次，画面继续更新、麦克风未静音。正式包另用模拟依赖验证原帧、重连、清除、快门、附件和脱敏回执，共 18 项。",
+    "上线前，Ultra 网页候选通过真实服务和公开测试相机实拨，新拍触发一次，续改不触发。独立复审后补齐跨轮识别、关闭共享和普通附件保护。"
+  ],
+  "notVerified": [
+    "生产环境未使用个人账号发起付费合影通话；模拟事件不代表实拨。不含原生相机快门层、原生执行器或设备固件升级，未做全端真机测试。"
+  ]
+}

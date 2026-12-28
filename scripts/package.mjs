@@ -13,6 +13,7 @@ if(!Buffer.from(await buildTvStartup()).equals(await readFile(TV_STARTUP_BUNDLE)
 const commit=run('rev-parse','HEAD');
 const baseline=JSON.parse(await readFile(join(root,'docs/migration-baseline.json'),'utf8'));
 const names=[...new Set([...baseline.files.map(f=>f.path),...['v-voice-icon.svg','v-voice-icon-32.png','v-voice-apple-touch.png'].map(n=>'lab/gpt-live-h5/assets/'+n),...AVATAR_FILES.map(n=>'lab/gpt-live-h5/assets/'+n),'plugins/v-voice-gpt-live/package.json','plugins/v-voice-gpt-live/index.mjs','plugins/v-voice-gpt-live/provider.mjs','plugins/v-voice-gpt-live/delivery.mjs','plugins/v-voice-gpt-live/openclaw.plugin.json','lib/voice-task-control.mjs','plugins/v-voice-gpt-live/task-control.mjs','lib/gateway-client.mjs','lib/conversation-entries.mjs','lab/gpt-live-h5/call-control.mjs','lab/speaker-native/client.mjs','lab/gpt-live-h5/capability-policy.mjs','lab/gpt-live-h5/instructions.mjs','lab/gpt-live-h5/media-references.mjs','lab/gpt-live-h5/content-view.mjs','lab/gpt-live-h5/entry-startup.mjs','lab/gpt-live-h5/changelog.mjs','lab/gpt-live-h5/ui-bundle.mjs','lab/gpt-live-h5/call-view.mjs','lab/gpt-live-h5/screen-wake-lock.mjs','lab/gpt-live-h5/avatar-approved-reactions.mjs','lab/realtime-direct-tools/conversation-context.mjs','lab/realtime-direct-tools/lark-readonly.mjs','lab/realtime-direct-tools/task-delivery.mjs','lab/gpt-live-h5/listening.mjs','lab/gpt-live-h5/comparison.html','lab/gpt-live-h5/comparison.mjs','lab/gpt-live-h5/comparison.css','package.json','package-lock.json'])];
+names.push(...['worker','tools','from-env','turns','group'].map(n=>'lib/iphone/'+n+'.mjs'));
 names.push('lib/voice-operation-policy.mjs','lib/release-control.mjs','plugins/v-voice-gpt-live/tasks.mjs','plugins/v-voice-gpt-live/auth.mjs',
  ...['production.mjs','diagnostics.mjs','stream-service.mjs','service.mjs','online-speaker.mjs','embedding-worker.py','requirements-stream.txt','decision.mjs'].map(n=>'lab/speaker-native/'+n),
  ...['volc-asr.mjs','utterances.mjs','tts.mjs'].map(n=>'lab/volc-speaker/'+n),
@@ -23,16 +24,21 @@ if(existsSync(join(root,'lab/realtime-direct-tools/assets/tool-progress-provenan
 names.push('lab/realtime-direct-tools/device-location.mjs','lab/realtime-direct-tools/lookup-recovery.mjs','lab/realtime-direct-tools/native-runtime.mjs','lab/realtime-direct-tools/task-progress.mjs','lab/realtime-direct-tools/search-result.mjs');
 names.push('lab/realtime-direct-tools/audio-delivery-metrics.mjs','lab/realtime-direct-tools/media-cli-policy.mjs','lab/realtime-direct-tools/media-cli.mjs','lab/realtime-direct-tools/media-accounts.mjs','lab/realtime-direct-tools/media-turn-recovery.mjs','lab/realtime-direct-tools/task-promise.mjs','lab/realtime-direct-tools/task-reply.mjs','lab/realtime-direct-tools/local-executions.mjs');
 names.push('lab/realtime-direct-tools/native-interrupt.mjs','lab/realtime-direct-tools/native-duplex-policy.mjs');
-names.push('lab/realtime-direct-tools/visual-subjects.mjs','lab/gpt-live-h5/model-choices.mjs');
+names.push('lib/voice-media-trace.mjs','lab/realtime-direct-tools/video-portrait.mjs','lab/realtime-direct-tools/photo-edit.mjs','lab/realtime-direct-tools/visual-subjects.mjs','lab/gpt-live-h5/model-choices.mjs');
 names.push('lab/gpt-live-h5/one-voice-policy.mjs','lab/gpt-live-h5/improv-player.mjs','lab/realtime-direct-tools/improv-live.mjs');
 names.push('lab/gpt-live-h5/ios-shell-release.json','lab/gpt-live-h5/app-bundle.mjs','lab/gpt-live-h5/entry-bootstrap.js');
 names.push('lab/realtime-direct-tools/tv-control-policy.mjs');
 names.push('lab/noise-storm-gate.mjs');
 names.push('lab/pstn-bridge/owner-tools.mjs','lab/pstn-bridge/owner-order.mjs','lab/pstn-bridge/order-stream.mjs','lab/pstn-bridge/dial-permit.mjs','lab/pstn-bridge/call-policy.mjs');
 names.push('lab/pstn-bridge/report-order.mjs','lab/pstn-bridge/after-call.mjs','lab/pstn-bridge/call-report.mjs');
-names.push('lab/pstn-bridge/phone-goal.mjs','lab/pstn-bridge/goal-voice.mjs','lab/pstn-bridge/reservation-goal.mjs','lab/pstn-bridge/reservation.mjs');
+names.push('lab/pstn-bridge/phone-goal.mjs','lab/pstn-bridge/goal-voice.mjs','lab/pstn-bridge/phone-transport.mjs','lab/pstn-bridge/reservation-goal.mjs','lab/pstn-bridge/reservation.mjs');
 // Whether a heard turn carried a voice at all (pitch), checked against the recognizer's words.
 names.push('lab/realtime-direct-tools/speech-evidence.mjs','lab/realtime-direct-tools/pcm-input.mjs');
+names.push(...['seed3-expression.mjs','seed3-ogg.mjs','seed3-speech.mjs'].map(n=>'lab/realtime-direct-tools/'+n));
+names.push('lab/realtime-direct-tools/ultra-room.mjs','lab/realtime-direct-tools/ultra-replay.mjs','lab/realtime-direct-tools/qwen-asr.mjs','lab/realtime-direct-tools/qwen-live-transcript.mjs','lab/realtime-direct-tools/qwen-live-session.mjs','lab/realtime-direct-tools/ultra-timing82.mjs');
+names.push('lab/realtime-direct-tools/speaker-activity.mjs','lab/realtime-direct-tools/speaker-activity.py');
+names.push('lab/gpt-live-h5/voice-probe.mjs','lab/gpt-live-h5/speech-evidence.mjs','lab/realtime-direct-tools/ultra-overlap.mjs');
+names.push('lab/realtime-direct-tools/speaker-ends.mjs','lab/realtime-direct-tools/speaker-ends.py');
 // While the camera is shared, a voice that sees has Ultra's call (camera-handover.mjs).
 names.push('lab/realtime-direct-tools/camera-handover.mjs');
 names.push('lab/gpt-live-h5/tv-host.mjs','lab/gpt-live-h5/tv-entry.bundle.mjs','lab/gpt-live-h5/tv-startup.bundle.mjs');
@@ -50,7 +56,7 @@ names.push('lab/gpt-live-h5/dial-connection.mjs');
 names.push('lib/terminal-context.mjs','lib/device-requests.mjs','lab/gpt-live-h5/device-location.mjs','scripts/device-call.mjs','skills/device-use/SKILL.md');
 names.push('lab/robot/robot-semantics.mjs');
 names.push('lab/realtime-direct-tools/idle-hangup.mjs');
-names.push(...['peer','provider','router','auth'].map(n=>`lab/realtime-direct-tools/gpt-live-${n}.mjs`));
+names.push(...['peer','provider','router','auth','video','api-video'].map(n=>`lab/realtime-direct-tools/gpt-live-${n}.mjs`));
 // What differs between voice models, asked by session.mjs and the GPT Live bridge (docs/model-capabilities.md).
 names.push('lab/realtime-direct-tools/capabilities.mjs','lab/realtime-direct-tools/seedrealtime-provider.mjs','lab/realtime-direct-tools/gemini-live-provider.mjs','lab/realtime-direct-tools/ultra-voice-provider.mjs');
 // What the caller types, said aloud for a model that answers speech only (typedInput).
@@ -69,8 +75,9 @@ names.push('lab/realtime-direct-tools/live-frame.mjs');
 // Which kind of camera frame a JPEG is (live, sharp, still the same), read by the server.
 names.push('lab/gpt-live-h5/frame-mark.mjs');
 names.push('lab/gpt-live-h5/upload-backpressure.mjs');
-names.push('lab/gpt-live-h5/camera-photo.mjs','lab/gpt-live-h5/assets/v-avatar.jpg','lab/gpt-live-h5/board-assets.mjs','lab/gpt-live-h5/board-assets-client.mjs','lab/gpt-live-h5/board-picture-size.mjs','lab/realtime-direct-tools/media-script.mjs','lab/realtime-direct-tools/material-check.mjs','lab/gpt-live-h5/board-scene.mjs','lab/gpt-live-h5/board-plot.mjs','lab/gpt-live-h5/board-director.mjs','lab/gpt-live-h5/board-client.mjs','lab/gpt-live-h5/board-sketch.mjs','lab/gpt-live-h5/board-photo.mjs','lab/gpt-live-h5/board-lesson.mjs','lab/gpt-live-h5/lite-backend.mjs','lab/gpt-live-h5/board-cue.mjs','lab/gpt-live-h5/board-clause.mjs','lab/gpt-live-h5/board-eye.mjs');
+names.push('lab/gpt-live-h5/board-album.mjs','lab/gpt-live-h5/camera-photo.mjs','lab/gpt-live-h5/assets/v-avatar.jpg','lab/gpt-live-h5/board-assets.mjs','lab/gpt-live-h5/board-assets-client.mjs','lab/gpt-live-h5/board-picture-size.mjs','lab/realtime-direct-tools/media-script.mjs','lab/realtime-direct-tools/material-check.mjs','lab/gpt-live-h5/board-scene.mjs','lab/gpt-live-h5/board-plot.mjs','lab/gpt-live-h5/board-director.mjs','lab/gpt-live-h5/board-client.mjs','lab/gpt-live-h5/board-sketch.mjs','lab/gpt-live-h5/board-photo.mjs','lab/gpt-live-h5/board-lesson.mjs','lab/gpt-live-h5/lite-backend.mjs','lab/gpt-live-h5/board-cue.mjs','lab/gpt-live-h5/board-clause.mjs','lab/gpt-live-h5/board-eye.mjs');
 // Places as an explanation (docs/places.md): the lookup, the tool's call, the writer and the cards' links.
+names.push('lab/gpt-live-h5/board-google-map.mjs','lab/gpt-live-h5/google-viewport.mjs');
 // The board's 3D model: its spec (imported by board-scene.mjs) and its renderer, built on its own and loaded only when a model is up.
 names.push('lab/gpt-live-h5/skills/visual-3d/SKILL.md','lab/gpt-live-h5/board-model.mjs','lab/gpt-live-h5/board-three.js');
 names.push('lab/realtime-direct-tools/places.mjs','lab/realtime-direct-tools/places-call.mjs','lab/realtime-direct-tools/place-lookup.mjs','lab/gpt-live-h5/board-places.mjs','lab/gpt-live-h5/place-links.mjs');
@@ -84,7 +91,7 @@ names.push('lab/gpt-live-h5/lesson-store.mjs','lab/gpt-live-h5/lesson-scene.mjs'
 // speaker-native/client.mjs, so its ./relay-audio.mjs is the gpt-live-h5 one.
 const urlAliases={'lab/gpt-live-h5/speaker-routing.mjs':'lab/speaker-native/client.mjs','lab/speaker-native/relay-audio.mjs':'lab/gpt-live-h5/relay-audio.mjs'};
 const sdk='lab/voice-ai.mjs';
-names.push(sdk, 'lab/realtime-direct-tools/voice-workspace.mjs','lab/realtime-direct-tools/workspace-worker.mjs');
+names.push(sdk, 'lab/realtime-direct-tools/voice-harness.mjs', 'lab/realtime-direct-tools/voice-workspace.mjs','lab/realtime-direct-tools/workspace-worker.mjs');
 const packaged=new Set(names),missing=[];
 for(const name of packaged){
  if(!/\.m?js$/u.test(name))continue;

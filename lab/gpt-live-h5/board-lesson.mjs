@@ -121,7 +121,7 @@ ${speaking}# 画面提示 show
 - 例子：「photo：猎鹰9号」「versus：电车/油车，加一行“补能”：家里慢充 / 三分钟加满，油车占优」「tiles：4 排每排 4 个方块，标“16 个”」「formula：4 × 4 = 16」「draw：坐标轴，横轴“年”、竖轴“钱”，画 1+0.1x（单利）和 1.1^x（复利）两条曲线」「timeline：加一项 1958，凸点定型」「flow：加节点 小火龙（配图），箭头 杰尼龟→小火龙 标“打得过”」「sticky：先看有没有充电桩」。
 - 先想清楚这件事的形状再挑图示，整页 3 到 6 个图示互相配合（种类要有变化），不要全是步骤和列表。讲增长有多快、一个量怎么随另一个量变（函数、走势、供需、分布）时，用 draw 画坐标轴和曲线，写出公式或几个数据点，比一行行算式更一眼看懂。同一个图示可以跨好几句一点点长出来（每句加一行、一个节点、一组方块）。
 - 画面只能往上加东西，已经出现的不会再变。所以不要写「把空格子涂上色」「把便签换成…」「盒子打开」这种改动；要表现变化，就并排再放一组（先一组 3×3，再一组 4×4），或者在式子后面接着写。
-- 提示里的名字、数字要和这一句讲稿里说的一样；讲稿没说的东西不要让画面出现。照片只给真能拍到的东西，一页最多两张。要配图的东西写它最具体的名字（型号、人名、地名、角色名：「特斯拉 Model 3」而不是「电车」），讲稿里也直接叫这个名字。
+- 提示里的名字、数字要和这一句讲稿里说的一样；讲稿没说的东西不要让画面出现。照片只给真能拍到的东西。按内容需要决定配图数量，可以不配，也可以连续配图，系统自动分页。要配图的东西写它最具体的名字（型号、人名、地名、角色名：「特斯拉 Model 3」而不是「电车」），讲稿里也直接叫这个名字。
 - 第一句就要有东西：给它配一张照片或第一个图示。最要紧的一两处写明「圈出」「打星」或「荧光笔标出某几个字」。
 - 讲得丰富：整页 3 到 6 个图示（最多 7 个），可以再加一张便签。`;
 
@@ -371,7 +371,8 @@ export function refineStreamOp(op, {said = '', trigger = ''} = {}) {
 }
 
 /** V's own answer as the sentences a picture can hang on. */
-const spokenSentences = said => (String(said ?? '').match(/[^。！？!?\n]+[。！？!?]*|[。！？!?]+/gu) ?? []).map(line => line.trim()).filter(Boolean).slice(0, 60);
+const SPOKEN_LINES = 60;
+const spokenSentences = said => (String(said ?? '').match(/[^。！？!?\n]+[。！？!?]*|[。！？!?]+/gu) ?? []).map(line => line.trim()).filter(Boolean).slice(0, SPOKEN_LINES);
 /**
  * Read an illustration of words V has already said: {ops, add} or null.
  * `taken` are the block ids on the page it may be added to.
@@ -402,6 +403,24 @@ export function parseIllustration(text, said, taken = []) {
  */
 // Beside a picture from the caller's camera (prepare's `picture`).
 export const CAMERA_NOTE = '用户开着相机，后面附的是镜头的当前画面。用户说的「这个」「我手里的」「眼前的」指画面里的东西，以画面为准，topic 是 V 从画面认出的名字；屏幕上已有的作品和照片不是它。画面里看不清的细节不编。';
+/**
+ * The writer's picture-hint rules, for a voice that explains in its own words and writes its hints inline (Ultra:
+ * ultra-voice-provider.mjs, a 〔hint〕 after each sentence). The same vocabulary and the same asks as the writer's
+ * (diagrams of every kind, 3–6 a page, photographs, galleries, drawn pictures), so a page drawn from what Ultra says
+ * is as rich as a lesson's. From the show section to the end; the parts about the writer's JSON input are reworded.
+ */
+export function voiceHintRules(instructions = SCRIPT_INSTRUCTIONS) {
+  const text = String(instructions ?? ''), at = text.indexOf('# 画面提示');
+  if (at < 0) return '';
+  return [
+    [/^- (?:每一项的 show 说这一句 say|show 和 say 一样长，show 的第 i 条说第 i 句)\s*念出来时屏幕上该出现什么；这一句不需要新东西就写空字符串 ""。/mu, '- 每句话后面紧跟一个〔画面提示〕，写这一句说出来时屏幕上该出现什么；这一句不需要新东西就不写方括号。方括号里的字不会念出来，一句只写一个，不要攒到最后。'],
+    [/输入里 make 为 true 时，/gu, ''],
+    [/输入里的 assets 是这通电话里已经生成的作品（编号、名字、画面里有什么）/gu, '屏幕素材现状里写着这通电话已经生成的作品（编号、名字、画面里有什么）'],
+    [/画面提示写「图集：加一张 X（搜 具体搜索词）」/gu, '图集讲解格式为一句知识加一条提示，例如：海豚用肺呼吸，所以必须浮出水面换气。〔图集：加一张 海豚（搜 海豚 实拍）〕。追加时也这样讲。提示必须用〔〕包住，不念出来'],
+    [/讲稿/gu, '你说的话'],
+  ].reduce((rules, [from, to]) => rules.replace(from, to), text.slice(at)).trim();
+}
+
 export function createLessonWriter({complete, fallback = null, director, photoGallery=null, now = Date.now, record: keep = () => {}, preferMs = 8000, totalMs = 13000, resultMs = 14000, scriptInstructions = SCRIPT_INSTRUCTIONS, early = 0, think = null} = {}) {
   // `think` (lite-backend.mjs, VOICE_LESSON_THINK=1): the tool is V's one tool for depth. The writer also decides
   // whether to explain, discuss, answer in a line or offer a hand-off, and is given the call's words and its lookups.
@@ -440,14 +459,14 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
     think,
     /** A task's result is about to be told: the page takes it as a new subject (board-director.mjs `subject`). */
     subject: owner => director?.subject?.(owner),
-    wantsPhotos: words=>Boolean(photoGallery && photoCount(words)),
+    wantsPhotos: (words, owner) => Boolean(photoGallery && (photoGallery.countFor?.(owner, words) ?? photoCount(words))),
     /** Returns the script to speak, or null when no lesson could be written. `ask` is the caller's own words. */
     /**
      * `picture` ({bytes, type}): what the caller's camera shows now, when the call's voice model is looking at it
      * (live-frame.mjs). The writer is given it beside the request: what "this" is, is in the picture.
      */
     async prepare({owner, topic, audience = '', ask = '', reference = '', signal, quiet = false, result = false, assets = [], make = false, picture = null, conversation = '', call = '', earlier = '', background = '', memory = '', web = '', onPart = null} = {}) {
-      if(photoGallery && !result && photoCount(ask))return photoGallery({owner,ask,topic,signal});
+      if(photoGallery && !result && (photoGallery.countFor?.(owner, ask) ?? photoCount(ask)))return photoGallery({owner,ask,topic,signal});
       const started = now();
       if (quiet) { hushed.add(owner); if (hushed.size > 500) hushed.delete(hushed.values().next().value); }
       // With the streaming illustrator the writer only writes the script and
@@ -529,6 +548,7 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
     },
     /** Whether the board draws an answer from its speaker's own picture hints (`narrate`). */
     narrates: Boolean(director?.streams === true && complete), boardSkills,
+    hintRules: director?.streams === true && complete ? voiceHintRules(plainScript) : '',
     /**
      * An answer V wrote with a picture hint for each line (a voice model that explains in its own words, Ultra):
      * the board takes them as a lesson's notes and draws the page as richly as for a script. `partial`: the first
@@ -538,7 +558,7 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
       if (!owner || director?.streams !== true || !complete) return false;
       const spoken = (Array.isArray(lines) ? lines : []).map(line => ({say: String(line?.say ?? '').replace(/\s+/gu, ' ').trim(), show: note(line?.show)})).filter(line => line.say);
       // The final moves of a 3D explanation may follow a long flight, assembly or experiment.
-      const kept = wantsModel({lines: spoken}) ? spoken : spoken.slice(0, result ? MAX_SENTENCES * 2 : MAX_SENTENCES);
+      const kept = wantsModel({lines: spoken}) ? spoken : spoken.slice(0, SPOKEN_LINES);
       if (!kept.some(line => line.show)) return false;
       const words = spokenScript(kept.map(line => line.say));
       if (!partial) {

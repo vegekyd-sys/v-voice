@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-direct-20261216",
-  "version": "voice-ultra-direct.20261216.1",
-  "entryCommit": "186d694bb44527a4032bba0e5a98d0b2e5409019",
-  "deviceEntryCommit": "186d694bb44527a4032bba0e5a98d0b2e5409019",
-  "filesSha256": "fb1da205322600ac10969e412a4d8ff8d5d6357485a345a88ce3f2e5cd10891e",
-  "registration": "voice-ultra-direct-20261216/release.json",
-  "previousEntryCommit": "559b3cc133c7be3f51db5d4c79be0149a2cc6d32",
+  "release": "voice-portrait-20261228",
+  "version": "voice-portrait.20261228.1",
+  "entryCommit": "86185ba97a0d60904590d765f56731e45e27831e",
+  "deviceEntryCommit": "86185ba97a0d60904590d765f56731e45e27831e",
+  "filesSha256": "37e1a7e7da2ced04884383a73e5915c2bbfa676063f9e398e05c0d683468661b",
+  "registration": "voice-portrait-20261228/release.json",
+  "previousEntryCommit": "a5bd91dd051f84590d1a65394d131d68d3fe613d",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-16T10:57:45+08:00",
-  "runtimeDifference": "Ultra 切换到 OpenRouter 的 Flash 1214 Low，自主决定工具和回话。其他模型保留原干预，实时画板、讲稿与 Ultra 对话放开默认输出上限。"
+  "validatedAt": "2026-12-28T23:47:27+08:00",
+  "runtimeDifference": "Ultra 视频合影按说话时取帧，网页新拍提示已定格，续改沿用原片，补充脱敏成图回执。"
 }

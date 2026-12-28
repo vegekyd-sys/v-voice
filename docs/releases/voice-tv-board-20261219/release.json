@@ -1,0 +1,32 @@
+{
+  "version": "voice-tv-board.20261219.1",
+  "verifiedAt": "2026-12-19T23:07:12+08:00",
+  "sourceCommit": "4e8bc53b2380519d26aa9fb8bb28dad142fc8c21",
+  "mergePRs": [
+    457
+  ],
+  "previousRunningCommit": "c586b9f2b62bf7405a78cbbce22e3fcc896055e2",
+  "filesSha256": "81341055be373bf383e8157d18ba774595690badf99719be280034d1199ad891",
+  "iosShellRevision": "1d307e06b6d9c7b1a668e42daa8e4cf2a43df6f57dc837181bc00525137967a4",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2026-12-19 23:06:32 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2026-12-19 23:06:37 CST"
+    }
+  },
+  "validation": [
+    "PR 和 main 检查通过，313 项画板/课程/电视测试、96 项音响测试、15 项发布控制测试通过。",
+    "模拟普通通话点课后自动全屏、静音及挂断。浏览器按 720p、1080p、4K 检查五门课 55 屏。",
+    "双节点提交、产物、就绪状态和 Gateway 身份复核；正式网页及 TV 拨号入口、进化课及古城课预览抽测。"
+  ],
+  "limits": [
+    "未在实体电视上验收，未实拨或升级原生应用及固件。"
+  ]
+}

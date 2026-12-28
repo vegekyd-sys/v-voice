@@ -505,11 +505,11 @@ test('standalone Public: ordinary dial, chat, then a spoken lesson request on th
     playLesson:name=>resolvePublishedLesson(store,name),
     lessonGoal:id=>teach.goalOf(id),onSessionEvent:(id,event)=>teach.voiceEvent(id,event),onLessonEnd:id=>teach.close(id),
     ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
-      chat:scriptedUltra(createUltraChat, async function* (req){
+      async *chat(req){
         turns.push(req);
         if(turns.length===2) yield {type:'tools',calls:[{id:'open',name:'play_lesson',arguments:JSON.stringify({name:ask})}]};
         else yield {type:'text',text:turns.length===1?'你好，今天过得怎么样？':turns.length===3?'十二，咱们来上宝可梦课啦！':'侦探任务来啦！'};
-      }),async speak(text,{onPcm,speechRate}){spoken.push(text);rates.push(speechRate);onPcm(Buffer.alloc(4800,1));}}
+      },async speak(text,{onPcm,speechRate}){spoken.push(text);rates.push(speechRate);onPcm(Buffer.alloc(4800,1));}}
   });
   const f=await fixture(t,{lessons:{store,publicPhone:true},iosPublicEntry:true,teach,directVoice,
     board:{available:true,page:(id,ops)=>pages.push({id,ops})}});
@@ -608,4 +608,57 @@ test('the personal H5 dial keeps Ultra workspace tools when the browser supports
   const names=requests[0].tools.map(t=>t.function.name);
   for(const name of ['improv_live','show_app','write_file','bash'])assert.ok(names.includes(name),name+' missing');
   for(const name of ['exec','process','openclaw_tool'])assert.ok(!names.includes(name),name+' must be absent');
+});
+
+test('Google bases are scoped to the active call and its server-created maps on both Web and the inline iOS bridge', async t => {
+  const {createBoardDirector} = await import('./board-director.mjs');
+  const {placeBlocks} = await import('./board-places.mjs');
+  const {normalizeOp} = await import('./board-scene.mjs');
+  const board = createBoardDirector({complete: async function* () {}});
+  const served = [], searched = [], previews = [];
+  board.places = {async preview(owner, block, focus) {
+    previews.push([owner, block.here.lat, focus]);
+    return {spot: block.spots[focus].id};
+  }};
+  const renderBoardMap = async ({block, focus}) => {
+    served.push({focus, lat: block.spots[0].lat});
+    return {bytes: Buffer.from([1, 2, 3]), type: 'image/png'};
+  };
+  const f = await fixture(t, {board, renderBoardMap, boardPhotos: {find: async q => { searched.push(q); return null; }}});
+  const cookie = await f.visitor(), other = await f.visitor();
+  const {voiceSessionId} = await (await f.request('/voice/api/session?entry=tianyi', cookie, {})).json();
+  const ask = (who, query, extra = {}) => f.request('/voice/api/board-image?entry=tianyi', who, {voiceSessionId, query, ...extra});
+  const {map} = placeBlocks({cards: [{key: 'k', googlePlaceId: 'ChIJ_fixture', name: '駅前', lat: 35.6, lng: 139.7}],
+    picks: [{n: 1}], datum: 'wgs84', from: 'named', center: {lat: 35.64, lng: 139.71}});
+  assert.equal((await ask(cookie, map.mapRef)).status, 404);
+  board.page(voiceSessionId, [normalizeOp({op: 'scene', title: '东京'}), normalizeOp({op: 'put', block: map})], 1000);
+  assert.equal((await ask(other, map.mapRef)).status, 409);
+  for (const bad of ['gmap:free', map.mapRef + ':2', map.mapRef + ':0', map.mapRef + '?lat=1']) assert.equal((await ask(cookie, bad)).status, 404);
+  assert.equal((await ask(other, map.mapRef + ':1', {preview: true})).status, 409);
+  assert.equal((await ask(cookie, map.mapRef, {preview: true})).status, 404);
+  const preview = await ask(cookie, map.mapRef + ':1', {preview: true, inline: true, lat: 1, lng: 2});
+  assert.deepEqual(await preview.json(), {route: {spot: 'p1'}});
+  assert.deepEqual(previews, [[voiceSessionId, 35.64, 0]]);
+  const web = await ask(cookie, map.mapRef, {lat: 1, lng: 2});
+  assert.deepEqual([web.status, web.headers.get('cache-control'), web.headers.get('content-type'), [...new Uint8Array(await web.arrayBuffer())]],
+    [200, 'no-store', 'image/png', [1, 2, 3]]);
+  assert.deepEqual(await (await ask(cookie, map.mapRef + ':1', {inline: true})).json(), {type: 'image/png', data: 'AQID'});
+  assert.deepEqual(served, [{focus: -1, lat: 35.6}, {focus: 0, lat: 35.6}]);
+  assert.deepEqual(searched, [], 'no photo search, storage or arbitrary image proxy');
+});
+
+test('an authenticated call can fetch each of 24 album photos but not another call’s', async t => {
+  const {createBoardDirector} = await import('./board-director.mjs');
+  const board = createBoardDirector({complete:async function*(){}});
+  const boardPhotos = {find:async query=>({bytes:Buffer.from(query),type:'image/jpeg'})};
+  const f = await fixture(t,{board,boardPhotos});
+  const cookie = await f.visitor(), other = await f.visitor();
+  const {voiceSessionId} = await (await f.request('/voice/api/session?entry=tianyi',cookie,{})).json();
+  const items = Array.from({length:24},(_,i)=>({name:'花'+i,query:'花'+i}));
+  board.gallery(voiceSessionId,'花',items);
+  const ask = (who,query) => f.request('/voice/api/board-image?entry=tianyi',who,{voiceSessionId,query});
+  assert.deepEqual(board.canvas(voiceSessionId).zones.map(page=>page.blocks[0].items.length),[6,6,6,6]);
+  for (const {query} of items) assert.equal(await (await ask(cookie,query)).text(),query);
+  assert.equal((await ask(other,'花1')).status,409);
+  assert.equal((await ask(cookie,'花99')).status,404);
 });

@@ -38,9 +38,11 @@ const IGNORED_TURN = Object.freeze({
  */
 export function createConversationFloor({floorJudge, now = Date.now, speechYield, nativePlaybackPolicy, traitsOf, current, audit, emit, clearReply}) {
   function stillPlaying(s) {
-    if (!s.playing) return null;
+    if (!s.playing) return s.playback.intermission?.(s.bridge?.continuingLine?.()) ?? null;
     const position = s.playback.snapshot({chars: Array.from(s.playbackText.text).length});
-    return position?.scripted && position.remainingMs >= (speechYield?.minRemainingMs ?? 2000) ? position : null;
+    // A paused tail cannot drain itself. It needs a disposition too.
+    const minimum = s.bridge?.agentFloor ? 0 : speechYield?.minRemainingMs ?? 2000;
+    return position?.scripted && position.remainingMs >= minimum ? position : null;
   }
 
   // The device may duck or hold even if no judge is configured. Always bound
@@ -74,7 +76,7 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
     const position = stillPlaying(s);
     if (position && speechYield) {
       s.yieldWait = {responseId: position.responseId, timer: null};
-      if (nativePlaybackPolicy === 'assisted') s.playback.paused(true);
+      if (nativePlaybackPolicy === 'assisted' && !s.agentYield) s.playback.paused(true);
     }
     if (!floorJudge || s.speakerRouting || s.floor && s.floor.state !== 'dropped') return;
     s.floor = position ? {state: 'heard', responseId: position.responseId, position, held: []} : null;
@@ -127,10 +129,10 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
   }
 
   // Keep the unread part from the beginning of the interrupted sentence.
-  function keepCutRest(s, position) {
+  function keepCutRest(s, position, measured) {
     const chars = Array.from(s.playbackText?.text ?? '');
     if (!chars.length || !(position?.totalMs > 0)) { s.cutRest = null; return; }
-    let at = Math.min(chars.length, Math.round(chars.length * position.playedMs / position.totalMs));
+    let at = measured ?? Math.min(chars.length, Math.round(chars.length * position.playedMs / position.totalMs));
     while (at > 0 && !/[。！？!?；;\n]/u.test(chars[at - 1])) at--;
     const text = chars.slice(Math.max(0, at)).join('').trim();
     s.cutRest = text ? {text, at: Date.now()} : null;
@@ -138,16 +140,28 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
 
   function cut(s, floor) {
     const id = floor.responseId;
-    keepCutRest(s, floor.position);
+    if (s.bridge?.agentFloor) {
+      // Refresh against any newer queue report, never clear a successor.
+      const live = s.playback.snapshot({chars:Array.from(s.playbackText.text).length});
+      if (live?.responseId === id) floor.position = live;
+      else {
+        endYield(s,id);
+        open(s);
+        s.bridge.floorVerdict('cut', {clearedResponseId:id});
+        return;
+      }
+    }
     // What of the line had been heard when it was cut (a lesson goes on from there, not from where its text had got).
     const position = floor.position, chars = Array.from(s.playbackText?.text ?? '');
+    const measured=s.bridge?.playedCharacters?.(position,s.playbackText?.text);
+    keepCutRest(s, position, measured);
     const playedText = chars.length && position?.totalMs > 0
-      ? chars.slice(0, Math.round(chars.length * Math.min(1, position.playedMs / position.totalMs))).join('') : undefined;
+      ? chars.slice(0, measured ?? Math.round(chars.length * Math.min(1, position.playedMs / position.totalMs))).join('') : undefined;
     if (playedText !== undefined) emit(s, {type: 'speech.cut', responseId: id, said: playedText});
     retire(s, id);
     clearReply(s, 'addressed', {retiredResponseId: id});
     open(s);
-    s.bridge?.floorVerdict?.('cut', {clearedResponseId: id, ...(s.goal?.preparedSlides ? {playedText} : {})});
+    s.bridge?.floorVerdict?.('cut', {clearedResponseId: id, ...(s.goal?.preparedSlides || s.bridge?.agentFloor ? {playedText} : {})});
   }
 
   function ignore(s, call) {
@@ -261,19 +275,50 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
   }
 
   function callbacks(s) {
+    let interruptedId;
     const awaitingFloorAnswer = () => current(s) && s.floor?.state === 'judging' && Boolean(s.floor.answer) && !s.floor.resolved;
     return {
       awaitingFloorAnswer,
+      ...(s.agentYield && {agentYield:true, previewYield(id) {
+        if (!id || !current(s) || !s.bridge?.agentFloor || !s.playing ||
+            s.playback.snapshot()?.responseId!==id || s.floor?.state==='judging' ||
+            s.floor?.state==='heard' && s.floor.responseId!==id) return false;
+        // One advisory hold, never a new user turn or an irreversible clear.
+        emit(s,{type:'input.speech.yield',responseId:id,...(!s.yieldWait && {awaitingOnset:true})});
+        return true;
+      }}),
+      pausedOnDevice:()=>current(s) && Boolean(s.yieldWait && s.playback.pausedOnDevice?.()),
       onFloorInputProgress() { if (awaitingFloorAnswer()) s.floor.extend(); },
+      // Releasing a reversible pause never settles the floor. The caller
+      // can still change direction and only a final can retire the audio.
+      resumePlaying(id) {
+        if (!current(s) || !s.bridge?.agentFloor || !id || s.floor?.responseId !== id ||
+            s.yieldWait?.responseId !== id || !s.playing || s.playback.snapshot()?.responseId !== id) return false;
+        endYield(s,id);
+        s.playback.paused(false);
+        emit(s,{type:'input.speech.ignored',preservedResponseId:id});
+        return true;
+      },
+      // A browser-only pause may follow an earlier keep on the same line.
+      // Never change the judge, a pending ASR hold or the playback clock.
+      playbackProbe(responseId,playedMs,foreground,sustained) {
+        if (!current(s) || !s.bridge?.agentFloor || !responseId || !s.playing ||
+            s.playback.snapshot()?.responseId!==responseId || s.yieldWait ||
+            s.floor && (s.floor.state!=='dropped' || s.floor.responseId!==responseId)) return false;
+        emit(s,{type:'input.playback-probe',responseId,playedMs,foreground,
+          ...(foreground===true && sustained===true && {sustained:true})});
+        return true;
+      },
       scriptedPlaying: () => Boolean(floorJudge && current(s) && !s.speakerRouting && stillPlaying(s)),
       spokenSoFar() {
         const position = current(s) && stillPlaying(s);
         if (!position) return null;
-        const excerpt = splitSpoken(s.playbackText.text, position.playedMs, position.totalMs);
-        if (!s.goal?.preparedSlides || !s.playbackText.text || !(position.totalMs > 0)) return excerpt;
+        const measured=s.bridge?.playedCharacters?.(position,s.playbackText.text);
+        const excerpt = splitSpoken(s.playbackText.text, position.playedMs, position.totalMs, measured);
+        if ((!s.goal?.preparedSlides && !s.bridge?.agentFloor) || !s.playbackText.text || !(position.totalMs > 0)) return excerpt;
         const chars = Array.from(s.playbackText.text);
         return {...excerpt, responseId: position.responseId,
-          playedText: chars.slice(0, Math.round(chars.length * Math.min(1, position.playedMs / position.totalMs))).join('')};
+          playedText: chars.slice(0, measured ?? Math.round(chars.length * Math.min(1, position.playedMs / position.totalMs))).join('')};
       },
       // Ultra heard a correction before it had decided whether to speak.
       // Keep the original line and playback position, forget only the
@@ -299,8 +344,17 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
         const recognized = detail?.recognized === true;
         if (active && detail?.typed) releaseDropped(s);
         if (!detail?.typed && (s.nativeDuplex || (s.seeing && traitsOf(s).nativeDuplex) || traitsOf(s).providerTurnEvents === true)) {
-          if (active) begin(s);
-          else end(s, recognized);
+          if (active) {
+            begin(s);
+            interruptedId = s.floor?.state === 'heard' ? s.floor.responseId : undefined;
+          } else {
+            // The wordless timeout may already have released a long room
+            // partial. Its final can still interrupt the same playing line.
+            if (recognized && detail?.roomOverlap && !s.floor && interruptedId != null &&
+                stillPlaying(s)?.responseId === interruptedId) begin(s);
+            interruptedId = undefined;
+            end(s, recognized);
+          }
         }
         // GPT reports speech boundaries here before sending a final transcript.
         // Don't let background speech start while the caller is still talking.
@@ -392,7 +446,7 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
       if (speaking) s.greetingQuiet.heard = true;
       else if (s.greetingQuiet.heard) s.greetingQuiet = null;
     }
-    if (!speaking) { s.playback.drained(); releaseDropped(s); }
+    if (!speaking) { s.playback.drained(s.bridge?.continuingLine?.()); releaseDropped(s); }
   }
 
   // A later echo cannot veto an interruption already awaiting a verdict.

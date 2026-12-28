@@ -57,6 +57,7 @@
  *                 stop V nor are answered, and stay in the log; 'log' — recorded only (Ultra's own check).
  * redial:         after a lost link the page dials again and hands the model the call so far:
  *                 'link-loss' — only when the link broke, not on a clean close; 'any' — on any close.
+ * resumePlayback: keep bounded text and the interrupted sentence for a verified visitor on link loss.
  * proactiveSpeech: the model can speak up on its own about what it sees change, with no words from the caller
  *                 (SeedRealtime's enable_proactive_speak). The caller switches it during a call, from the camera
  *                 (the page asks the service, /api/page/proactive); off unless switched on. Ultra: through the
@@ -73,6 +74,7 @@
  *   lesson is one). Without it a lesson takes the call over.
  * ownsToolTurns: the active voice chooses its tools, arguments and follow-ups. No host inference from the
  *                 transcript or injected recovery turns. Authorization and execution safeguards still apply.
+ * phoneTurn:    on a bound personal call, arbitrate native and missed phone actions at the admitted final transcript.
  * taskPromise:  'judged' — a caller turn that asked for work which the model then did not hand on (it said nothing, or
  *                 only promised) is judged by a decision model (task-promise.mjs); a model with typed turns is told to hand it
  *                 on, and the host hands it on for one without (12/07, SeedRealtime: "后台来查，好吗？" met with 20 s of silence).
@@ -98,21 +100,25 @@
  *                 (a function-tool model calls the tool; GPT Live's router picks it from what GPT Live hands over).
  *                 On for every model V keeps up to date (Tianyi, 12-06: one change, every model); Grok is not kept up.
  */
+const GPT_LIVE_TRAITS=Object.freeze({transport:'gpt-live',burstStartMs:960,tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true});
 export const MODEL_TRAITS=Object.freeze({
-  seeduplex:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',noiseGate:'storm'}),
+  seeduplex:Object.freeze({phoneTurn:true,tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',noiseGate:'storm'}),
   // SeedRealtime is SeedDuplex's dialogue with pictures: SeedDuplex's adapter and traits, plus the camera (accepted by
   // Tianyi on Candidate sr-on-duplex-20261206, 12/06). Its own turn handling (providerTurnEvents, selfInterrupts)
   // and seedrealtime-provider.mjs are no longer used. Dialling again after a cut link (redial) came back on 12/08 with the
   // SeedDuplex adapter's own carry (the call's last lines, lastWords()/resume).
-  seedrealtime:Object.freeze({liveCadence:true,burstStartMs:2000,tools:'function',explains:'lesson',scriptAsResult:true,hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',paceOutput:true,directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',turnEnd:'forced',noiseGate:'storm'}),
+  seedrealtime:Object.freeze({phoneTurn:true,liveCadence:true,burstStartMs:2000,tools:'function',explains:'lesson',scriptAsResult:true,hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:true,transport:'seeduplex',paceOutput:true,directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,callHandoff:true,taskPromise:'judged',places:true,redial:'link-loss',turnEnd:'forced',noiseGate:'storm'}),
   'gemini-4-live':Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,directVision:true,selfInterrupts:true,redial:'link-loss',proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',callHandoff:true,taskPromise:'judged',places:true}),
   grok:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false}),
   // Ultra as the voice model (ultra-voice-provider.mjs): streaming ASR, a dedicated chat model answering every
   // turn with the call's tools, and V's voice from TTS. It is the one who explains (explains:'speech'): no lesson tool
   // and no second writer, every word of a lesson or a discussion is its own, and the board draws along with what it
   // says. It reports the caller's turns itself, so the floor judge and the yield weigh what is said over V.
-  ultra:Object.freeze({workspace:true,liveCadence:true,burstStartMs:1120,tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',directVision:true,proactiveSpeech:true,seeingVoice:'seedrealtime',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,ownsToolTurns:true,places:true,callGoals:true}),
-  'gpt-live-11':Object.freeze({burstStartMs:960,tools:'delegation',explains:'speech',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false,redial:'any',callHandoff:true,taskPromise:'judged',places:true}),
+  // Keep a turn-scoped original and have the call's planner write portrait edits during vision handover.
+  ultra:Object.freeze({workspace:true,portraitPlanner:true,redial:'link-loss',resumePlayback:true,liveCadence:true,burstStartMs:1120,tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',directVision:true,proactiveSpeech:true,seeingVoice:'seedrealtime',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,ownsToolTurns:true,places:true,callGoals:true}),
+  'gpt-live-11':GPT_LIVE_TRAITS,
+  // This is the upstream transport. Only video-enabled servers advertise directVision.
+  'gpt-live-12':Object.freeze({...GPT_LIVE_TRAITS,videoInput:'h264'}),
 });
 const PLAIN=Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:false,nativeDuplex:false});
 /** A model's traits; one this file does not know takes no part in anything model-specific. */
@@ -126,7 +132,7 @@ export const modelTraits=model=>MODEL_TRAITS[model]??PLAIN;
  *   12/06); it goes with that adapter once SeedRealtime on SeedDuplex's adapter has run on production.
  */
 export const TRAIT_TRIALS=Object.freeze({
-  'seedrealtime-own-adapter':Object.freeze({model:'seedrealtime',traits:Object.freeze({tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,transport:undefined,providerTurnEvents:true,directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,selfInterrupts:true,redial:'link-loss'})}),
+  'seedrealtime-own-adapter':Object.freeze({model:'seedrealtime',traits:Object.freeze({phoneTurn:false,tools:'function',explains:'lesson',hostToolSpeech:true,typedTurns:false,typedInput:'speech',compactResults:true,nativeDuplex:false,transport:undefined,providerTurnEvents:true,directVision:true,sharpFrames:true,proactiveSpeech:true,visualSubjects:'judged',mediaPromise:'judged',shortToolCalls:true,selfInterrupts:true,redial:'link-loss'})}),
 });
 /** The traits table with the named trials applied (an unknown name is refused: a typo would A/B nothing). */
 export function traitsWithTrials(names=[]){
@@ -162,6 +168,7 @@ export const RELAY_MODELS=Object.freeze(Object.keys(MODEL_TRAITS));
  * missing here is simply not mentioned to such a model; `UNBRIEFED` says which tools are left out on purpose.
  */
 export const TOOL_BRIEFS=Object.freeze([
+  {tools:['iphone_task'],line:'手机：仅限用户本人的 iPhone，V 专用机另由后台处理。把一件要在本人手机上做的事（打开 App 搜索、放歌、看屏幕回答、写消息）交给手机上的 Poki 去办，结果稍后自动回来；发消息、付款前 Poki 会请用户在手机上确认'},
   {tools:['web_search'],line:'搜索：上网查新闻、比分、股价、天气、价格、正在办的活动和展览、口碑、公开资料，几秒内回来'},
   {tools:['web_fetch'],line:'网页：打开一个网址读原文'},
   {tools:['current_time'],line:'时间：现在的上海时间、日期、星期'},

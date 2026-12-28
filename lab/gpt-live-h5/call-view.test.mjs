@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCallView, messageDisplay, resolveStatus, speakerDisplay, splitTurns, TRANSIENT_MS, voiceChoice, VOICE_SLOTS} from './call-view.mjs';
+import {callCaption, conversationItems, createCallView, phonePresentation, messageDisplay, resolveStatus, roomSpeaker, speakerDisplay, splitTurns, TRANSIENT_MS, voiceChoice, VOICE_SLOTS} from './call-view.mjs';
 import {createAvatarTasks} from './avatar-state.mjs';
 
 const connected = (patch = {}) => {
@@ -144,7 +144,7 @@ test('the voice shown and chosen is the selected model\'s own; a model without a
   // GPT Live One has one voice, and Grok keeps its own trial picker: nothing for Settings to list.
   for (const model of ['gpt-live', 'grok', null]) { view.set({model}); assert.deepEqual(voiceChoice(view.get()), {model, voices: [], current: null}); }
   assert.deepEqual(voiceChoice(createCallView().get()), {model: 'seeduplex', voices: [], current: null});
-  assert.deepEqual(Object.values(VOICE_SLOTS).map(slot => slot.storage), ['v.geminiLive.voice', 'v.seedRealtime.voice', 'v.doubao.voice', 'v.gptLive11.voice']);
+  assert.deepEqual(Object.values(VOICE_SLOTS).map(slot => slot.storage), ['v.geminiLive.voice', 'v.seedRealtime.voice', 'v.doubao.voice', 'v.gptLive11.voice', 'v.gptLive12.voice']);
 });
 
 test('a backend task tells the caller on the status line that hanging up does not stop it',()=>{
@@ -210,4 +210,107 @@ test('an interactive drawing stays on its sheet and outside the recorded scene t
   receive('preparing','g');
   receive('discard','g');
   assert.equal(v.get().boardApp,null);
+});
+
+test('a reconsidered phrase leaves the missed list and count just once',()=>{
+ const v=connected();
+ v.listening({kind:'turn',reason:'voice',person:2,id:1,turnId:'b'},100);
+ v.listening({kind:'turn',reason:'context',id:2,turnId:'c'},200);
+ for(let i=0;i<2;i++)v.listening({kind:'used',turnId:'c'},250);
+ assert.equal(v.get().listening.count,1);
+ assert.deepEqual(v.get().listening.missed.map(r=>r.id),[1]);
+});
+
+test('Ultra reuses the who status while the active speaker is being transcribed, including while recording',()=>{
+ const v=connected({callerCaption:'你好'});
+ v.listening({kind:'room',reference:'matched',person:1});
+ v.listening({kind:'lab',record:'recording'});
+ v.listening({kind:'active',person:2});
+ assert.deepEqual(resolveStatus(v.get()).who,{tone:1,label:'说话人 B'});
+ v.listening({kind:'active'});
+ assert.equal(resolveStatus(v.get()).who,undefined);
+ v.listening({kind:'active',person:1});
+ assert.equal(resolveStatus(v.get()).who.label,'你');
+ assert.equal(v.get().listening.record,'recording');
+});
+
+test('listening details use the same caller label as live captions even while another person speaks',()=>{
+  const v=connected();
+  v.listening({kind:'room',reference:'waiting'});
+  v.listening({kind:'participant',person:1});
+  v.listening({kind:'room',reference:'matched',person:1});
+  v.listening({kind:'active',person:2});
+  const data=v.get().listening;
+  assert.equal(roomSpeaker(data).label,'说话人 B');
+  assert.equal(roomSpeaker(data,1).label,'你');
+  assert.equal(roomSpeaker(data,null),null);
+  assert.equal(roomSpeaker(data,11),null);
+});
+
+test('the iPhone summary remains one short action, independent of duration and poll count',()=>{
+ const a=createAvatarTasks(), id='ph';
+ a.consume({type:'tool.call',callId:id,name:'iphone_task',stage:'连接手机'},100);
+ const current=()=>resolveStatus(connected({tasks:a.list()}).get(),84100);
+ assert.equal(current().text,'正在连接手机');assert.equal(a.pose,'background');
+ for(const step of [0,1,3,3,2]){
+  a.consume({type:'tool.progress',callId:id,stage:'手机操作',step});
+  const s=current();
+  assert.equal(s.text,'正在操作手机');assert.equal(s.time,undefined);assert(s.phone);
+  assert(!s.text.includes('Poki'));
+ }
+ assert.equal(a.list()[0].step,3);assert.equal(a.list()[0].startedAt,100);
+ a.consume({type:'tool.progress',callId:id,stage:'等待本人确认',step:3});
+ assert.equal(current().text,'请在手机上确认');
+ const combined=connected({tasks:[...a.list(),task()]});
+ assert.equal(resolveStatus(combined.get()).needsApproval,true);
+ combined.message('声音播放被暂停了，点一下页面恢复声音。');
+ assert.equal(resolveStatus(combined.get()).action,'resume');
+ a.consume({type:'tool.progress',callId:id,stage:'手机操作',step:4});
+ assert(!current().needsApproval);
+ a.consume({type:'tool.result',callId:id,failed:true});
+ assert.equal(a.size,0);assert.equal(a.completion.ok,false);
+});
+test('the older bound shell snapshot is compacted only for the exact known handoff shape',()=>{
+ const before=task({activity:'background',stage:'手机：已交给手机上的 Poki（已做 3 步）',step:7});
+ assert.equal(phonePresentation(before).step,3);
+ assert.equal(resolveStatus(connected({tasks:[before]}).get(),84000).text,'正在操作手机');
+ assert.equal(phonePresentation({...before,stage:'手机：调查使用趋势'}),null);
+ assert.equal(phonePresentation({...before,stage:'手机：已交给手机上的 Poki（已做 3 步） other'}),null);
+});
+
+test('collapse only adjacent final side speech and restore used lines in place', () => {
+  const side = key => ({key, role:'user', complete:true, listenOnly:true});
+  const rows = [side('a'), {...side('b'), listenOnly:false, notForV:true}, side('c')];
+  assert.deepEqual(conversationItems(rows), [rows]);
+  const used = {...rows[1],notForV:false};
+  assert.deepEqual(conversationItems([rows[0], used, rows[2]]), [[rows[0]], used, [rows[2]]]);
+  for (const patch of [{skip:true}, {complete:false}, {role:'assistant'}]) {
+    const keep = {...side('keep'), ...patch};
+    assert.deepEqual(conversationItems([rows[0],keep,rows[2]]), [[rows[0]], keep, [rows[2]]]);
+  }
+});
+
+test('short captions use the live participant, final speaker and the sentence under playback', () => {
+  const row = {role:'user',text:'好呀',speaker:'说话人 B',listenOnly:true};
+  const state = {listening:{room:true,active:2,primary:1}};
+  assert.equal(callCaption({...state,callerCaption:'你好'},[],null).label,'说话人 B');
+  assert.equal(callCaption({...state,callerCaption:'你好',listening:{room:true}},[],null).label,'听辨中');
+  assert.equal(callCaption(state,[row],null).ambient,true);
+  assert.equal(callCaption(state,[{...row,listenOnly:false}],null).ambient,false);
+  const rows = [row,{role:'assistant',text:'甲。乙。'}];
+  assert.equal(callCaption(state,rows,{who:'v',text:'甲。'},true).text,'甲。');
+  assert.equal(callCaption(state,rows,null,true).label,'V');
+  assert.equal(callCaption(state,rows,null).label,'说话人 B');
+});
+
+test('photos stay in capture order between the original line and a later reply, outside the transcript', () => {
+  const photo = (key, after) => ({key, after, role:'user', photo:true, complete:true});
+  const empty = {history:[], current:[]};
+  assert.equal(splitTurns(empty, [photo('first')]).now[0].key, 'first');
+  const history = [{key:'hello', role:'assistant', at:1}, {key:'reply', role:'assistant', at:2}];
+  const photos = [photo('a','hello'), photo('b','hello')];
+  const {earlier, now} = splitTurns({history, current:[]}, photos);
+  assert.deepEqual(earlier.map(r=>r.key), ['hello']);
+  assert.deepEqual(conversationItems(now).map(r=>r.key), ['a','b','reply']);
+  assert.equal(history.length, 2);
 });

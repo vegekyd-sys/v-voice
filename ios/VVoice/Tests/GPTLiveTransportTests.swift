@@ -1,6 +1,7 @@
 import XCTest
 @preconcurrency import WebRTC
 import AudioToolbox
+import AVFoundation
 import WebKit
 import SwiftUI
 import VVoiceCore
@@ -235,10 +236,16 @@ import VVoiceCore
         try await transport.connect { try await remote.answer($0) }
         XCTAssertTrue(audio.isRunning)
         XCTAssertLessThan(Date().timeIntervalSince(transport.lastCaptureAt), 2)
+        // Check after negotiation: WebRTC configures the audio device again at start.
+        let session = AVAudioSession.sharedInstance()
+        XCTAssertTrue(session.categoryOptions.contains(.mixWithOthers))
+        XCTAssertFalse(session.categoryOptions.contains(.duckOthers))
+        XCTAssertTrue(RTCAudioSessionConfiguration.webRTC().categoryOptions.contains(.mixWithOthers))
         transport.close(); audio.stop()
         XCTAssertFalse(audio.isRunning)
         try audio.start(); try await audio.waitUntilCapturing()
         XCTAssertTrue(audio.isRunning)
+        XCTAssertTrue(session.categoryOptions.contains(.mixWithOthers))
     }
     func testCancelledOfferCannotCreateLateConnection() async throws {
         let device = GPTSyntheticAudio()

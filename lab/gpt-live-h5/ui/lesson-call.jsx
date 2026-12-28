@@ -10,10 +10,21 @@ export const LESSON_MODES = [
   {mode: 'explain', name: 'V 来讲', note: '开麦就能插话'},
   {mode: 'silent', name: '我来讲', note: '点画面继续，开麦问 V'},
 ];
-const MODE_ICONS = {
-  explain: <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 4.6 5 .7-3.6 3.5.9 5L12 14.4 7.5 16.8l.9-5L4.8 8.3l5-.7z" /></svg>,
-  silent: <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="11" rx="1.6" /><path d="M12 16v4M8.5 20h7M10.5 8.5l3.5 2-3.5 2z" /></svg>,
-};
+function TeacherSwitch({mode, onChange}) {
+  return <div className="teacher-switch" role="radiogroup" aria-label="谁来讲这堂课" data-mode={mode}
+    onKeyDown={event => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const next = event.currentTarget.querySelector('[aria-checked="false"]');
+      next.focus();
+      next.click();
+    }}>
+    {LESSON_MODES.map(({mode: value, name, note}) =>
+      <button key={value} type="button" role="radio" aria-checked={mode === value} tabIndex={mode === value ? 0 : -1}
+        title={note} onClick={() => mode !== value && onChange(value)}>{name}</button>)}
+  </div>;
+}
 
 const partsOf = block => [...(block.items ?? []), ...(block.cols ?? []), ...(block.nodes ?? []), ...(block.sides ?? [])];
 /** The first picture a screen names (an item's img, a column's or a node's, or a photo), for its chapter card. */
@@ -43,13 +54,7 @@ export function LessonHome({state, actions}) {
           <h1>{lesson.title}</h1>
           {lesson.subtitle && <p className="lh-sub">{lesson.subtitle}</p>}
           <p className="lh-meta">{[lesson.audience, `约 ${lesson.minutes} 分钟`, `${lesson.screens.length} 屏`].filter(Boolean).map(part => <span key={part}>{part}</span>)}</p>
-          <div className="lh-who" role="radiogroup" aria-label="谁来讲这堂课">
-            {LESSON_MODES.map(({mode, name, note}) => (
-              <button key={mode} type="button" role="radio" aria-checked={(state.lessonPick ?? 'explain') === mode} onClick={() => actions.lessonPick(mode)}>
-                {MODE_ICONS[mode]}<span><b>{name}</b><small>{note}</small></span>
-              </button>
-            ))}
-          </div>
+          <TeacherSwitch mode={state.lessonPick ?? 'explain'} onChange={actions.lessonPick} />
           <div className="lh-actions">
             <button className="lh-start" type="button" disabled={state.dial.disabled || dialing} onClick={actions.dial}>
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4l10 6-10 6z" /></svg>
@@ -111,7 +116,8 @@ export function LessonMode({state, actions}) {
   }, [mode, actions]);
   const lesson = state.lessonState, len = lesson?.screen?.say?.length ?? 0;
   return (
-    <div className="lesson-mode" role="radiogroup" aria-label="谁来讲这堂课" data-mode={mode}>
+    <div className="lesson-mode" data-mode={mode}>
+      <TeacherSwitch mode={mode} onChange={actions.lessonMode} />
       {mode === 'silent' && lesson && (
         <div className="lesson-steps">
           <button type="button" aria-label="上一步" onClick={() => actions.lessonStep(-1)}>‹</button>
@@ -119,12 +125,6 @@ export function LessonMode({state, actions}) {
           <button type="button" aria-label="下一步" onClick={() => actions.lessonStep(1)}>›</button>
         </div>
       )}
-      {LESSON_MODES.map(({mode: value, name, note}) => (
-        <button key={value} type="button" role="radio" aria-checked={mode === value} onClick={() => mode !== value && actions.lessonMode(value)}>
-          {MODE_ICONS[value]}
-          <span><b>{name}</b><small>{note}</small></span>
-        </button>
-      ))}
     </div>
   );
 }

@@ -100,6 +100,19 @@ private final class CaptureHandoff: @unchecked Sendable {
     var onFailure: ((Error) -> Void)?
     private var rtcActive = false
     var isRunning: Bool { rtcActive || engine?.isRunning == true }
+    /// Both transports must be mixable *before* activation, including after an
+    /// interruption. Never ask the session to pause or continuously duck media.
+    static func callOptions(outputs: [AVAudioSession.Port]) -> AVAudioSession.CategoryOptions {
+        var options: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetoothHFP]
+        if outputs.allSatisfy({ $0 == .builtInSpeaker || $0 == .builtInReceiver }) {
+            options.insert(.defaultToSpeaker)
+        }
+        return options
+    }
+    private static var sessionOptions: AVAudioSession.CategoryOptions {
+        callOptions(outputs: AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType))
+    }
+
     /// Mutually exclusive native backend. WebRTC owns its Voice Processing I/O;
     /// the call's VoiceAudio still owns session activation and teardown.
     func startWebRTC() throws {
@@ -107,10 +120,12 @@ private final class CaptureHandoff: @unchecked Sendable {
         let session = RTCAudioSession.sharedInstance()
         session.useManualAudio = true
         session.lockForConfiguration(); defer { session.unlockForConfiguration() }
-        let config = RTCAudioSessionConfiguration.webRTC()
+        let config = RTCAudioSessionConfiguration()
         config.category = AVAudioSession.Category.playAndRecord.rawValue
-        config.categoryOptions = [.defaultToSpeaker, .allowBluetoothHFP]
+        config.categoryOptions = Self.sessionOptions
         config.mode = AVAudioSession.Mode.voiceChat.rawValue
+        // The WebRTC audio device reapplies its own configuration when I/O starts.
+        RTCAudioSessionConfiguration.setWebRTC(config)
         do { try session.setConfiguration(config, active: true) }
         catch { throw VoiceError.audio }
         rtcActive = true; session.isAudioEnabled = true
@@ -124,7 +139,7 @@ private final class CaptureHandoff: @unchecked Sendable {
 
     static func configureSession() throws {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        try session.setCategory(.playAndRecord, mode: .voiceChat, options: sessionOptions)
         try session.setPreferredSampleRate(48_000)
         try session.setPreferredIOBufferDuration(0.02)
     }
@@ -146,6 +161,9 @@ private final class CaptureHandoff: @unchecked Sendable {
             // Simulator HAL is not the device Voice Processing I/O unit.
             stage = "voice-processing"
             try input.setVoiceProcessingEnabled(true)
+            // Keep echo cancellation. Let iOS soften music lightly during speech
+            // and bring it back in the gaps, without changing system volume.
+            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: true, duckingLevel: .min)
             #endif
             stage = "input-format"
             let inputFormat = input.outputFormat(forBus: 0)

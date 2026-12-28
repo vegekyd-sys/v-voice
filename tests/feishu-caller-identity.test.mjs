@@ -12,7 +12,7 @@ import {createIosBindings} from '../lib/ios-bindings.mjs';
 const phone=feishuConversationPhone('lab','oc_groupa');
 const group={id:'feishu-group-fixture',agentId:'makaron',sessionKey:'agent:makaron:feishu:group:oc_groupa',accountId:'cli_fixture',kind:'group',callerId:'tianyi',permissionProfile:'personal-tianyi',accessToken:'group-only-token'.repeat(4)};
 const dm={...group,id:'feishu-dm-fixture',kind:'dm',sessionKey:'agent:makaron:feishu:direct:ou_alice',accessToken:'dm-only-token'.repeat(4)};
-async function fixture(t,{file,legacyEntries=[],extra={},models=[{id:'seeduplex',available:true},{id:'grok',available:true}],frames=[],lenders=[]}={}) {
+async function fixture(t,{file,ownerPhone=false,legacyEntries=[],extra={},models=[{id:'seeduplex',available:true},{id:'grok',available:true}],frames=[],lenders=[]}={}) {
  let subject={open_id:'ou_alice',tenant_key:'fixture',name:'Alice Fixture'},reject=false,n=0;
  const calls=[],reservations=[],providerCalls=[];
  const gateway={request:async(method,p)=>{
@@ -25,7 +25,7 @@ async function fixture(t,{file,legacyEntries=[],extra={},models=[{id:'seeduplex'
   if(method==='talk.client.create')return {voiceSessionId:'gpt-'+(++n),model:'gpt-live-1-codex',transport:'webrtc',offerUrl:'/plugins/openai/realtime/calls',clientSecret:'private-fixture'};
   return {ok:true};
  }};
- const server=createLiveH5Server({...extra,enableGrok:true,gateway,iosBindingsFile:file,publicOrigin:'https://voice.example',basePath:'/voice',accessToken:'private-fixture-token'.repeat(4),conversationEntries:[group,dm,...legacyEntries],
+ const server=createLiveH5Server({...extra,enableGrok:true,gateway,iosBindingsFile:file,publicOrigin:'https://voice.example',basePath:'/voice',accessToken:'private-fixture-token'.repeat(4),conversationEntries:[group,ownerPhone?{...dm,nativeChatId:'oc_dmalice'}:dm,...legacyEntries],
   directVoice:{models:()=>models,useFrameLender:fn=>lenders.push(fn),sendImage:(id,bytes)=>{frames.push({id,bytes});return true;},reserve:async p=>{reservations.push(p);return {voiceSessionId:'fixture-call-'+(++n),relayTicket:'fixture',provider:p.model};},attach:()=>true,close:async()=>{},dispose:async()=>{}},
   feishuLogin:{appId:'cli_fixture',appSecret:'fixture-private-secret',accountId:'lab',conversations:true,allowUnidentified:true,admissionReuseMs:0,
    actors:[{openId:'ou_alice',tenantKey:'fixture',callerId:'tianyi',defaultPhoneId:dm.id,phoneIds:[group.id,dm.id,...legacyEntries.map(x=>x.id)]}],
@@ -223,18 +223,21 @@ test('production-shaped App-ID legacy grants work through both URLs and share ma
  const saved=JSON.parse(await readFile(file,'utf8'));for(const row of saved.grants){delete row.phoneAlias;delete row.fixedMapping;}await writeFile(file,JSON.stringify(saved));
  const legacy=createIosBindings({file,basePath:'/voice',publicOrigin:'https://voice.example',permits:()=>true});
  legacy.authorize(group,grant.deviceAccess,{setHeader:(_,v)=>{oldCookie=v.split(';')[0];}});
- const f=await fixture(t,{file});
+ const f=await fixture(t,{file,ownerPhone:true});
  for(const id of [group.id,phone]){
   const status=await f.send('/voice/api/status?phone='+id,{cookies:oldCookie});assert.equal(status.status,200,status.text);assert.equal(status.json().unidentified,undefined);
   const access=await f.send('/voice/api/ios-binding/access?phone='+id,{cookies:'',body:{deviceAccess:grant.deviceAccess}});assert.equal(access.status,200,access.text);
   const call=await f.send('/voice/api/session?phone='+id,{cookies:oldCookie,body:{model:'grok'}});assert.equal(call.status,200,call.text);
   const actual=f.reservations.at(-1);assert.equal(actual.sessionKey,group.sessionKey);
+  assert.equal(actual.groupPhone?.ownerKey,dm.sessionKey);
   if(id===phone){assert.equal(actual.actorScoped,true);assert.deepEqual(actual.toolIdentity,{appId:'cli_fixture',tenantKey:'fixture',openId:'ou_alice'});await actual.gateway.request('tools.catalog',{});assert.equal(f.calls.at(-1).p.voiceActor.actor.openId,'ou_alice');}
   else {assert.equal(actual.toolIdentity,undefined);assert.equal(status.json().accessContext.entryKind,'fixed');}
   await f.send('/voice/api/close?phone='+id,{cookies:oldCookie,body:call.json()});
   if(id!==group.id)continue;
   const native=await new Promise((resolve,reject)=>{const ws=new WebSocket(`ws://127.0.0.1:${f.port}/voice/api/dial?phone=${id}&model=grok&nativeRuntimeVersion=1&dialVersion=1`,{headers:{host:'voice.example',origin:'https://voice.example',cookie:oldCookie}});const timer=setTimeout(()=>{ws.terminate();reject(Error('legacy native dial timed out'));},2000);ws.on('error',reject);ws.on('message',raw=>{clearTimeout(timer);ws.close();resolve(JSON.parse(raw));});});
-  assert.equal(native.type,'reservation');assert.equal(f.reservations.at(-1).sessionKey,group.sessionKey);await f.send('/voice/api/close?phone='+id,{cookies:oldCookie,body:{voiceSessionId:native.voiceSessionId}});
+  assert.equal(native.type,'reservation');assert.equal(f.reservations.at(-1).sessionKey,group.sessionKey);
+  assert.equal(f.reservations.at(-1).groupPhone?.ownerKey,dm.sessionKey);
+  await f.send('/voice/api/close?phone='+id,{cookies:oldCookie,body:{voiceSessionId:native.voiceSessionId}});
  }
  await f.clientLogin();
  const before=await f.send('/voice/api/ios-binding?phone='+phone);assert.equal(before.json().devices.length,1);

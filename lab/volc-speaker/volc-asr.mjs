@@ -27,11 +27,12 @@ export function decodeAsrFrame(data) {
 }
 
 export class VolcAsrStream {
-  constructor({apiKey,resource=ASR_RESOURCE,voiceprints,identifyOnly=false,speakerInfo=true,nonstream=true,endWindowMs=null,onResult=()=>{},onError=()=>{},onClose=()=>{},createWebSocket=(url,options)=>new WebSocket(url,options),setupTimeoutMs=10000}){
+  constructor({apiKey,resource=ASR_RESOURCE,voiceprints,identifyOnly=false,speakerInfo=true,hotwords,nonstream=true,endWindowMs=null,onResult=()=>{},onError=()=>{},onClose=()=>{},createWebSocket=(url,options)=>new WebSocket(url,options),setupTimeoutMs=10000}){
     this.apiKey=apiKey;this.resource=resource;this.voiceprints=voiceprints;this.identifyOnly=identifyOnly;
     this.pendingAudio=Buffer.alloc(0);this.onResult=onResult;this.onError=onError;this.onClose=onClose;this.requestId=randomUUID();
     this.createWebSocket=createWebSocket;this.setupTimeoutMs=setupTimeoutMs;
     this.speakerInfo=speakerInfo;this.nonstream=nonstream;
+    if(hotwords?.length)this.corpus={context:JSON.stringify({hotwords:hotwords.map(word=>({word}))})};
     // (`endWindowMs`: the quiet after which an utterance is final, end_window_size; the service's own default is used without it.)
     this.endWindowMs=Number.isInteger(endWindowMs)&&endWindowMs>=200?endWindowMs:null;
   }
@@ -49,6 +50,7 @@ export class VolcAsrStream {
         audio:{format:'pcm',codec:'raw',rate:16000,bits:16,channel:1},
         request:{model_name:'bigmodel',enable_itn:true,enable_punc:true,show_utterances:true,
           enable_speaker_info:this.speakerInfo,enable_nonstream:this.nonstream,...(this.endWindowMs?{end_window_size:this.endWindowMs}:{}),
+          ...(this.corpus?{corpus:this.corpus}:{}),
           ...(this.identifyOnly?{ssd_mode:2}:{}),...(this.voiceprints?{voiceprints:this.voiceprints}:{})}},{json:true}));
       // A WebSocket open is not application readiness. Wait for the service's
       // initialization response before the caller can start uploading speech.

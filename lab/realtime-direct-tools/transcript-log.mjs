@@ -1,7 +1,9 @@
+import {mediaTrace} from '../../lib/voice-media-trace.mjs';
 import {mkdir,open} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {dialectSettings} from './seed3-expression.mjs';
 import {STAGE_LABELS} from './task-progress.mjs';
 import {RELAY_MODELS} from './capabilities.mjs';
 
@@ -56,6 +58,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(!['phone','speaker'].includes(event.surface)||!['standard','courtesy','provider','assisted'].includes(event.playbackPolicy)||
         typeof event.nativeDuplex!=='boolean'||![16000,24000].includes(event.inputSampleRate))return false;
       return enqueue({...owner,type:event.type,surface:event.surface,nativeDuplex:event.nativeDuplex,
+        ...(owner.provider==='ultra' && event.agentFloor===true && {agentFloor:true,localProbe:event.localProbe===true}),
         playbackPolicy:event.playbackPolicy,inputSampleRate:event.inputSampleRate,
         ...(typeof event.workspace==='boolean'&&typeof event.improvAvailable==='boolean'?{workspace:event.workspace,improvAvailable:event.improvAvailable}:{})});
     }
@@ -67,6 +70,10 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       for(const key of ['packets','bytes','audioMs','elapsedMs','maxGapMs','gaps','gapMs'])
         if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];
       return enqueue({...owner,type:event.type,...safe});
+    }
+    if(event.type==='client.playback-cursor'){
+      if(typeof event.paused!=='boolean'||typeof event.responseId!=='string'||!Number.isSafeInteger(event.playedMs)||event.playedMs<0)return false;
+      return enqueue({...owner,type:event.type,responseId:event.responseId.slice(0,160),playedMs:event.playedMs,paused:event.paused});
     }
     if(event.type==='client.playback-state'){
       if(typeof event.speaking!=='boolean')return false;
@@ -98,6 +105,106 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // A conversation record left out because Seeduplex refused it on an earlier call (no content).
     if(event.type==='call.record-skipped')return enqueue({...owner,type:event.type,reason:event.reason==='refused-earlier'?'refused-earlier':'unknown'});
     if(event.type==='call.provider-status'){
+      if(event.stage==='ultra-recording'){
+        if(owner.provider!=='ultra'||!['recording','saving','saved','empty','error','unavailable'].includes(event.kind))return false;
+        return enqueue({...owner,type:event.type,stage:event.stage,kind:event.kind});
+      }
+      if(event.stage==='ultra-result'){
+        if(owner.provider!=='ultra'||!['ready','selected'].includes(event.kind)||
+            typeof event.callId!=='string'||!event.callId)return false;
+        const safe={stage:event.stage,kind:event.kind,callId:event.callId.slice(0,160)};
+        if(event.kind==='selected'){
+          if(typeof event.responseId!=='string'||!event.responseId)return false;
+          safe.responseId=event.responseId.slice(0,160);
+        }
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(event.stage==='ultra-room'){
+        if(owner.provider!=='ultra'||!['ready','bypass','paired','final','recovered','first-pass','participant','context','sent','interval','preview','handoff','continued','wait','endpoint','end-unavailable','end-recovered','activity'].includes(event.kind))return false;
+        const safe={stage:event.stage,kind:event.kind};
+        if(event.kind==='activity' && ['ready','unavailable','reference','other','overlap','isolate','catchup'].includes(event.via))safe.via=event.via;
+        if(['participant','context','paired'].includes(event.kind)&&Number.isInteger(event.person)&&event.person>=1&&event.person<=10)safe.person=event.person;
+        if(event.kind==='participant' && ['local','asr','window','split','mixed','timed'].includes(event.via))safe.via=event.via;
+        if(event.kind==='sent'){
+          if(!Array.isArray(event.people) || !event.people.length ||
+            !event.people.every(person=>Number.isInteger(person) && person>=1 && person<=10))return false;
+          safe.people=event.people.slice(0,24);
+          safe.playing=event.playing===true;
+        }
+        if(event.kind==='preview'){
+          if(!['started','silent','tool','superseded','failed'].includes(event.via))return false;
+          safe.via=event.via;
+        }
+        if(event.kind==='handoff' && ['words','audio','change','windows'].includes(event.via))safe.via=event.via;
+        if(event.kind==='continued' && ['search','result','final','split','joined','released','confirmed-only'].includes(event.via))safe.via=event.via;
+        if(event.kind==='endpoint' && ['pause','switch','contrast','receipt','overlap','speaker-end'].includes(event.via))safe.via=event.via;
+        if(event.kind==='endpoint' && safe.via==='speaker-end'){
+          if(['word','gap','exchange','unreported','onset','measured'].includes(event.basis))safe.basis=event.basis;
+          if(Number.isSafeInteger(event.ms)&&event.ms>=0&&event.ms<=2000)safe.ms=event.ms;
+        }
+        if(event.kind==='wait'){
+          if(!ms(event.ms)||!['search','result','receipt','correction'].includes(event.via))return false;
+          safe.via=event.via;
+          safe.ms=event.ms;
+        }
+        if(event.kind==='final'){
+          // Per-span lag catches a short question delayed by a long trailing
+          // speaker, where the last word in the packet looks perfectly fast.
+          if(Array.isArray(event.spanLagsMs) && event.spanLagsMs.length>0 && event.spanLagsMs.length<=24 &&
+            event.spanLagsMs.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=180000))
+            safe.spanLagsMs=[...event.spanLagsMs];
+          for(const key of ['local','matched','playing'])
+            if(typeof event[key]==='boolean')safe[key]=event[key];
+          if(Number.isSafeInteger(event.recognitionLagMs)&&event.recognitionLagMs>=0&&event.recognitionLagMs<=180000)
+            safe.recognitionLagMs=event.recognitionLagMs;
+        }
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(event.stage==='ultra-asr-qwen'){
+        if(owner.provider!=='ultra'||!['started','usage','renewed','renewal-failed','drain-failed'].includes(event.kind))return false;
+        const safe={stage:event.stage,kind:event.kind};
+        if(event.kind==='started' && ['qwen-audio-3.1-asr-flash-streaming','qwen3.8-livetranslate-flash-realtime'].includes(event.model))safe.model=event.model;
+        if(event.kind==='usage')for(const key of ['seconds','inputTokens','outputTokens']){
+          if(!Number.isSafeInteger(event[key])||event[key]<0)return false;
+          safe[key]=event[key];
+        }
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(event.stage==='ultra-tts-flow'){
+        if(owner.provider!=='ultra'||!['ws','http'].includes(event.transport)||!['pcm','opus'].includes(event.codec)||
+           !Number.isSafeInteger(event.packets)||event.packets<1||event.packets>100000)return false;
+        const safe={stage:event.stage,transport:event.transport,codec:event.codec,packets:event.packets};
+        if(typeof event.completed==='boolean')safe.completed=event.completed;
+        if(Number.isSafeInteger(event.payloadBytes)&&event.payloadBytes>=0&&event.payloadBytes<=64*1024*1024)
+          safe.payloadBytes=event.payloadBytes;
+        if(event.transport==='http'&&Number.isSafeInteger(event.bodyChunks)&&event.bodyChunks>0&&event.bodyChunks<=1000000){
+          safe.bodyChunks=event.bodyChunks;
+          for(const key of ['maxBodyGapMs','maxJsonlSpanMs'])if(ms(event[key]))safe[key]=event[key];
+        }
+        for(const key of ['maxDecodeMs','maxProbeMs'])if(ms(event[key]))safe[key]=event[key];
+        for(const key of ['audioMs','maxPacketGapMs','maxPcmGapMs','maxDeficitMs','finalWaitMs']){
+          if(!ms(event[key]))return false;
+          safe[key]=event[key];
+        }
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(['ultra-tts-seed3','ultra-tts-fallback','ultra-tts-legacy'].includes(event.stage)){
+        if(owner.provider!=='ultra')return false;
+        const safe={stage:event.stage};
+        for(const key of ['firstPcmMs','setupMs','textToAudioMs','fallbackMs'])if(ms(event[key]))safe[key]=event[key];
+        if(['denied','voice','setup-timeout','link-timeout','before-audio'].includes(event.reason))safe.reason=event.reason;
+        if(['http','ws'].includes(event.transport))safe.transport=event.transport;
+        if(['opus','pcm'].includes(event.codec))safe.codec=event.codec;
+        if(event.prefetched===true)safe.prefetched=true;
+        if(typeof event.expressive==='boolean')safe.expressive=event.expressive;
+        if(typeof event.language==='string' && (['auto','zh','en','fr','ja','ko'].includes(event.language) ||
+            dialectSettings(event.language).voice_settings))safe.language=event.language;
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(event.stage==='ultra-listen'){
+        if(owner.provider!=='ultra'||!['keep','listen','reply','resume','pending'].includes(event.kind)||!ms(event.ms))return false;
+        return enqueue({...owner,type:event.type,stage:event.stage,kind:event.kind,ms:event.ms,final:event.final===true,...(event.early===true&&{early:true})});
+      }
       if(event.stage==='ultra-input'){
         if(owner.provider!=='ultra'||!Number.isSafeInteger(event.draftsStarted)||event.draftsStarted<0||event.draftsStarted>1000)return false;
         const safe={stage:event.stage,draftsStarted:event.draftsStarted};
@@ -110,13 +217,14 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(event.stage==='ultra-turn'||event.stage==='ultra-held-withdrawn'){
         if(owner.provider!=='ultra')return false;
         const safe={stage:event.stage};
-        for(const key of ['tailOverlap','speculated'])if(typeof event[key]==='boolean')safe[key]=event[key];
-        for(const key of ['firstTextMs','speculatedBeforeEndMs','tailWaitMs','finalToSynthesisMs','synthesisToPcmMs'])if(ms(event[key]))safe[key]=event[key];
+        for(const key of ['tailOverlap','speculated','failed'])if(typeof event[key]==='boolean')safe[key]=event[key];
+        if(safe.failed && Number.isInteger(event.status) && event.status>=400 && event.status<600)safe.status=event.status;
+        for(const key of ['asrTailMs','inputEndToFirstAudioMs','finalToSynthesisMs','synthesisToPcmMs','firstTextMs','speculatedBeforeEndMs','tailWaitMs','firstPieceMs','synthesisWaitMs','audioQueueMs'])if(ms(event[key]))safe[key]=event[key];
         if(ms(event.speechEndToFirstAudioMs))safe.finalToFirstPcmMs=event.speechEndToFirstAudioMs;
         if(Number.isSafeInteger(event.piecesPrepared)&&event.piecesPrepared>=0&&event.piecesPrepared<=2)safe.piecesPrepared=event.piecesPrepared;
         return enqueue({...owner,type:event.type,...safe});
       }
-      if(!['camera-handover','upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed','turn-stuck','noise-gate-on','noise-gate-off','noise-gate-held','noise-gate-trace','noise-turn','wordless-turn','ultra-floor'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
+      if(!['video-api-opening','video-api-active','video-api-failed','video-api-failure','video-api-refused','video-api-off','video-api-idle','video-observation','video-sharing','video-photo','video-off','video-rejected','camera-handover','upstream-error','reconnecting','recovered','input-paused','input-resumed','input-burst','input-backlog-dropped','context-dropped','upstream-closed','greeting-requested','lesson-unprompted','promise-unkept','promise-kept','farewell-unprompted','ending-held','provider-event','tool-arguments-invalid','turn-unanswered','turn-committed','reference-filled','visual-subjects','caller-interrupted','cancel-unconfirmed','frame-yield','proactive-switch','proactive-switched','session-resumed','resume-rejected','go-away','proactivity-switch-failed','turn-stuck','noise-gate-on','noise-gate-off','noise-gate-held','noise-gate-trace','noise-turn','wordless-turn','ultra-floor'].includes(event.stage)&&!/^media-(?:ice-)?[a-z]{1,20}$/u.test(String(event.stage)))return false;
       const safe={stage:event.stage};
       // What the voice service said when it ended the session itself: a few short fields
       // (reason, code, message), by plain keys, never audio or text of the call.
@@ -128,6 +236,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(typeof event.eventType==='string'&&/^[a-z_.]{1,60}$/u.test(event.eventType))safe.eventType=event.eventType;
       if(typeof event.tool==='string'&&/^[a-z_]{1,40}$/u.test(event.tool))safe.tool=event.tool;
       // Ultra's call handed to the seeing voice and back (camera-handover.mjs): the step, why, and how many turns came back.
+      if(event.stage==='video-api-failure'&&['offer','create','attach','media','encode','active'].includes(event.step))safe.step=event.step;
       if(event.stage==='camera-handover'){if(typeof event.step==='string'&&/^[a-z-]{1,24}$/u.test(event.step))safe.step=event.step;if(typeof event.why==='string'&&/^[a-z-]{1,24}$/u.test(event.why))safe.why=event.why;if(Number.isInteger(event.turns))safe.turns=event.turns;}
       // What Ultra made of words said over V's speech (ultra-voice-provider.mjs): a kind, never words.
       if(event.stage==='ultra-floor'){if(['words','dash','ellipsis','tools','failed','empty','stopped'].includes(event.kind))safe.kind=event.kind;if(typeof event.after==='boolean')safe.after=event.after;if(Number.isSafeInteger(event.ms)&&event.ms>=0)safe.ms=event.ms;if(Number.isInteger(event.status))safe.status=event.status;}
@@ -183,6 +292,9 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     }
     // Causal metadata only: never persist tool arguments, results, PCM or raw
     // provider frames. A received utterance without a reply must be diagnosable.
+    if(event.type==='iphone.route'&&['dispatch','native','follow','clarify','other','unavailable'].includes(event.route)&&ms(event.decisionMs))
+      return enqueue({...owner,type:event.type,route:event.route,decisionMs:event.decisionMs});
+    if(event.type==='iphone.duplicate')return enqueue({...owner,type:event.type});
     if(['tool.call','tool.delivered','backend.start-requested','backend.started','backend.completed','backend.child-run','speech.premature-completion-cut','backend.control','backend.cancel-observed','backend.cancel-unconfirmed','backend.timeout','backend.read-retry','backend.result-held','backend.result-over-room','backend.result-context','backend.result-notice','backend.result-spoken-late','backend.result-answered','backend.result-superseded','backend.result-unspoken','response.done','provider.event','audio.clear','input.playback-echo','input.playback-echo-reply'].includes(event.type)){
       if(event.type==='provider.event'&&!['conversation.item.input_audio_transcription.started','response.created','response.output_audio.started','response.canceled','conversation.item.input_audio_transcription.failed','input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','client.response.cancel','client.response.cancel.rejected','native.listening-aside','conversation.item.input_audio_transcription.completed'].includes(event.providerEventType))return false;
       if(event.type==='tool.call'&&(typeof event.name!=='string'||typeof event.callId!=='string'))return false;
@@ -191,6 +303,10 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(event.type==='backend.started'&&typeof event.ack?.taskId==='string')safe.taskId=event.ack.taskId;
       if(event.type==='backend.started'&&typeof event.ack?.runId==='string')safe.runId=event.ack.runId;
       if(event.type==='tool.delivered')safe.status=event.result?.error||event.result?.isError?'error':event.result?.cancelled?'cancelled':'ok';
+      if(event.type==='tool.delivered'&&event.name==='iphone_task'){
+        safe.status=['done','busy','offline','unknown','lost','not_done','unavailable','failed','cancelled','still_working','refused'].includes(event.status)?event.status:'unknown';
+        for(const key of ['invokeToResultMs','resultToBridgeMs'])if(ms(event[key]))safe[key]=event[key];
+      }
       // The live tool's refusals are service-written reasons, kept so a failed start or direction can be explained.
       if(event.type==='tool.delivered'&&['improv_live','send_task_updates'].includes(event.name)&&typeof event.result?.error==='string')safe.error=event.result.error.slice(0,120);
       for(const key of ['ok','queued','applied'])if(typeof event[key]==='boolean')safe[key]=event[key];
@@ -218,6 +334,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     // The call's camera picture lent to a tool (live-frame.mjs): which use, how old the frame was. Never the picture or its address.
     if(event.type==='call.live-frame'&&['create','delegate','lesson'].includes(event.use)&&Number.isFinite(event.ageMs))return enqueue({...owner,type:event.type,use:event.use,ageMs:Math.max(0,Math.round(event.ageMs)),still:event.still===true,sharp:event.sharp===true,...(Number.isInteger(event.bytes)?{bytes:event.bytes}:{})});
     // (Refused before submitting: the material check found the thing named missing, or the board found a reference wrong.)
+    if(event.type==='tool.media-cli'&&['attempt','spawned','superseded'].includes(event.phase)&&typeof event.callId==='string')
+      return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase,trace:mediaTrace(event.trace)});
     if(event.type==='tool.media-cli'&&['missing-material','refused'].includes(event.phase)&&typeof event.callId==='string')return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase});
     // (How long making and storing a picture took, its size and format, and how long the page took to
     // acknowledge it: numbers and one short word, never a path or an address.)
@@ -225,7 +343,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       const ms=value=>Number.isFinite(value)&&value>=0?Math.round(value):undefined;
       const timings=event.phase==='result'?{generateMs:ms(event.generateMs),storeMs:ms(event.storeMs),bytes:ms(event.bytes),format:/^[a-z]{2,5}$/u.test(event.format??'')?event.format:undefined}:{};
       return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase,
-        ...(event.phase==='result'?{ok:event.ok===true,exitCode:Number.isInteger(event.exitCode)?event.exitCode:null,...Object.fromEntries(Object.entries(timings).filter(([,value])=>value!==undefined))}:{}),
+        ...(event.phase==='result'?{...(event.trace?{trace:mediaTrace(event.trace)}:{}),ok:event.ok===true,exitCode:Number.isInteger(event.exitCode)?event.exitCode:null,...Object.fromEntries(Object.entries(timings).filter(([,value])=>value!==undefined))}:{}),
         ...(event.phase==='published'?{shown:event.shown===true,ackMs:ms(event.ackMs)??null}:{})});
     }
     // Task narration: which kind of line and the verified counts behind it. The
@@ -254,7 +372,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     }
     if(event.type==='client.playback-stats'){
       const stats={};
-      for(const key of ['inputBytes','outputBytes','queuedOutputBytes','clears','underflows','burstStarts','burstUnderflows','stretchedMs','maxReceiveGapMs','contextSampleRate','inputBufferedBytes','peakInputBufferedBytes','droppedInputFrames','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','lagShedFrames','uplinkLagMs'])if(Number.isFinite(event.stats?.[key])&&event.stats[key]>=0)stats[key]=event.stats[key];
+      for(const key of ['inputBytes','outputBytes','queuedOutputBytes','clears','underflows','burstStarts','burstUnderflows','stretchedMs','maxReceiveGapMs','contextSampleRate','inputBufferedBytes','peakInputBufferedBytes','droppedInputFrames','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','voiceProbes','lagShedFrames','uplinkLagMs'])if(Number.isFinite(event.stats?.[key])&&event.stats[key]>=0)stats[key]=event.stats[key];
       for(const key of ['dialToReadyMs','dialToFirstPcmMs','dialToFirstRenderObservedMs'])if(Number.isFinite(event.stats?.[key])&&event.stats[key]>=0&&event.stats[key]<=120000)stats[key]=Math.round(event.stats[key]);
       for(const key of ['trackMuted','trackEnabled','trackLive','pageHidden'])if(typeof event.stats?.[key]==='boolean')stats[key]=event.stats[key];
       if(['running','suspended','interrupted','closed'].includes(event.stats?.contextState))stats.contextState=event.stats.contextState;
@@ -275,7 +393,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(typeof event.callId==='string'?{callId:event.callId}:{})});
     }
     // A tool call's own arguments, written only when the service was started to audit them (synthetic comparisons).
-    if(event.type==='tool.arguments'&&typeof event.name==='string'&&/^[a-z_]{1,40}$/u.test(event.name)&&typeof event.args==='string')return enqueue({...owner,type:event.type,name:event.name,args:event.args.slice(0,600),...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
+    if(event.type==='tool.arguments'&&event.name!=='iphone_task'&&typeof event.name==='string'&&/^[a-z_]{1,40}$/u.test(event.name)&&typeof event.args==='string')return enqueue({...owner,type:event.type,name:event.name,args:event.args.slice(0,600),...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
     // A creation the model asked for with no new words from the caller (主动说话): refused before it was submitted.
     if(event.type==='tool.refused'&&typeof event.name==='string'&&/^[a-z_]{1,40}$/u.test(event.name))return enqueue({...owner,type:event.type,name:event.name,reason:event.reason==='no-new-request'?'no-new-request':'other',...(typeof event.callId==='string'?{callId:event.callId.slice(0,80)}:{})});
     // Whether a line of V's was judged a promise to make a picture or a video, and the nudge when one was not kept
@@ -372,6 +490,11 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       return enqueue({...owner,type:event.type,...safe});
     }
     // A call the page dialled by itself after its connection was cut: what the page saw of the lost one, as numbers and flags.
+    if(event.type==='call.continuation'){
+      const {turns,remainingChars}=event;
+      if(![turns,remainingChars].every(n=>Number.isSafeInteger(n)&&n>=0))return false;
+      return enqueue({...owner,type:'call.continuation',turns,remainingChars});
+    }
     if(event.type==='call.resumed'){
       const safe={};
       for(const key of ['code','quietMs','silentMs','heldMs'])if(Number.isSafeInteger(event[key])&&event[key]>=0)safe[key]=event[key];

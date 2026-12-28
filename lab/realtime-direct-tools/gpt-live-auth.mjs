@@ -47,9 +47,16 @@ export function createGatewayGptLiveAuth({request,agentId,now=Date.now,holdMs=60
 // with several agents has no default owner for it.
 export function gptLiveFromEnv(env=process.env,{fetchImpl,gatewayRequest}={}){
   const viaGateway=env.VOICE_GPT_LIVE_AUTH==='gateway'&&typeof gatewayRequest==='function';
-  if(env.VOICE_ENABLE_GPT_LIVE_11!=='1'||!viaGateway&&!env.VOICE_GPT_LIVE_AUTH_FILE)return null;
+  const enabled11=env.VOICE_ENABLE_GPT_LIVE_11==='1',enabled12=env.VOICE_ENABLE_GPT_LIVE_12==='1';
+  if((!enabled11&&!enabled12)||(!viaGateway&&!env.VOICE_GPT_LIVE_AUTH_FILE))return null;
   const complete=routerCompletionFromEnv(env,{fetchImpl});
+  // The operator must opt in both to metered video and to the key used by this Voice service.
+  const videoKey=env.VOICE_GPT_LIVE_12_VIDEO_API_KEY?.trim()||
+    (env.VOICE_GPT_LIVE_12_VIDEO_KEY_SOURCE==='decisions'?env.VOICE_GPT_LIVE_DECISIONS_API_KEY?.trim():undefined);
   return {
+    enabled11,enabled12,
+    video12:enabled12&&env.VOICE_GPT_LIVE_12_VIDEO==='1',
+    ...(enabled12&&env.VOICE_GPT_LIVE_12_VIDEO==='api'&&videoKey?{video12:true,videoApiKey:videoKey}:{}),
     resolveAuth:viaGateway?createGatewayGptLiveAuth({request:gatewayRequest,agentId:env.VOICE_GPT_LIVE_AUTH_AGENT||'makaron'}):createGptLiveAuth({file:env.VOICE_GPT_LIVE_AUTH_FILE}),
     // Loaded on the first call only; a service that never offers the model never loads a WebRTC stack.
     loadMedia:async()=>{const [werift,opus]=await Promise.all([import('werift'),import('opusscript')]);return {werift,OpusScript:opus.default??opus};},
@@ -58,7 +65,8 @@ export function gptLiveFromEnv(env=process.env,{fetchImpl,gatewayRequest}={}){
     // What was just said, judged (a goodbye with no hang-up, a promise with nothing running): see the router.
     judge:replyJudgeFromEnv(env,{fetchImpl,complete}),
     ...(env.VOICE_GPT_LIVE_SCRIPTED_LESSONS==='1'?{scriptedLessons:true}:{}),
-    ...(env.VOICE_GPT_LIVE_MODEL?{model:env.VOICE_GPT_LIVE_MODEL}:{}),
+    // The legacy override belongs only to 1.1. A 1.2 dial always requests the Codex 1.2 profile.
+    ...(enabled11&&env.VOICE_GPT_LIVE_MODEL?{model:env.VOICE_GPT_LIVE_MODEL}:{}),
     ...(env.VOICE_GPT_LIVE_VOICE?{voice:env.VOICE_GPT_LIVE_VOICE}:{}),
   };
 }
