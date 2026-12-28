@@ -258,8 +258,12 @@ export function createCallView(initial = {}) {
       } else if (action === 'open' && typeof value.html === 'string') {
         // A second open may only refine the caption. Acknowledge it with
         // the live state, without remounting the program or replaying a tap.
-        const same = old?.html === value.html && old.title === value.title;
-        const page = same || old?.draft && !old.html ? old.page : board;
+        const sameTitle = old?.title === value.title;
+        const same = sameTitle && old?.html === value.html;
+        // An aside can open another sheet while V is editing. Keep the
+        // revised program on the sheet where the edit was announced.
+        const keepSheet = same || old?.draft && (!old.html || sameTitle);
+        const page = keepSheet ? old.page : board;
         const fromBlank = !page || old?.fromBlank && old.page?.serial === page.serial;
         set({boardApp:{id, serial:same ? old.serial : id, page, fromBlank, title:value.title, note:value.note,
           html:value.html, saved:value.saved, receipt}});

@@ -199,9 +199,17 @@ test('an interactive drawing stays on its sheet and outside the recorded scene t
   assert.equal(v.get().boardApp.page,page);
   assert.equal(v.get().boardApp.note,'再试一次');
   assert.equal(v.get().boardApp.button,undefined);
+  receive('preparing','edit',{reading:true});
+  v.set({board:{serial:3,title:'插问',blocks:[]}});
+  receive('open','edited',{title:first.title,html:'<button>绿</button>',saved:true});
+  assert.equal(v.get().boardApp.page,page);
+  assert.equal(v.get().boardApp.serial,'edited');
+  assert.equal(v.get().board.title,'插问');
+  receive('discard','edit');
+  assert.equal(v.get().boardApp.serial,'edited');
   receive('open','replacement',{title:first.title,html:'<button>蓝</button>',saved:true});
   assert.equal(v.get().boardApp.serial,'replacement');
-  assert.equal(v.get().boardApp.page.serial,2);
+  assert.equal(v.get().boardApp.page.serial,3);
   assert.deepEqual(Object.keys(page),['serial','title','blocks']);
   receive('close','c');
   receive('inspect','f');
