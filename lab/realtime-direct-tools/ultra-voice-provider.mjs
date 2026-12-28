@@ -990,7 +990,7 @@ export class UltraVoiceBridge {
     if (this.held && !this.closed && this.request.onHeldFinal) {
       for (const u of packet) {
         if (u.definite!==true || !(u.end_time>this.finalEnd) || !Number.isFinite(u.start_time)) continue;
-        this.request.onHeldFinal({text:clean(u.text),start:u.start_time,end:u.end_time,
+        this.request.onHeldFinal({micAt:this.evidence?.at(),text:clean(u.text),start:u.start_time,end:u.end_time,
           voice:this.voiced(u.start_time,u.end_time,true)?.voice});
       }
     }

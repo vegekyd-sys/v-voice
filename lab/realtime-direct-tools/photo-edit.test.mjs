@@ -80,3 +80,40 @@ test('Ultra sees the source, not the previous image, and writes the entire comma
  await assert.rejects(ask({mode:'previous',id:job.id,prompt}),/缺少/);
  assert.equal((await ask({mode:'other'})).photo,'other');
 });
+
+test('reconnect resets request ordering and invalidates camera handles even if the album numbers repeat', async()=>{
+ const {owner,assets,photo,start}=fixture();
+ photo('A');
+ const old=await start();
+ const live=assets.focus(owner);
+ live.source={id:'camera',albumId:'f1'};
+ assert.equal(assets.adopt('next',owner),true);
+ assert.equal(assets.focus('next'),live);
+ const lookup=id=>assets.get('next',id);
+ assert.equal(lookup(old.id).portrait,live);
+ assert.deepEqual(lookup(old.id).portrait.source,{id:'camera'});
+ assert.throws(()=>photoEdit({photo:'previous',images:[old.id],prompt:'x'},{lookup}));
+ const fresh={source:{id:'camera',albumId:'f1'},shot:assets.shot('next'),order:1};
+ const next=assets.begin('next',{command:'makaron edit --image https://synthetic.test/live.jpg --ref v --prompt x',turn:{},portrait:fresh});
+ assert.ok(next.id,next.error);
+ assets.clearCamera(owner);
+ assert.equal(assets.focus('next'),fresh);
+ assets.clearCamera('next');
+ assert.equal(assets.focus('next'),fresh);
+ assert.throws(()=>photoEdit({photo:'continue',images:[],prompt:'x'},{focus:fresh,lookup}));
+ const delivered=await assets.finish('next',next.id,{media:{kind:'image',url:'https://synthetic.test/done.jpg'}});
+ assert.equal(delivered.id,next.id);
+ assert.equal(assets.focus('next'),lookup(next.id).portrait);
+ assert.deepEqual(lookup(next.id).portrait.source,{id:'camera'});
+});
+test('the first new edit after reconnect supersedes a high-order upload, not the reverse',async()=>{
+ const {owner,assets,photo,start}=fixture();
+ const id=photo('A');
+ await start();await start();
+ assert.equal(assets.focus(owner).order,2);
+ assets.adopt('next',owner);
+ assert.equal(assets.focus('next').source.id,id);
+ assert.equal(assets.focus('next').order,0);
+ assert.throws(()=>photoEdit({photo:'continue',images:[],prompt:'x'},
+   {focus:{source:{id:'camera',url:'https://synthetic.test/expired'}},lookup:()=>null}));
+});

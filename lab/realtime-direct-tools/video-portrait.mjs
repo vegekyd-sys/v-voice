@@ -108,8 +108,11 @@ export async function writeVideoPortrait({decision,chat,album,captured,assets,re
 // endpoint on the seeing service sometimes never yields transcription.completed.
 // Only a definite, non-echo utterance inside that same open speech can rescue it.
 // A partial, an overlap, a second phrase or ambiguous audio must not order an edit.
-export function alternateFinal(span,{text,start,end,voice,echo},now=Date.now()){
-  if(!span||span.blocked||span.alternate||voice===false||echo||
+export function alternateFinal(span,{text,start,end,voice,echo,micAt},now=Date.now()){
+  // The recognizer's restored times are in microphone milliseconds, not wall time.
+  const onset=micAt-(now-span?.at);
+  if(!span||span.blocked||span.alternate||voice!==true||echo||
+    !Number.isFinite(onset)||now<span.at||end<=onset||start<onset-600||end>micAt+100||
     !Number.isFinite(start)||!Number.isFinite(end)||end<=start||
     end-start>now-span.at+2400||now-span.at>18000||
     typeof text!=='string'||!text.trim()||text.length>400)return null;

@@ -98,9 +98,9 @@ test('voice calls messages: ordered real tool facts, late chat, independent call
 
 import {alternateFinal} from '../lab/realtime-direct-tools/video-portrait.mjs';
 test('a second ASR final cannot borrow a different speech window, echo, noise or an ambiguous segment',()=>{
- const span={at:10000},f={start:600,end:3500,text:'改一下刚才合影里的动作',voice:true};
+ const span={at:10000},f={micAt:3700,start:600,end:3500,text:'改一下刚才合影里的动作',voice:true};
  assert.equal(alternateFinal(span,f,13200),f.text);
- for(const bad of [{voice:false},{echo:true},{start:undefined},{text:''},{end:9000},{end:200}])
+ for(const bad of [{voice:false},{voice:undefined},{micAt:undefined},{micAt:7200},{micAt:4600},{micAt:3300},{echo:true},{start:undefined},{text:''},{end:9000},{end:200}])
    assert.equal(alternateFinal(span,{...f,...bad},13200),null);
  for(const other of [null,{...span,blocked:true},{...span,alternate:'x'}])
    assert.equal(alternateFinal(other,f,13200),null);

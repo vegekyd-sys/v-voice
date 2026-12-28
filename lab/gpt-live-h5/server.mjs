@@ -1312,24 +1312,23 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           // without an asset shelf. Storage is authorized separately below.
           const attachment = still && url.searchParams.get('attachment') === '1';
           if(!still&&cameraEpoch!==active.cameraEpoch)return json(res,409,{error:'已停止共享画面'});
-          // An explicit editable still need not change who is speaking. The shelf's eye
-          // sees the original and updates Ultra, even when the user speaks right away.
+          // Always deliver the full image for reading details. The shelf description
+          // assists later edits, but cannot stand in for the original.
           const viaShelf=attachment && saving && boardAssets.canLook && directVoice.photoOnShelf?.(owner);
-          const sent = viaShelf || await directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,attachment,kind:still ? 'live' : frameKind,uploadMs:Date.now()-receivedAt});
+          const sent = await directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,attachment,kind:still ? 'live' : frameKind,uploadMs:Date.now()-receivedAt});
           if (!sent || context.active!==active || (!still&&cameraEpoch!==active.cameraEpoch)) return json(res,409,{error:'画面尚未送达，请稍后重试'});
           if (!attachment || !referenceAllowed(binding)) return json(res,200,{id:'camera-frame',direct:true});
           // Only explicit chat attachments go on the asset shelf for later edits.
-          // Models that already saw the attachment do not need a second look.
+          // Ultra can use the description when it takes over again.
           try {
             const owner = active.reservation.voiceSessionId;
             const item = await putUpUpload(owner,bytes,type,{describe:Boolean(viaShelf),shot});
             if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
             if (!item) throw Error('not added');
             if (!shot || shot===boardAssets.shot(owner)) boardAssets.pick(owner,item.id);
-            if(viaShelf)directVoice.photoReady(owner);
+            if(viaShelf)directVoice.photoReady?.(owner);
             return json(res,200,{id:item.id,direct:true,referenceSaved:true});
           } catch {
-            if(viaShelf)return json(res,502,{error:'照片未保存，请重试'});
             return json(res,200,{id:'camera-frame',direct:true,referenceSaved:false});
           }
         }

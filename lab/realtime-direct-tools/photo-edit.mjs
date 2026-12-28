@@ -40,7 +40,7 @@ export function photoEdit(visual,{shot,frame,live,lookup,focus}) {
     source={id:'camera',frame};
   } else if (shot?.id) source={id:shot.id};
   if (!source || source.id!=='camera' && lookup(source.id)?.source!=='upload') throw Error(missing);
-  if (source.id==='camera'&&!source.frame&&!source.url) throw Error(missing);
+  if (source.id==='camera'&&!source.frame&&!source.albumId) throw Error(missing);
   return {source,detail:visual.prompt,args:{kind:'image',images:[source.id,'v'],prompt:visual.prompt}};
 
 }
@@ -66,6 +66,7 @@ export async function planPortrait({chat,assets,owner,captured,request,visual,av
  const current=frame&&!frame.still;
  if (current) {
    const description=await assets.describeFrame(frame);
+   captured.cameraScene=description?.see;
    originals.push({id:'camera',see:description?.see});
  }
  const latest=current?'camera':shot?.id;

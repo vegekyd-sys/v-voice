@@ -475,6 +475,17 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
         .sort((a,b)=>a.sequence-b.sequence);
     },
     describeFrame(frame,signal) {return see?.({bytes:frame.bytes,type:frame.type,uploaded:true,signal});},
+    // The asset may cross a reconnect; its camera handle never may.
+    clearCamera(owner) {
+      const value=owners.get(owner);
+      if(!value)return;
+      // Keep identity for delivery of an already submitted result, not for editing.
+      for(const portrait of [value.focus,...value.assets.map(asset=>asset.portrait)]){
+        if(portrait?.source.id!=='camera')continue;
+        portrait.source={id:'camera'};
+        delete portrait.detail;
+      }
+    },
     focus(owner) { return owners.get(owner)?.focus; },
     /** A creation command is about to run. Ids in it become links; a new thing gets its place on the board. */
     begin(owner, {command, turn = null, inferReference = true, portrait = null} = {}) {
@@ -763,6 +774,8 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
     adopt(to, from) {
       const old = owners.get(from), fresh = owners.get(to);
       if (!old || to === from || fresh && (fresh.assets.length || fresh.photos.length)) return false;
+      api.clearCamera(from);
+      if(old.focus)old.focus.order=0; // New session starts numbering requests from one.
       old.watchers = fresh?.watchers ?? new Set(); old.maker = fresh?.maker ?? null; old.turns = new Map(); old.touched = now();
       owners.delete(from); owners.set(to, old);
       heirs.set(from, to);

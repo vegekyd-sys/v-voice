@@ -621,20 +621,23 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   // takes one (`typedInput`): as text, or said aloud as the caller's own turn.
   // Freeze just the exposure seen at this utterance. Never re-read board focus after an async judge.
   const exposures=new WeakMap();
-  const exposure=s=>({
-    shot:shelfFor(s)?assets.shot?.(s.id):null, focus:shelfFor(s)?assets.focus?.(s.id):null,
-    frame:s.frameUse?.create?frames.latest(s.id):null,epoch:s.photoEpoch??0
-  });
+  const exposure=s=>{
+    const focus=shelfFor(s)?assets.focus?.(s.id):null;
+    return {shot:shelfFor(s)?assets.shot?.(s.id):null,
+      focus:focus?.source.id==='camera'&&!focus.source.albumId?null:focus,
+      frame:s.frameUse?.create?frames.latest(s.id):null,epoch:s.photoEpoch??0};
+  };
   const releaseVideo=s=>{
     s.recoveredVideo=null;
     s.speakingFrame=null;
     s.videoGate?.resolve(null);s.videoGate=null;
     s.photoJudge?.abort();
+    assets?.clearCamera?.(s.id);
     s.videoAlbum?.clear();
     exposures.delete(s.latestUserTurn);
   };
   const pinSpeech=s=>{
-    if(!s.frameUse?.create||s.model!=='ultra')return;
+    if(!s.frameUse?.create||!traitsOf(s).portraitPlanner)return;
     const frame=frames.latest(s.id);
     if(frame&&!frame.still){
       if(!s.speakingFrame||Date.now()-s.speakingFrame.at>=20000)
@@ -651,7 +654,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     if(spoken&&held&&held.epoch===captured.epoch&&Date.now()-held.at<20000&&!captured.frame?.still)
       captured.frame=held.frame;
     captured.turn=s.photoTurn=(s.photoTurn??0)+1;
-    captured.speaker=s.seeing?'seedrealtime':s.model==='ultra'?'ultra':'other';
+    captured.speaker=s.seeing?'seedrealtime':traitsOf(s).portraitPlanner?'ultra':'other';
     exposures.set(turn,captured);
     s.videoGate?.resolve(turn);s.videoGate=null;
     return turn;
@@ -1024,7 +1027,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const observeVideoRequest=(turn,verdict)=>{
       const cap=exposures.get(turn);
       s.photoJudge?.abort();
-      if(!cap?.frame||cap.frame.still||s.model!=='ultra'||!s.visualTool||!portraitChat()||
+      if(!cap?.frame||cap.frame.still||!traitsOf(s).portraitPlanner||!s.visualTool||!portraitChat()||
         !assets?.canLook||!shelfFor(s)||s.unidentified||s.goal||s.speakerRouting||s.ending||
         mediaStatusQuestion(turn.text))return;
       const album=s.videoAlbum??=videoAlbum();
@@ -1084,21 +1087,24 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           const frozen=videoId?s.videoAlbum?.get(videoId)?.frame:portrait?.source?.frame;
           if(videoId&&!frozen)throw Error(LIVE_FRAME_MISSING);
           liveSource=frozen??frames.latest(s.id);
-          const lent=portrait?.source.url ? (portrait.source.until>Date.now()?{url:portrait.source.url}:null) : await lendLiveFrame(s,'create',{pinned:frozen,lapsed:Boolean(shown&&!(s.madeAt>=Date.now()-shown.ageMs))});
-          if(signal.aborted||!current(s))throw Error('本次任务已取消');
+          const lent=await lendLiveFrame(s,'create',{pinned:frozen,lapsed:Boolean(shown&&!(s.madeAt>=Date.now()-shown.ageMs))});
+          if(signal.aborted||!current(s)){lent?.revoke?.();throw Error('本次任务已取消');}
           cameraLink=lent?.url;
-          // An ordinary live edit may bypass the portrait planner. Never flash
-          // for re-lent album photos, status, video, or a previously made image.
-          if(cameraLink&&!statusOnly&&!videoId&&!portrait?.source.url&&stage==='生成图片'&&
-            (!portrait||portrait.mode==='latest'))shutter(requestToken,liveSource);
-          if(videoId&&lent){
-            if(portrait.epoch!==(s.photoEpoch??0)){lent.revoke?.();throw Error(LIVE_FRAME_MISSING);}
-            s.videoAlbum.track(lent);
-          }
           if(portrait){
-            if(!lent || portrait.epoch!==(s.photoEpoch??0))throw Error(LIVE_FRAME_MISSING);
-            if(!videoId&&!portrait.source.url)portrait.source={id:'camera',url:lent.url,until:Date.now()+9*60_000};
+            if(!lent||portrait.epoch!==(s.photoEpoch??0)){lent?.revoke?.();throw Error(LIVE_FRAME_MISSING);}
+            const album=s.videoAlbum??=videoAlbum();
+            album.track(lent);
+            if(!videoId){
+              // Typed edits use the same revocable album as spoken edits.
+              // An unobserved frame may be used once, never saved as a URL.
+              const scene=portrait.scene;
+              delete portrait.scene;
+              portrait.source={id:'camera'};
+              if(frozen&&!frozen.still&&scene)portrait.source.albumId=album.take(frozen,scene);
+            }
           }
+          if(cameraLink&&!statusOnly&&!videoId&&stage==='生成图片'&&
+            (!portrait||portrait.mode==='latest'))shutter(requestToken,liveSource);
           const made=!lent&&!/^\s*makaron\s+edit\b/u.test(args.command)&&shelfFor(s)?assets.current?.(s.id):null;
           if(!lent&&!made)throw Error(LIVE_FRAME_MISSING);
           if(made)audit({type:'call.live-frame',voiceSessionId:s.id,use:'create',lapsed:true,asset:made});
@@ -1122,6 +1128,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           if(signal.aborted||!current(s))throw Error('本次任务已取消');
           if(missing){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'missing-material'});throw Error(`本地校验未提交、未扣费：用户说的「${missing}」不在你手上（屏幕素材和常驻素材里都没有）。不要凭文字硬画一个，也不要拿别的图顶替：用 delegate_to_v 把用户的原话完整交给后台，它能取到这样东西；并告诉用户这件事交给后台了，要多等一会儿。如果用户其实指的是屏幕上的某张图，对着名字重写命令。`);}
         }
+        if(cameraLink&&portrait&&portrait.epoch!==(s.photoEpoch??0))throw Error(LIVE_FRAME_MISSING);
         const shelved=shelfFor(s)&&!statusOnly?assets.begin(s.id,{command:args.command,turn:requestToken,inferReference:infer,portrait}):{command:args.command};
         if(shelved.error){audit({type:'tool.media-cli',voiceSessionId:s.id,callId,phase:'refused'});throw Error(shelved.error);}
         // What was asked to be made, not a question about it: finished and sent on if the caller hangs up.
@@ -1164,12 +1171,12 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
               requested:modelAt>=0?argv[modelAt+1]:undefined,resultId:shelved.id,refs,state:'spawned'}});
           };
           const work=mediaRunner().then(runner=>{
-            if(portrait?.source.albumId&&(!s.videoAlbum.get(portrait.source.albumId)||portrait.epoch!==(s.photoEpoch??0)))throw Error(LIVE_FRAME_MISSING);
+            if(cameraLink&&portrait&&(portrait.epoch!==(s.photoEpoch??0)||(portrait.source.albumId&&!s.videoAlbum.get(portrait.source.albumId))))throw Error(LIVE_FRAME_MISSING);
             return runner.execute(command,executionSignal,{reuseExisting:statusOnly,requestToken,photoJob:Boolean(portrait),onStart});
           });
           if(shelved.id)work.catch(error=>void assets.finish(s.id,shelved.id,{isError:true,why:String(error?.message??error)}));
           const cleanup=work.then(()=>{},()=>{});
-          if(portrait?.source.albumId)void cleanup.then(()=>s.videoAlbum.release(cameraLink));
+          if(cameraLink&&portrait)void cleanup.then(()=>s.videoAlbum.release(cameraLink));
           cleanup.outlives=Boolean(shelved.id);cleanup.afterCall=afterCall;s.localCleanups.add(cleanup);
           cleanup.then(()=>{s.localCleanups.delete(cleanup);if(s.closed&&!s.backend.snapshot()&&![...s.localCleanups].some(w=>w.afterCall))detached.delete(s);});
           if(s.creationPending?.has(callId)){s.creationTurn=s.creationPending.get(callId);s.creationPending.delete(callId);}
@@ -1444,7 +1451,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       }
       // Seed can stream a tool before transcription.completed. Never borrow
       // a prior caller turn (or a later moving frame) while this speech is open.
-      const liveTool=s.model==='ultra'&&s.frameUse?.create&&s.seeing&&
+      const liveTool=traitsOf(s).portraitPlanner&&s.frameUse?.create&&s.seeing&&
         (call.name===CREATE_VISUAL_TOOL.name||call.name==='delegate_to_v'||call.name==='exec'&&/^\s*makaron\s+edit\b/u.test(call.args?.command??''));
       if(liveTool&&!call.hostStarted&&(s.videoGate||!s.latestUserTurn)){
         const gate=s.videoGate??=Promise.withResolvers();
@@ -1548,7 +1555,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         try{if(!s.visualTool)throw Error('本通话未开放创作。');
           if(!mediaStatusQuestion(requestTurn?.text)){
             createVisualExecution(visual); // Validate the original schema before replacing its references.
-            if(s.model==='ultra'&&ultra?.chat&&shelfFor(s)&&assets.canLook&&visual.kind!=='video'&&(captured.shot||captured.frame&&!captured.frame.still)){
+            if(traitsOf(s).portraitPlanner&&ultra?.chat&&shelfFor(s)&&assets.canLook&&visual.kind!=='video'&&(captured.shot||captured.frame&&!captured.frame.still)){
               const chat=s.iphone?.ultraStandard&&ultra.iphoneChat?ultra.iphoneChat:ultra.chat;
               try{
                 visual=await planPortrait({chat,assets,owner:s.id,captured,request:requestTurn?.text??'',visual,
@@ -1566,7 +1573,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
             if(!edit&&portraitTurns.has(requestTurn)&&visual.kind!=='video')throw Error('本轮必须绑定原片和V，不能退回纯文字生成。');
             if(edit){
               if(requestTurn)portraitTurns.add(requestTurn);
-              portrait={source:edit.source,detail:edit.detail,mode:visual.photo,order:photoOrder,shot:captured.shot,epoch:captured.epoch};
+              portrait={source:edit.source,...(edit.source.frame?{scene:captured.cameraScene}:{}),detail:edit.detail,mode:visual.photo,order:photoOrder,shot:captured.shot,epoch:captured.epoch};
               visual=edit.args;
             }
           }
@@ -1584,7 +1591,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       const ownerBridge=s.bridge;s.toolOwners.set(call.callId,ownerBridge);
       s.pending.set(call.callId,controller);
       const trace={turn:captured.turn,upper,refusal,speaker:captured.speaker,mode:portrait?.mode??videoDecision?.mode,
-        ...(portrait&&s.model==='ultra'&&assets?.canLook&&portraitChat()?{planner:'ultra'}:{})};
+        ...(portrait&&traitsOf(s).portraitPlanner&&assets?.canLook&&portraitChat()?{planner:'ultra'}:{})};
       if(portrait||editCommand||upper===CREATE_VISUAL_TOOL.name||videoDecision)
         photoJobs.set(call.callId,{turn:requestTurn??s,portrait,trace});
       const mediaCommand=call.name==='exec'&&s.mediaCliAvailable&&/^\s*makaron(?:\s|$)/u.test(call.args?.command??'');
@@ -2488,7 +2495,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     /** Whether the call holds a current picture (never the picture itself). */
     photoOnShelf(id){
       const s=sessions.get(id);
-      return current(s)&&s.model==='ultra'&&shelfFor(s)&&!s.seeing;
+      return current(s)&&traitsOf(s).portraitPlanner&&shelfFor(s);
     },
     photoReady(id){sessions.get(id)?.flushScreen?.();},
     hasLiveFrame:id=>frames.has(id),
