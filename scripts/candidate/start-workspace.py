@@ -19,6 +19,8 @@ p.add_argument('--vlab-owner', help='Use only this Candidate’s own mounted pro
 p.add_argument('--share-skill', action='append', default=[], metavar='NAME=SHA256',
                help='Pin a reviewed VLab workspace SKILL.md as a read-only reference')
 args = p.parse_args()
+if args.vlab_owner and os.uname().nodename != os.environ.get('VOICE_LAB_EXPECTED_HOST'):
+    raise SystemExit('VLab host not pinned or unexpected')
 assert re.fullmatch(r'voice-' + ('d' if args.vlab_owner else 'c') + r'-[a-z0-9-]{2,18}', args.name)
 assert re.fullmatch('[0-9a-f]{40}', args.commit)
 name = args.name
@@ -52,7 +54,6 @@ for path in ['lab/realtime-direct-tools/workspace-worker.mjs','lab/voice-ai.mjs'
 image = private / 'files.ext4'
 if args.vlab_owner:
     lab = pathlib.Path('/srv/vlab-production-mirror/labs')
-    assert os.uname().nodename == 'VM-0-4-ubuntu'
     assert json.loads((lab/'control/integration.json').read_text())['owner'] == args.vlab_owner
     project = lab/'instances/db91-parity/workspace/w1/projects'/name
     assert project.resolve() == project and project.is_mount()

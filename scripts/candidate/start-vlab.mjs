@@ -5,7 +5,8 @@ import {labGateway} from './vlab-gateway.mjs';
 import {sharedProjects} from './vlab-project.mjs';
 
 const {VOICE_LAB_NAME:name,VOICE_LAB_SESSION:sessionKey,VOICE_WORKSPACE_SOCKET:socket} = process.env;
-if (hostname()!=='VM-0-4-ubuntu' || !/^voice-d-[a-z0-9-]{1,18}$/u.test(name) ||
+if (!process.env.VOICE_LAB_EXPECTED_HOST || hostname()!==process.env.VOICE_LAB_EXPECTED_HOST ||
+    !/^voice-d-[a-z0-9-]{1,18}$/u.test(name) ||
     socket!=='/run/'+name+'/work.sock' || !sessionKey?.startsWith('agent:makaron:explicit:vlab-dev-'+name+'-') ||
     !process.env.GPT_LIVE_H5_ACCESS_TOKEN || !process.env.GPT_LIVE_H5_PUBLIC_ORIGIN || !process.env.VOICE_LESSONS_DIR ||
     process.env.VOICE_DEFAULT_MODEL!=='ultra' || process.env.VOICE_ULTRA!=='1' ||

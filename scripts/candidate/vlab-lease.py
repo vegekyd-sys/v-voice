@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 project, owner = sys.argv[1:]
-if (socket.gethostname() != 'VM-0-4-ubuntu' or os.geteuid()
+if (not os.environ.get('VOICE_LAB_EXPECTED_HOST') or socket.gethostname() != os.environ['VOICE_LAB_EXPECTED_HOST'] or os.geteuid()
         or not re.fullmatch('voice-d-[a-z0-9-]{1,18}', project)
         or not re.fullmatch('[a-z0-9-]{1,90}', owner)):
     sys.exit('Invalid VLab lease service')
