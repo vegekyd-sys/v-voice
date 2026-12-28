@@ -81,12 +81,13 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
   const client = await connect({url:'ws://127.0.0.1:24993',token,scopes:['operator.read','operator.write'],
     caps:[],subscribeSessions:false,onEvent});
   // Discover once at service startup. The real Gateway rechecks permission
-  // on every invocation. Never offer arbitrary tool forwarding or host exec.
+  // on every invocation. The lab memory index isn't project-scoped. Use
+  // the mounted files for project recall, never the account-wide index.
   const reads=new Set();
   if (lookups) {
     const catalog=await client.request('tools.catalog',{agentId:'makaron',includePlugins:true},{timeoutMs:15000});
     for (const group of catalog.groups??[]) for (const {id} of group.tools??[])
-      if (['web_search','web_fetch','memory_search'].includes(id)) reads.add(id);
+      if (id==='web_search' || id==='web_fetch') reads.add(id);
   }
   async function lookup({agentId,sessionKey:target,name,args}) {
     if (agentId!=='makaron' || target!==sessionKey || !reads.has(name)) throw Error('Lookup not allowed');
@@ -96,8 +97,7 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
       const r=await client.request('tools.invoke',{agentId,sessionKey,name,args:checked},{timeoutMs:25000});
       const info=r?.output?.details;
       if (r?.ok!==true || r.output?.isError || info?.disabled || info?.unavailable || info?.error)
-        return {ok:false,error:{code:'LOOKUP_UNAVAILABLE',message:name==='memory_search'
-          ?'VLab 个人记忆暂不可用，无法确认；项目文件可在工作区单独查。':'本次查询没有成功。'}};
+        return {ok:false,error:{code:'LOOKUP_UNAVAILABLE',message:'本次查询没有成功。'}};
       return r;
     } finally { release(); }
   }
@@ -151,7 +151,7 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
     const last=[...tasks.values()].at(-1);
     if (!last) return {ok:true,active:false,status:'none'};
     return {ok:true,active:last.status==='running',status:last.status==='ok'?'completed':last.status,
-      ...(last.text && {summary:last.text.slice(0,280)}),...(last.error && {error:last.error})};
+      ...(last.text && {summary:last.text.slice(0,4000)}),...(last.error && {error:last.error})};
   }
   return {
     labSession:sessionKey, openProject:projects.openProject,
@@ -163,10 +163,11 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
       if (method==='tools.catalog') return {groups:reads.size?[{tools:[...reads].map(id=>({id}))}]:[]};
       if (method==='tools.invoke') return lookup(p);
       if (method==='chat.history' && p.sessionKey===sessionKey) {
-        // No lab transcripts or calls to the remote Gateway on the dial path.
-        const last=projectStatus();
-        const status=last.active?'上一次电话委托还在后台处理。':
-          last.summary ? '上一次电话的后台项目回执（历史资料）：'+last.summary : '';
+        // Keep the receipt out of unrelated turns. Read it from the status
+        // tool on demand, including after hangup. No dial-time Gateway call.
+        const last=[...tasks.values()].at(-1);
+        const status=last?.status==='running'?'上一次电话委托还在后台处理。':
+          last ? '上一次电话有后台委托，可查项目状态和回执。' : '';
         return {messages:status?[{role:'assistant',content:[{type:'text',text:status}]}]:[]};
       }
       if (method==='voice.product.task.start') return start(p);

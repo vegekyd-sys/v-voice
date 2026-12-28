@@ -2000,8 +2000,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       if(control>=0){
         const t=tools[control];
         const {text}=t.parameters.properties;
-        tools[control]={...t,description:'查询本项目当前或最近一次电话委托的状态和回执，包含挂断后继续的任务。仅支持 status。',
-          parameters:{...t.parameters,properties:{mode:{type:'string',enum:['status']},text}}};
+        tools[control]={...t,description:'查询当前或最近一次电话委托，包含挂断后继续的任务。状态用一句话说清结果，按需再讲细节。',
+          parameters:{...t.parameters,properties:{mode:{type:'string',enum:['status']},text:{...text,description:'来电者的查询原话'}}}};
       }
     }
     // (A lesson looks things up only with a tool this caller was given.)

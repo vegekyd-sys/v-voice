@@ -252,21 +252,21 @@ test('VLab advertises a narrow, typed intersection and shares a lease across con
     connect:async()=>({ready:true,request:async(method,p)=>{
       if(method==='tools.catalog') {
         catalog.push(p);
-        return {groups:[{tools:['memory_search','web_search','exec','browser','sessions_send'].map(id=>({id}))}]};
+        return {groups:[{tools:['memory_search','web_search','web_fetch','exec','browser','sessions_send'].map(id=>({id}))}]};
       }
       assert.equal(method,'tools.invoke');
       started.push(p);
       return new Promise(resolve=>results.push(resolve));
     }})});
   const names=(await gateway.request('tools.catalog')).groups[0].tools.map(t=>t.id);
-  assert.deepEqual(names,['memory_search','web_search']);
+  assert.deepEqual(names,['web_search','web_fetch']);
   assert.deepEqual(catalog,[{agentId:'makaron',includePlugins:true}]);
   assert(gateway.labTools.has('web_search') && !gateway.labTools.has('exec'));
   const call=opts=>gateway.request('tools.invoke',{name:'web_search',args:{query:'示例'},sessionKey,agentId:'makaron',...opts});
-  for(const opts of [{name:'exec'},{name:'web_fetch'},{agentId:'foreign'},{sessionKey:'other'},{args:{query:'示例',command:'anything'}}])
+  for(const opts of [{name:'exec'},{name:'memory_search'},{agentId:'foreign'},{sessionKey:'other'},{args:{query:'示例',command:'anything'}}])
     await assert.rejects(call(opts));
   assert.equal(leases,0);
-  const first=call({}),second=call({name:'memory_search'});
+  const first=call({}),second=call({name:'web_fetch',args:{url:'https://example.com/'}});
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(leases,1);
   assert.deepEqual(started.map(o=>o.sessionKey),[sessionKey,sessionKey]);
@@ -294,6 +294,6 @@ test('two simultaneous submissions share the original receipt and never race a s
   assert.equal(gateway.projectStatus().status,'completed');
   assert.match(gateway.projectStatus().summary,/暂停/);
   const history=await gateway.request('chat.history',{sessionKey});
-  assert.match(history.messages[0].content[0].text,/暂停/);
-  assert.doesNotMatch(JSON.stringify(history),/\.draft-|widgets\//);
+  assert.match(history.messages[0].content[0].text,/可查项目状态/);
+  assert.doesNotMatch(JSON.stringify(history),/暂停|\.draft-|widgets\//);
 });
