@@ -47,6 +47,23 @@ function toolIndex(effective,catalog) {
   return [...byName.values()].filter(Boolean);
 }
 
+// Soundex suggests missing Latin names after a lookup. These are never
+// aliases for a read or an invocation. Callers still need the exact id.
+function soundex(name) {
+  const word=name.toLowerCase().replace(/[^a-z]/g,'');
+  if (word.length<4) return;
+  const group=c=>['aeiouy','bfpv','cgjkqsxz','dt','l','mn','r'].findIndex(s=>s.includes(c));
+  let last=group(word[0]), key=word[0];
+  for (const c of word.slice(1)) {
+    const next=group(c);
+    if (next<0) continue; // h and w do not separate repeated consonants.
+    if (next && next!==last) key+=next;
+    if (key.length===4) break;
+    last=next;
+  }
+  return key.padEnd(4,'0');
+}
+
 // Keyword ranking only runs after the model chooses to search. No matching
 // against speech, no automatic dispatch or extra model on a normal turn.
 function results(items,query,offset) {
@@ -178,6 +195,12 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
     const term=query.trim().toLowerCase();
     const weak=/^[a-z0-9]+$/.test(term) && !hits.matches.some(m=>
       (m.tool??m.skill).toLowerCase().includes(term) || m.description.toLowerCase().split(/[^a-z0-9]+/).includes(term));
+    const code=!offset && (weak||!hits.total||miss) && /^[a-z][a-z ._-]{3,39}$/.test(term) && soundex(term);
+    if (code) {
+      const hints=[...(s??[]),...(t??[])].filter(x=>soundex(x.skill??x.tool)===code)
+        .sort((a,b)=>(a.skill??a.tool).length-(b.skill??b.tool).length).slice(0,4);
+      if (hints.length) hits.similarNames=results(hints,'*',0).matches;
+    }
     return {ok:true,...hits,...(!t||!s?{partial:true}:{}),
       ...((miss || weak || !hits.total) && s?.length && !offset && {skillNames:alternatives(s)})};
   }
@@ -185,8 +208,9 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
   // A miss may be a display name or a guessed identifier. Return choices
   // with the refusal, without ever running a near match.
   async function missing(name) {
-    const {matches,skillNames}=await search(name,0,true);
-    return matches?.length || skillNames ? {ok:false,error:'名称未命中，未执行。可选项见下。',matches,skillNames} : refusal;
+    const {matches,skillNames,similarNames}=await search(name,0,true);
+    return matches?.length || skillNames || similarNames ?
+      {ok:false,error:'名称未命中，未执行。可选项见下。',matches,skillNames,similarNames} : refusal;
   }
 
   async function execute(input,signal) {

@@ -100,6 +100,28 @@ test('an empty lookup gives short foreign identifiers, not instructions or extra
   assert.equal(f.state.runs,0);
 });
 
+test('transcribed Latin names offer catalogue choices only, never aliases for execution',async()=>{
+  const f=setup();
+  f.skills.push(guide('scene-cli'),{...guide('sincly'),disabled:true});
+  f.tools.push(fresh('workboard_stats'),{...fresh('robert'),risk:'high'});
+  let m=await f.run({query:'syncly'});
+  assert.equal(m.total,0);
+  assert.deepEqual(m.similarNames,[{skill:'scene-cli',description:guide('').description}]);
+  assert.equal((await f.run({query:'scene'})).similarNames,undefined);
+  assert.equal((await f.run({query:'syncly',offset:6})).similarNames,undefined);
+  m=await f.run({skill:'syncly'});
+  assert.equal(m.ok,false);
+  assert.equal(m.similarNames[0].skill,'scene-cli');
+  m=await f.run({tool:'workbord'});
+  assert.equal(m.ok,false);
+  assert.equal(m.similarNames[0].tool,'workboard_stats');
+  assert.equal((await f.run({query:'Rupert'})).similarNames[0].callable,false);
+  assert.equal(f.state.leases,0);
+  assert.equal(f.state.runs,0);
+  f.skills.length=0;
+  assert.equal((await f.run({query:'syncly'})).similarNames,undefined);
+});
+
 test('coalesced cold load never runs a tool, and search results are limited',async()=>{
   const pending=Promise.withResolvers();
   const f=setup({delay:pending.promise});
