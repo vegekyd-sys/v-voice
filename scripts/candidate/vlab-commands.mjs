@@ -256,8 +256,11 @@ export async function commandRegistry(bindings,launch=spawn,terminal=new Set(),s
     const names=new Set([term,...skills.flatMap(s=>[...s.bins??[],s.skill])]);
     const found=[...names].filter(installed).slice(0,12);
     if (found.length || term.length<2 || !id.test(term) || programs.has(term)) return found;
+    // ASR can capitalize acronyms. Only suggestions ignore case. Return the
+    // installed spelling and still require the exact program for execution.
+    const prefix=term.toLowerCase();
     for (const name of terminal.keys?.()??[]) {
-      if (name.startsWith(term) && installed(name)) found.push(name);
+      if (name.toLowerCase().startsWith(prefix) && installed(name)) found.push(name);
       if (found.length===6) break;
     }
     return found;

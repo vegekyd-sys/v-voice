@@ -337,4 +337,7 @@ test('terminal completion offers mounted binaries only, never an implicit alias 
   assert.equal((await a.ask({query:'c'})).bash,undefined);
   assert.deepEqual((await a.ask({query:'copy'})).bash.programs,['copy']);
   assert.equal((await a.ask({query:'../pr'})).bash,undefined);
+  assert.deepEqual((await a.ask({query:'PR'})).bash, r.bash);
+  assert.deepEqual((await a.ask({query:'CoPY'})).bash.programs, ['copy']);
+  assert.equal((await a.ask(call(['CoPY','--help']))).ok,false);
 });
