@@ -1843,7 +1843,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) await startVoicePhone();
 
 // Isolated integrations may supply their own restricted transport. The normal
 // entry point never selects an alternate Gateway from a link or request.
-export async function startVoicePhone({connectCandidate} = {}) {
+export async function startVoicePhone({connectCandidate,modelStandby} = {}) {
   const preview = process.env.GPT_LIVE_H5_PREVIEW === "1";
   // Lessons: on when the service is given a lesson directory (VOICE_LESSONS_DIR). A call teaches a published lesson;
   // VOICE_LESSONS_PLAY_URL is the entry a lesson's preview links to for that ({id} is the lesson).
@@ -1903,7 +1903,7 @@ export async function startVoicePhone({connectCandidate} = {}) {
     // and the voice model is told what is on the caller's screen. On wherever the board streams (VOICE_BOARD_ASSETS=0 turns it off).
     const assetsOn=process.env.VOICE_BOARD_ASSETS!=='0'&&process.env.VOICE_BOARD_STREAM!=='0';
     const board=boardDirectorFromEnv(process.env,{audit:voiceAudit,prefetch:query=>photos?.find(query),...(canvas?{eye:complete=>createBoardEye({complete,find:query=>photos?.find(query)})}:{}),defer:process.env.VOICE_BOARD_STREAM==='0'&&process.env.VOICE_BOARD_LESSON_SOURCE!=='parallel',...(process.env.VOICE_BOARD_UNIFIED==='0'?{}:{illustrate:args=>lesson?.illustrate(args)??null,
-      ...(process.env.VOICE_BOARD_STREAM==='0'?{}:{stream:process.env.VOICE_BOARD_FOLLOW!=='word'?{instructions:(canvas?CANVAS_CUE_INSTRUCTIONS:CUE_INSTRUCTIONS)+(assetsOn?ASSET_NOTES+ASSET_MAKE_NOTES:'')+(process.env.VOICE_PLACES==='1'?PLACE_NOTES:''),refine:refineCueOp,turns:cueTurns,cue:true,...(canvas?{canvas:true}:{})}:{instructions:STREAM_INSTRUCTIONS+(assetsOn?ASSET_NOTES:'')+(process.env.VOICE_PLACES==='1'?PLACE_NOTES:''),refine:refineStreamOp}})})});
+      ...(process.env.VOICE_BOARD_STREAM==='0'?{}:{stream:process.env.VOICE_BOARD_FOLLOW!=='word'?{instructions:(canvas?CANVAS_CUE_INSTRUCTIONS:CUE_INSTRUCTIONS)+(assetsOn?ASSET_NOTES+ASSET_MAKE_NOTES:'')+(process.env.VOICE_PLACES==='1'?PLACE_NOTES:''),refine:refineCueOp,turns:cueTurns,cue:true,...(connectCandidate && {modelStandby}),...(canvas?{canvas:true}:{})}:{instructions:STREAM_INSTRUCTIONS+(assetsOn?ASSET_NOTES:'')+(process.env.VOICE_PLACES==='1'?PLACE_NOTES:''),refine:refineStreamOp}})})});
     const assets=board&&assetsOn?createAssetShelf({director:board,...(process.env.VOICE_SELF_IMAGE==='0'?{}:{standing:[SELF_IMAGE]}),audit:event=>board.log?.(event),lookWaitMs:Math.max(0,Math.min(6000,Number(process.env.VOICE_BOARD_LOOK_WAIT_MS??0)||0)),makeLimit:Math.max(0,Math.min(6,Number(process.env.VOICE_BOARD_MAKE_MAX??3)||0)),
       // One look at each thing made, on the board's own model, so V can say what is really in it (VOICE_BOARD_LOOK=0: no look).
       see:process.env.VOICE_BOARD_LOOK==='0'?null:createAssetEye({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'700'})})}):null;

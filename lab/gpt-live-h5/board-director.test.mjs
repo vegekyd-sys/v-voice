@@ -359,6 +359,41 @@ test('a script\'s page is started when the script arrives; the caller\'s screen 
   assert.notEqual((await director.run({owner: 'c', trigger: 'assistant_end', clientRev: director.scene('c').rev, turns: [{role: 'assistant', text: '佛罗伦萨其实更适合慢慢逛，两天就够了。'}]})).reason, 'same');
 });
 
+test('the optional standby gets the entire original board request and only one draw can win',async()=>{
+  const {hedged}=await import('./board-director.mjs');
+  const messages=[{role:'system',content:'unchanged model instructions'},{role:'user',content:'讲解稿'.repeat(1400)}];
+  for(const state of ['stalled','empty','failed','quick']){
+    let attempts=0,primary;
+    const complete=async function*({signal}){
+      primary=signal;
+      if(state==='failed') throw Error('offline');
+      if(state==='quick'){yield 'primary';return;}
+      yield '';
+      if(state==='stalled') await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+    };
+    const standby=async function*(request){
+      attempts++;
+      assert.equal(request.messages,messages);
+      yield 'second';yield ' answer';
+    };
+    const chunks=[];
+    for await(const chunk of hedged(complete,{messages,standby},10)) chunks.push(chunk);
+    assert.equal(attempts,state==='quick'?0:1);
+    assert.equal(primary.aborted,state!=='quick');
+    assert.deepEqual(chunks,state==='quick'?['primary']:['second',' answer']);
+  }
+});
+
+test('aborting a late board before the delay never starts the standby',async()=>{
+  const {hedged}=await import('./board-director.mjs');
+  const stop=new AbortController();
+  let attempts=0;
+  const complete=async function*(){stop.abort();};
+  const standby=async function*(){attempts++;yield 'should not arrive';};
+  for await(const chunk of hedged(complete,{messages:[],signal:stop.signal,standby},10)) assert.fail(chunk);
+  assert.equal(attempts,0);
+});
+
 test('hedged: a reply that has not started in time is raced by a second request', async () => {
   const {hedged} = await import('./board-director.mjs');
   let calls = 0;

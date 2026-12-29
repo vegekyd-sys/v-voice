@@ -304,24 +304,32 @@ export const mayAskForLesson = text => /讲解|解释|讲讲|讲一|科普|再�
  * within `afterMs` (one answer in a call took 9.5 s to start while the caller
  * looked at an empty page). Whichever speaks first is used; the other is dropped.
  */
-export async function* hedged(complete, {messages, signal}, afterMs = 2500, setTimer = setTimeout, clearTimer = clearTimeout) {
+export async function* hedged(complete, {messages, signal, standby}, afterMs = 2500, setTimer = setTimeout, clearTimer = clearTimeout) {
   const runs = [];
-  const start = () => {
+  const start = (source=complete) => {
     const controller = new AbortController(), stop = () => controller.abort();
     if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, {once: true});
-    const iterator = complete({messages, signal: controller.signal})[Symbol.asyncIterator]();
+    const iterator = source({messages, signal: controller.signal})[Symbol.asyncIterator]();
     const run = {controller, iterator};
-    run.first = iterator.next().then(result => ({run, result}), error => ({run, error}));
+    // Some providers open the stream with a role-only, empty delta.
+    // Do not let it cancel a standby before any content has arrived.
+    const first = async () => {
+      let r = await iterator.next();
+      while (standby && !r.done && r.value === '' && !controller.signal.aborted) r = await iterator.next();
+      return r;
+    };
+    run.first = first().then(result => ({run, result}), error => ({run, error}));
     runs.push(run);
   };
   start();
   let timer = null;
   const late = new Promise(resolve => { timer = setTimer(() => resolve(null), afterMs); });
   let won = await Promise.race([runs[0].first, late]);
-  if (!won && !signal?.aborted) {
-    start();
+  const failed = run => run.error || (standby && run.result.done);
+  if ((!won || (standby && failed(won))) && !signal?.aborted) {
+    start(standby);
     won = await Promise.race(runs.map(run => run.first));
-    if (won.error) won = await runs.find(run => run !== won.run).first;
+    if (failed(won)) won = await runs.find(run => run !== won.run).first;
   } else if (!won) won = await runs[0].first;
   clearTimer(timer);
   for (const run of runs) if (run !== won.run) { run.controller.abort(); Promise.resolve(run.iterator.return?.()).catch(() => {}); }
@@ -1038,7 +1046,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
           if (row.notes.title && row.scene.title !== row.notes.title && !followUp) accept({op:'scene', title:row.notes.title}, true);
           accept({op:'put', block:{id:'photos', t:'list', look:'gallery', items:album}}, true);
         }
-        else for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal}, hedgeMs) : complete({messages, signal: controller.signal}))) {
+        else for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal, standby:model ? stream.modelStandby : undefined}, hedgeMs) : complete({messages, signal: controller.signal}))) {
           if (controller.signal.aborted) break;
           parser.feed(chunk);
         }

@@ -27,5 +27,21 @@ if (process.env.VOICE_MEDIA_CLI==='1') {
   await writeFile(file,await readFile(join(process.env.CREDENTIALS_DIRECTORY,'makaron')),{flag:'wx',mode:0o600});
   labMedia=createVoiceMediaCli({accounts:createMediaAccounts(null,file)});
 }
-await startVoicePhone({connectCandidate:options=>labGateway({...options,sessionKey,projects,lookups:true,
+// The existing slow-start race already sends a second request. In the
+// lab, use our managed route for that second 3D draw so a stalled origin
+// cannot strand both. Same messages, no tools, no change to call audio.
+async function* modelStandby({messages,signal}) {
+  const {ultraChatFromNexus}=await import('../../lab/realtime-direct-tools/ultra-voice-provider.mjs');
+  const {chat}=await ultraChatFromNexus();
+  if (signal.aborted) return;
+  const start=Date.now();
+  let first=true;
+  for await (const item of chat({messages,signal,tools:[],temperature:0.3,disposition:true})) {
+    if (item.type!=='text' || !item.text) continue;
+    if (first) console.info('VLab 3D standby first text ms',Date.now()-start);
+    first=false;
+    yield item.text;
+  }
+}
+await startVoicePhone({modelStandby,connectCandidate:options=>labGateway({...options,sessionKey,projects,lookups:true,
   library:'/run/'+name+'-guides/guide.sock',labMedia,leaseSocket:'/run/'+name+'-lease/lease.sock'})});
