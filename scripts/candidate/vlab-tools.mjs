@@ -332,6 +332,7 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
         return result;
       };
       invoke.commands=Boolean(exec);
+      if (exec && commands.limits) invoke.limits=commands.limits;
       // Optional no-argument shortcuts, from the same warm catalog. Never
       // wait, repeat native web tools or include guide text in a new turn.
       invoke.quick=(snapshot?.list??[]).filter(t=>['current','counts'].includes(t.mode))

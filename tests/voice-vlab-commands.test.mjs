@@ -159,12 +159,19 @@ test('a workstation enforces its own command grant and returns only the projecte
   t.after(()=>rm(dirname(socket),{recursive:true,force:true}));
   const calls=[];
   const server=await ownerCommandServer(grant,async(b,p)=>{
+    assert.equal(b,grant);
     calls.push(p);
     return {ok:true,raw:{identity:'lab',data:{title:'Receipt',size:3,password:'SECRET'}}};
   });
   await new Promise((resolve,reject)=>server.once('error',reject).listen(socket,resolve));
   t.after(()=>server.close());
   const client=async binding=>library(await commandRegistry([{...binding,socket}]));
+  const scoped=await commandRegistry([{...grant,socket,usage:'仅可创建私有文件。参数说明。'}]);
+  assert.equal(scoped.limits,'仅可创建私有文件');
+  const {service}=library(scoped);
+  assert.equal(service.openLibrary(sessionKey,()=>{},{turn:()=>1}).limits,scoped.limits);
+  assert.equal((await commandRegistry([{...grant,socket,usage:'项目'.repeat(60)}])).limits,'');
+  assert.equal((await commandRegistry([grant])).limits,'');
   const a=await client(grant);
   const [one,two]=await Promise.all([a.ask(call(argv)),a.ask(call(argv))]);
   assert.deepEqual(one,{ok:true,result:{'data.title':'Receipt','data.size':3}});

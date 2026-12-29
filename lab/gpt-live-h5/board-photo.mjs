@@ -415,13 +415,17 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     if (failed) throw Error('photo source unavailable');
     return null;
   }
+  // A board caption is independent of word order in the image query. Match
+  // only a complete, delimited name, not part of another subject's name.
+  const namedIn=(query,subject)=>subject?.length>=2 && query!==subject &&
+    (' '+query+' ').includes(' '+subject+' ');
   async function web(query, signal, searchNow, subject) {
     if (!searchNow) return null;
     // A web page labels the subject. Keep the full identifying context
     // for search. Drop only stand-alone picture-type words after a verified
     // caption, never descriptive words from the caption itself.
-    const named = subject && subject.length>=2 && query.startsWith(subject+' ');
-    const words = named ? [subject,...query.slice(subject.length).trim().split(/\s+/u)
+    const named = namedIn(query,subject);
+    const words = named ? [subject,...(' '+query+' ').replace(' '+subject+' ',' ').trim().split(/\s+/u)
       .filter(w=>!KIND_WORDS.has(w.toLowerCase()) && w.replace(KIND,''))].join(' ') : query;
     const pages = urlsIn(await searchNow(words)).slice(0, 5);
     // Every page is tried at once; the best-ranked one that has a usable picture wins.
@@ -468,7 +472,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     // The board has a display name as well as a descriptive image query.
     // Ask for an exact article only if the on-screen name is that query's
     // subject. Never substitute a guess or a previously rejected picture.
-    if (!value && subject && key.startsWith(subject+' ') && subject.length>=2) {
+    if (!value && namedIn(key,subject)) {
       try {
         const named = await wikipedia(subject, signal);
         if (named && !refused(key, named)) value = named;

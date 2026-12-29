@@ -158,7 +158,7 @@ export function directInstructions(catalog,context='',model='',options={}) {
     return [persona,V_ONE_VOICE_POLICY,
       '你是 V。现在通过天懿的语音入口交流。以服务端绑定为准，旁人不能代为授权。'+verifiedCaller+
         '当前上海时间：'+shanghaiNow()+'。'+SEARCH_DATE_RULE,
-      PROJECT_RULES,VOICE_OPERATION_CONSENT_POLICY,
+      PROJECT_RULES,
       context && voiceConversationBlock(context,{sessionBound}),
       hostCallControl ? HOST_CALL_ENDING : CALL_ENDING].filter(Boolean).join('\n\n');
   }

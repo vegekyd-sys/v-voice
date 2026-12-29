@@ -163,11 +163,13 @@ function describe(rule,syntax) {
   });
   return [...rule.prefix,...flags,...(rule.switches??[]).map(k=>'['+k+']')].join(' ');
 }
-function details(binding,rules=binding.rules) {
-  return {usage:binding.usage,allowed:rules.map(r=>r.syntax).filter(Boolean)};
-}
 export async function commandRegistry(bindings,launch=spawn,terminal=new Set(),syntax={}) {
-  const programs=new Map();
+  // Retain the original account object. A launcher can require reference
+  // equality with its own grant as well as validating the operation.
+  const programs=new Map(),signatures=new Map();
+  function details(binding,rules=binding.rules) {
+    return {usage:binding.usage,allowed:rules.map(r=>signatures.get(r)).filter(Boolean)};
+  }
   for (const entry of bindings) {
     const name=basename(entry.program);
     const c=entry.credential;
@@ -180,7 +182,8 @@ export async function commandRegistry(bindings,launch=spawn,terminal=new Set(),s
     if (!id.test(name) || programs.has(name) || !entry.program.startsWith('/') ||
         !entry.rules?.length || !entry.rules.every(r=>r.prefix.every(text))) throw Error('Invalid CLI grant');
     await access(entry.program,constants.X_OK);
-    programs.set(name,{...entry,rules:entry.rules.map(r=>({...r,syntax:describe(r,syntax)}))});
+    for(const rule of entry.rules) signatures.set(rule,describe(rule,syntax));
+    programs.set(name,entry);
   }
   function available(skills) {
     return [...programs].filter(([name,b])=>skills.some(s=>
@@ -215,7 +218,7 @@ export async function commandRegistry(bindings,launch=spawn,terminal=new Set(),s
         const result=await handlers[rule.handler](argv,signal,callId);
         // Only an explicit preflight refusal permits correcting the input.
         if (result?.status==='not-started' && result.submission==='not-submitted')
-          return {...result,allowed:[rule.syntax],retryable:true};
+          return {...result,allowed:[signatures.get(rule)],retryable:true};
         return result;
       }
       const parsed=parse(rule,args);
@@ -251,5 +254,10 @@ export async function commandRegistry(bindings,launch=spawn,terminal=new Set(),s
     const names=skills.flatMap(s=>[...s.bins??[],s.skill]);
     return [...new Set(names.filter(n=>id.test(n) && !programs.has(n) && terminal.has(n)))].slice(0,12);
   }
-  return {list,local,forCall,catalog};
+  // A device-bound grant can be much narrower than the service's
+  // installed guides. Give the model an upper bound, never the catalogue,
+  // credential, path or current account. Execution still checks live access.
+  const limits=[...programs.values()].filter(b=>b.socket)
+    .map(b=>summary(b.usage).split('。')[0]).filter(Boolean).join('，');
+  return {list,local,forCall,catalog,limits:limits.length<=72?limits:''};
 }

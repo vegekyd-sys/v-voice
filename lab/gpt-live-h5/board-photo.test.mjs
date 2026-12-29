@@ -724,3 +724,18 @@ test('a reference page must match the board subject in its title before using a 
     assert.deepEqual(asked,['云雀 鸣禽']);
   }
 });
+
+test('the exact caption may follow its category, but never match within a longer name',async()=>{
+  for(const [query,ok] of [['鸣禽 云雀 官方 图片',true],['鸣禽 官方 云雀',true],['鸣禽 百云雀 图片',false]]){
+    const asked=[];
+    const finder=createPhotoFinder({lookup,languages:[],fetchImpl:async url=>{
+      if(url==='https://www.britannica.com/lark')return html('<title>云雀</title><img alt="云雀" src="/lark.jpg">');
+      if(url.endsWith('lark.jpg'))return image(distinct());
+      throw Error('Unexpected');
+    }});
+    const r=await finder.find(query,{subject:'云雀',completePrefetch:true,
+      search:async q=>{asked.push(q);return {results:[{url:'https://www.britannica.com/lark'}]};}});
+    assert.deepEqual(asked,[ok?'云雀 鸣禽':query]);
+    assert.equal(Boolean(r),ok);
+  }
+});

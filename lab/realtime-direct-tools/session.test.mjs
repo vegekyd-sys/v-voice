@@ -4989,7 +4989,10 @@ test('the VLab project describes its own authority and leaves normal account pol
   const test=directInstructions([], '', 'ultra',{workspace:true,sharedProject:true});
   assert.match(normal,/feishu_calendar/);
   assert.doesNotMatch(normal,/VLab|show_app|\/workspace/);
-  assert.doesNotMatch(test,/feishu_calendar|lark_read|openclaw_agent_control|send_task_updates/);
+  assert.doesNotMatch(test,/feishu_calendar|lark_read|openclaw_agent_control|send_task_updates|飞书日程/);
+  assert.ok(normal.includes(VOICE_OPERATION_CONSENT_POLICY));
+  assert.match(test,/询问、假设.*不授权/);
+  assert.match(test,/openclaw.*权限/);
   for(const key of ['VLab','旁人','/workspace','work/','3D','show_app','shown=true','cancel_task','end_call']) assert.ok(test.includes(key),key);
   assert.ok(test.length < normal.length);
   const read=directInstructions([], '最近项目回执', 'ultra',{workspace:true,sharedProject:true});
