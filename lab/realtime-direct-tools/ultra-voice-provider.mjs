@@ -94,7 +94,7 @@ const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 // What makes a piece of text worth saying: a letter, a digit or a Han character.
 const SPEAKABLE = /[\p{L}\p{N}]/u;
 const WORK_QUIET_MS = 8000;
-const WORK_NOTE = '对方等了一会儿。如果还要用工具，这一次可以在首个调用的 voice 里顺口说一句刚确认的、有用的新发现。没新进展就留空，不报步骤、不催等。能直接回答就回答。';
+const WORK_NOTE = '对方等了一会儿。还要用工具时，这次可在首个调用的 voice 里顺口提一个刚确认的新发现，十二字以内。不念清单或步骤。没新进展就留空，能答就直接答。';
 // Markup a reply may still carry: never read out.
 const unmark = text => text.replace(/[*#`_>|~]+/gu, '').replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1');
 // The words alone: the final text of an utterance adds punctuation its partials lack.
@@ -2650,9 +2650,10 @@ export class UltraVoiceBridge {
       const {actions, opening} = splitVoice(calls, schemas ?? this.tools);
       calls = actions;
       const aside = shareProgress && this.workExchange === exchange && !this.input && !this.clientPlaying &&
-        this.stoppedAt <= started && opening.length <= 80;
+        this.stoppedAt <= started && opening.length <= 16 && count(opening) <= 12;
       if (opening && !failure && (!receiptId || aside) && firstText == null && SPEAKABLE.test(opening)) {
         response.toolOpening = true;
+        response.workAside = Boolean(aside);
         firstText = this.now();
         const split = read(thought.push(opening).text);
         text += split.speech;
@@ -2889,7 +2890,11 @@ export class UltraVoiceBridge {
         // Successful native calls still supersede it immediately.
         const first=batch.message.tool_calls?.[0]?.function.name;
         const failed=result?.error || result?.isError || result?.ok===false;
-        if (!batch.ignored && this.workspace?.openclaw && first && (failed || !this.tools.some(t=>t.function.name===first)))
+        // A brief update is useful only while the caller is waiting. If
+        // the next result beats its first sound, let the answer go first.
+        if (opening.workAside)
+          this.stop(opening,'response-replaced',{queued:true,clearedResponseId:opening.id});
+        else if (!batch.ignored && this.workspace?.openclaw && first && (failed || !this.tools.some(t=>t.function.name===first)))
           opening.pendingProjectLead=true;
         else this.stop(opening, 'response-replaced', {queued:true});
       }

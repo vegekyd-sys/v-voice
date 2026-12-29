@@ -344,6 +344,7 @@ test('a long lookup can share one finding on the next step, without an extra req
   let now=100;
   box.activity=workspaceActivity(event=>progress.push(event));
   box.library=async input=>{
+    if (input.skill && !input.offset) await wait(()=>h.spoken.length);
     now+=9000;
     return input.skill ? {ok:true,guide:'private detail'} : {ok:true,matches:['one']};
   };
@@ -362,6 +363,34 @@ test('a long lookup can share one finding on the next step, without an extra req
   assert.deepEqual(progress.map(e=>e.stage),['catalog','guide','end']);
   assert.equal(new Set(progress.map(e=>e.callId)).size,1);
   assert.doesNotMatch(JSON.stringify(progress),/private|lookup|manual/);
+});
+
+test('a long aside is skipped whole and a quick result retires an unheard short aside',async t=>{
+  const box=await sandbox(t), delayed=Promise.withResolvers(), synthesized=[];
+  let now=100;
+  box.library=async input=>{
+    now+=input.query ? 11000 : 35;
+    return {ok:true,guide:'page'};
+  };
+  box.beforeAudio=async text=>{
+    synthesized.push(text);
+    if (text==='有新发现。') await delayed.promise;
+  };
+  const h=await phone(t,box,[
+    tool('query-1','openclaw',{query:'one'}),
+    tool('read-1','openclaw',{skill:'one',voice:'这段进度过长，不应该挡住正式答案。'}),reply('第一份好了。'),
+    tool('query-2','openclaw',{query:'two'}),
+    tool('read-2','openclaw',{skill:'two',voice:'有新发现。'}),reply('第二份好了。')]);
+  h.b.now=()=>now;
+  h.say('请看第一份。');
+  await wait(()=>h.spoken.includes('第一份好了。') && !h.workspace.busy);
+  assert.deepEqual(synthesized,['第一份好了。']);
+  h.say('再看第二份。');
+  await wait(()=>h.requests.length===6);
+  delayed.resolve();
+  await wait(()=>h.spoken.includes('第二份好了。'));
+  assert.deepEqual(h.spoken,['第一份好了。','第二份好了。']);
+  assert.doesNotMatch(JSON.stringify(h.requests.at(-1).messages.filter(m=>m.role==='assistant')),/有新发现|进度过长/);
 });
 
 test('a quick catalogue receipt cannot silence the opening while the agent reads a guide',async t=>{

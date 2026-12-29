@@ -259,12 +259,20 @@ function FoldedTurns({rows, options, animate, onToggle}) {
 // A single ink stroke follows the work, like V's pen on the board. The
 // words change in place and are never appended to the transcript.
 function WorkLine({work}) {
+  // Show the first step immediately. A second tool can return in 35 ms.
+  // Let adjacent steps settle without blinking or queuing stale labels.
+  const [text, setText] = useState(work.text);
+  useEffect(() => {
+    if (work.text === text) return;
+    const timer = setTimeout(() => setText(work.text), 180);
+    return () => clearTimeout(timer);
+  }, [text, work.text]);
   const stroke = 'M2 10 C6 10 7 4 9 4 S12 16 15 16 S21 2 25 2 C28 2 22 11 26 11 Q28 11 30 9';
   return <span className="work-line" role="status" aria-atomic="true">
     <svg viewBox="0 0 32 18" aria-hidden="true">
       <path d={stroke} opacity=".28"/><path d={stroke} pathLength="1"/>
     </svg>
-    <span className="work-words" key={work.text}>{work.text}</span>
+    <span className="work-words" key={text}>{text}</span>
     {work.canTalk && <span className="work-hint">可以接着聊</span>}
   </span>;
 }
