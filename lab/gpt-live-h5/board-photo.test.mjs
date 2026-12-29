@@ -725,6 +725,34 @@ test('a reference page must match the board subject in its title before using a 
   }
 });
 
+test('an alternate edition can supply the lead picture only for the same independently listed article',async()=>{
+  const original='https://baike.sogou.com/birds/lark';
+  const mobile='https://mobile.sogou.com/birds/lark';
+  const query='云雀 鸣禽 照片';
+  for(const mode of ['match','absent','other site','another path','query','wrong subject','unlabelled','unrelated title','unrelated photo','ambiguous','private','no caption']){
+    const edition=mode==='other site'?mobile.replace('sogou.com','example.org'):mobile;
+    const canonical=mode==='another path'?original+'/other':mode==='query'?original+'?item=2':original;
+    const share=mode==='private'?'https://intranet.example/photo.jpg':'https://pictures.example/lark.jpg';
+    const page='<title>'+(mode==='unrelated title'?'夜莺':'云雀')+' · 鸟类百科</title>'+
+      '<link rel="canonical" href="'+canonical+'">'+(mode==='ambiguous'?'<link rel="canonical" href="'+original+'/other">':'')+
+      (mode==='unlabelled'?'':'<meta content="'+(mode==='wrong subject'?'百云雀':'云雀')+'" property="og:title">')+
+      '<meta property="og:image" content="'+share+'?width=900">'+
+      '<img src="'+(mode==='unrelated photo'?'/unrelated.jpg':share+'?width=350')+'">';
+    const calls=[];
+    const search=async()=>({results:[{url:edition},...mode==='absent'?[]:[{url:original+'?source=web'}]]});
+    const finder=createPhotoFinder({lookup,languages:[],fetchImpl:async url=>{
+      calls.push(url);
+      if(url===edition)return html(page);
+      if(url===share+'?width=900')return image(distinct());
+      throw Error('Unavailable');
+    }});
+    const found=await finder.find(query,{subject:mode==='no caption'?undefined:'云雀',completePrefetch:true,search});
+    assert.equal(Boolean(found),mode==='match',mode);
+    assert.equal(calls.includes(share+'?width=900'),mode==='match',mode);
+    assert.ok(!calls.includes(canonical),'never fetch an address supplied as metadata');
+  }
+});
+
 test('the exact caption may follow its category, but never match within a longer name',async()=>{
   for(const [query,ok] of [['鸣禽 云雀 官方 图片',true],['鸣禽 官方 云雀',true],['鸣禽 百云雀 图片',false]]){
     const asked=[];

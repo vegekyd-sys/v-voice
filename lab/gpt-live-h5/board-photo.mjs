@@ -437,6 +437,26 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     }
     return '';
   }
+  // Two editions of an article can rank together while only one is
+  // reachable. Never follow a canonical link. Use it as evidence only
+  // when search independently listed the same reference and path, and
+  // the named share image is also the first image in this edition.
+  function alternatePicture(html,address,subject,pages) {
+    const links=(html.match(/<link\b[^>]*>/giu)??[]).filter(t=>attribute(t,'rel').toLowerCase()==='canonical');
+    if (links.length!==1) return '';
+    const url=new URL(attribute(links[0],'href'),address);
+    if (url.protocol!=='https:' || url.username || url.password || url.search || url.hash ||
+        url.pathname==='/' || url.pathname!==address.pathname || !REFERENCE.test(url.hostname)) return '';
+    const [, ...parent]=url.hostname.split('.');
+    if (parent.length<2 || url.hostname===address.hostname || !address.hostname.endsWith('.'+parent.join('.'))) return '';
+    const pathOf = href => href.split(/[?#]/u,1)[0];
+    if (!pages.some(p=>pathOf(p)===url.href)) return '';
+    const titles=(html.match(/<meta\b[^>]*>/giu)??[]).filter(t=>attribute(t,'property')==='og:title');
+    if (titles.length!==1 || squeeze(attribute(titles[0],'content'))!==squeeze(subject)) return '';
+    const share=sharePicture(html,address);
+    const first=attribute(/<img\b[^>]*>/iu.exec(html)?.[0]??'','src');
+    return share && first && pathOf(new URL(first,address).href)===pathOf(share) ? share : '';
+  }
   async function web(query, signal, searchNow, subject, begin) {
     if (!searchNow) return null;
     // A web page labels the subject. Keep the full identifying context
@@ -465,13 +485,17 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       // category used to look it up. Require both the page's own title
       // and the board's exact subject before trying the shorter caption.
       const title = /<title[^>]*>([^<]*)<\/title>/iu.exec(html)?.[1]??'';
-      const article = named && REFERENCE.test(address.hostname) && squeeze(title).includes(squeeze(subject));
+      const matches = named && squeeze(title).includes(squeeze(subject));
+      const article = matches && REFERENCE.test(address.hostname);
       let found = pagePicture(html,address.href,words) || (article && pagePicture(html,address.href,subject));
       if (article && (!found || /(?:^|[\/_.-])(?:bg|background)(?:[_.-]|$)/iu.test(new URL(found).pathname)))
         found = figure(html,address,title);
-      const image = found && await publicHttps(found, {lookup});
+      const alternate = !found && matches && !article && alternatePicture(html,address,subject,pages);
+      if (!found && !alternate) return null;
+      const image = await publicHttps(found || alternate, {lookup});
       const result = image ? await picture(image.href, downloading, address.hostname, query) : null;
-      return result && !downloading.aborted && !refused(query, result) && own(result, article?subject:query) ? {...result, host: address.hostname} : null;
+      const owner = article || alternate ? subject : query;
+      return result && !downloading.aborted && !refused(query, result) && own(result,owner) ? {...result, host: address.hostname} : null;
     })().catch(() => null);
     const tried = pages.map(load);
     let timer;
