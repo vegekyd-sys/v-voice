@@ -67,7 +67,19 @@ def gateway_providers():
 
 def subscription(provider, gateway):
     env = os.environ
-    if provider == "Gemini":
+    if provider == "Fireworks":
+        helper = Path(__file__).with_name("nexus.mjs")
+        result = subprocess.run(["node", str(helper)], env=cli_environment(), capture_output=True,
+                                text=True, timeout=25, check=True)
+        # OpenClaw can log transport diagnostics to stdout before the final JSON line.
+        plan = json.loads(result.stdout.splitlines()[-1])
+        if plan.get("state") == "unconfigured":
+            return {"state": "unconfigured"}
+        if plan.get("state") != "ready":
+            raise ValueError("Nexus unavailable")
+        windows = [window(w["label"], w["used"], w["reset"]) for w in plan["windows"]
+                   if w["label"] in ("月", "5 小时") and w["reset"] is not None]
+    elif provider == "Gemini":
         if not env.get("SCENE_GEMINI_RELAY_SECRET"):
             return {"state": "unconfigured"}
         raw = signed("gemini", "GET", "/v1/status", env["SCENE_GEMINI_PORT"],
@@ -153,10 +165,10 @@ def read(name, gateway=gateway_providers):
 
 
 def main(target):
-    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         gateway = pool.submit(gateway_providers)
         rows = list(pool.map(lambda name: read(name, gateway.result),
-                             ("Codex", "Claude Code", "Grok", "Gemini", "DeepSeek")))
+                             ("Codex", "Claude Code", "Gemini", "Fireworks", "Grok", "DeepSeek")))
     snapshot = {"version": 1, "updated": int(time.time()), "providers": rows}
     with tempfile.NamedTemporaryFile(mode="w", dir=target.parent, delete=False) as f:
         try:

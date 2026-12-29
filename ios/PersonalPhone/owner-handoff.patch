@@ -1,0 +1,230 @@
+diff --git a/native/ios-app/Poki/Chat/ChatModel.swift b/native/ios-app/Poki/Chat/ChatModel.swift
+index e83f13c7..a7b540b9 100644
+--- a/native/ios-app/Poki/Chat/ChatModel.swift
++++ b/native/ios-app/Poki/Chat/ChatModel.swift
+@@ -341,4 +341,16 @@ final class ChatModel {
+     private var taskCalls: [CallRecord] = []
+     private var taskResult: TaskResult?
++    private var personalTiming: ChatStepTiming?
++    private var firstDo: UInt64?
++    private var firstInput: UInt64?
++    private var observedPhone = false
++
++    func ownerMetrics(since start: UInt64) -> [String: Int] {
++        var metrics = personalTiming?.metrics(since: start) ?? [:]
++        if let at = firstDo, at >= start { metrics["firstDoMs"] = Int((at - start) / 1_000_000) }
++        if let at = firstInput, at >= start { metrics["firstInputMs"] = Int((at - start) / 1_000_000) }
++        metrics["toolMs"] = taskCalls.reduce(0) { $0 + $1.ms }
++        return metrics
++    }
+     private var messageScroll: MessageScroll?
+     private var countedScrollReplyQuestion: String?
+@@ -929,4 +941,10 @@ final class ChatModel {
+             let timing = ChatStepTiming(session: prepared.runSession, task: prepared.you.id)
+             timing.record("task_start", "engine=pi")
++            if kind == .handoff, VoiceKeypad.enabled {
++                personalTiming = timing
++                firstDo = nil
++                firstInput = nil
++                observedPhone = false
++            }
+             var pair: [String] = []
+             if !prepared.inSplitView, prepared.namedApps.count >= 2 {
+@@ -1038,4 +1056,5 @@ final class ChatModel {
+         taskResultCardMode = resultCardMode
+         let context = Harness.taskInstructions(for: taskPrompt,
++                                               ownerHandoff: personalTiming != nil,
+                                                inSplitView: splitSession != nil,
+                                                asking: includeAskUser,
+@@ -1052,4 +1071,20 @@ final class ChatModel {
+         let instructions = [context.text, restoredContext, prepared.continuation,
+                             Harness.connectorInstructions(loop.connectorTools.isEmpty ? [] : MCPConnectors.shared.connected.map(\.name))].compactMap { $0 }.joined(separator: "\n\n")
++        // A validated finish_task already holds the typed result consumed by ask_poki.
++        // Reuse PiLoop’s single-result stop. Multiple calls, failed tools, missing
++        // evidence and pending saves retain the ordinary continuation.
++        var terminal: (@MainActor (ToolCall, PokiCore.ToolAnswer) -> String?)?
++        if personalTiming != nil {
++            terminal = { [weak self] call, answer in
++                guard let self, self.runToken == token, !self.stopAsked, !Task.isCancelled,
++                      call.name == "finish_task", !answer.isError, !answer.waitingForOwner,
++                      !answer.manualUnlockRequired, !answer.automationAuthorizationDeclined,
++                      self.observedPhone, !self.app.handoffDecisionPending,
++                      self.pendingMemoryWrites.isEmpty, let result = self.taskResult,
++                      result.success, !result.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
++                else { return nil }
++                return result.summary
++            }
++        }
+         return await loop.run(prepared.message.isEmpty ? Self.picturesOnly : prepared.message,
+                                      images: prepared.images, instructions: instructions, maxTurns: Self.maxTurns,
+@@ -1060,5 +1095,5 @@ final class ChatModel {
+                                      rendersCards: rendersCards,
+                                      resultCardMode: resultCardMode,
+-                                     timing: timing) { [weak self] text in
++                                     timing: timing, terminalSummaryForTool: terminal) { [weak self] text in
+             guard let self, self.runToken == token else { return }
+             self.markDelivered(prepared.you.id)
+@@ -1203,9 +1238,11 @@ final class ChatModel {
+            !changedWorkspace { return loop }
+         // A different workspace starts without old screen evidence.
+-        let next = PiLoop(provider: provider, model: model, sessionID: sessionID,
+-                          tools: Harness.toolSpecs(inSplitView: inSplitView, includeScreenHistory: true,
+-                                                   includeMemoryAttribution: true,
+-                                                   includeAskUser: asks && !inSplitView,
+-                                                   resultCardMode: .all),
++        var tools = Harness.toolSpecs(inSplitView: inSplitView, includeScreenHistory: true,
++                                      includeMemoryAttribution: true, includeAskUser: asks && !inSplitView,
++                                      resultCardMode: .all)
++        if personalTiming != nil, let index = tools.firstIndex(where: { $0.name == "report_plan" }) {
++            tools[index].description = "Optional for single-app tasks. For complex or mixed routes publish steps, currentStep (1-based), a short title and the named recipient if any."
++        }
++        let next = PiLoop(provider: provider, model: model, sessionID: sessionID, tools: tools,
+                           inSplitView: inSplitView, carrying: changedWorkspace ? [] : loop?.messages ?? []) { [weak self] call in
+             guard let self else { return PokiCore.ToolAnswer(text: "Task stopped. Action not executed.", jpeg: nil, isError: true) }
+@@ -1393,4 +1430,8 @@ final class ChatModel {
+         let replies = entries.compactMap { entry -> String? in if case .poki(let text) = entry.kind { return text }; return nil }
+         var lines: [String] = []
++        if personalTiming != nil, taskResult?.success == true,
++           (!observedPhone || lastOutcome != .done || stopAsked || app.handoffDecisionPending) {
++            return ("result: not done: Missing final phone evidence or a pending decision. Do not repeat the task.", false)
++        }
+         if let taskResult {
+             lines.append("result: \(taskResult.success ? "done" : "not done"): \(taskResult.summary)")
+@@ -1768,4 +1809,11 @@ final class ChatModel {
+                     success: result.success, reason: scroll.observedStopReason ?? result.summary))
+             }
++            if personalTiming != nil, result.success,
++               (!observedPhone || app.handoffDecisionPending || stopAsked || Task.isCancelled
++                || result.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
++                let why = "Missing final phone evidence or a pending decision. Do not repeat the task."
++                recordTaskResult(TaskResult(success: false, summary: why))
++                return PokiCore.ToolAnswer(text: why, jpeg: nil, isError: true)
++            }
+             recordTaskResult(result)
+             // An outside agent reads the reply, not the card: its tasks answer in words.
+@@ -1859,8 +1907,25 @@ final class ChatModel {
+                 phoneArguments = call.arguments
+             }
++            // The core runs off-main. Its first icon lookup otherwise returns nil
++            // while dispatching a main-actor read for the next call. Resolve only
++            // concrete launch actions here, before the existing core preflight.
++            if personalTiming != nil, call.name == "do" {
++                for action in actions.prefix(8) {
++                    guard let id = action["launch"] as? String, id.contains("."), id.count <= 255 else { continue }
++                    _ = KnownApps.installedLaunchID(id, isInstalled: { AppIconStore.installedOnPhone($0) == true })
++                }
++            }
++            // Marks the dispatch boundary, not the first visible screen change.
++            if let personalTiming, call.name == "do", !actions.isEmpty, firstDo == nil {
++                firstDo = DispatchTime.now().uptimeNanoseconds
++                personalTiming.record("owner_first_do", "boundary=runTool")
++            }
+             let response = await app.runTool(call.name, arguments: phoneArguments, localSession: splitViewSession,
+                                              expectedApps: expectedSplitViewApps, localTask: localTask,
+                                              offeredMemoryIDs: Set(offeredMemories.map(\.id))) { [weak self, notesByAction] index, step, skill in
+                 guard let self, self.runToken == taskToken, !self.stopAsked, notesByAction.indices.contains(index) else { return }
++                if self.personalTiming != nil, self.firstInput == nil {
++                    self.firstInput = DispatchTime.now().uptimeNanoseconds
++                }
+                 let action = notesByAction[index]
+                 let ids = step.map { action.steps[$0] ?? [] } ?? action.direct
+@@ -1868,4 +1933,9 @@ final class ChatModel {
+             }
+             guard taskToken == runToken else { return response }
++            if personalTiming != nil {
++                observedPhone = !response.isError && !response.waitingForOwner && !response.manualUnlockRequired
++                    && !response.automationAuthorizationDeclined && !response.runnerStarting
++                    && (response.numberedScreen != nil || response.jpeg != nil)
++            }
+             messageScreen = response.isError || response.waitingForOwner ? nil : response.numberedScreen
+             messagePane = response.splitView?.side ?? lastSplitViewSide
+diff --git a/native/ios-app/Poki/Chat/ChatStepTiming.swift b/native/ios-app/Poki/Chat/ChatStepTiming.swift
+index 02f9b200..33553204 100644
+--- a/native/ios-app/Poki/Chat/ChatStepTiming.swift
++++ b/native/ios-app/Poki/Chat/ChatStepTiming.swift
+@@ -10,4 +10,15 @@ final class ChatStepTiming: @unchecked Sendable {
+     private var hasOutput = false
+     private var hasText = false
++    private var turnStart: UInt64?
++    private var firstOutputAt: UInt64?
++    private var modelTime: UInt64 = 0
++
++    func metrics(since start: UInt64) -> [String: Int] {
++        lock.withLock {
++            var result = ["turns": turn, "modelMs": Int(modelTime / 1_000_000)]
++            if let at = firstOutputAt, at >= start { result["firstOutputMs"] = Int((at - start) / 1_000_000) }
++            return result
++        }
++    }
+
+     init(session: String, task: UUID, flow: String = "chat") {
+@@ -20,4 +31,5 @@ final class ChatStepTiming: @unchecked Sendable {
+         lock.withLock {
+             turn += 1
++            turnStart = DispatchTime.now().uptimeNanoseconds
+             action = 0
+             hasOutput = false
+@@ -39,4 +51,5 @@ final class ChatStepTiming: @unchecked Sendable {
+             let firstOutput = !hasOutput
+             let firstText = output == .text && !hasText
++            if firstOutputAt == nil { firstOutputAt = DispatchTime.now().uptimeNanoseconds }
+             hasOutput = true
+             hasText = hasText || output == .text
+@@ -50,4 +63,11 @@ final class ChatStepTiming: @unchecked Sendable {
+     }
+
++    func completeTurn() {
++        lock.withLock {
++            if let start = turnStart { modelTime += DispatchTime.now().uptimeNanoseconds - start }
++            turnStart = nil
++        }
++    }
++
+     func record(_ event: String, _ fields: String) {
+         let time = DispatchTime.now().uptimeNanoseconds / 1_000_000
+diff --git a/native/ios-app/Poki/Chat/Harness/Harness.swift b/native/ios-app/Poki/Chat/Harness/Harness.swift
+index e0273e93..acd779a9 100644
+--- a/native/ios-app/Poki/Chat/Harness/Harness.swift
++++ b/native/ios-app/Poki/Chat/Harness/Harness.swift
+@@ -281,5 +281,5 @@ enum Harness {
+     /// `asking`: the model has ask_user (the in-app chat; not a task an outside agent handed over or
+     /// Voice dictation, which wait for the end and have nobody looking at the chat to answer).
+-    @MainActor static func taskInstructions(for task: String, inSplitView: Bool = false,
++    @MainActor static func taskInstructions(for task: String, ownerHandoff: Bool = false, inSplitView: Bool = false,
+                                             asking: Bool = false,
+                                             includeMemoryAttribution: Bool? = nil,
+@@ -297,5 +297,7 @@ enum Harness {
+         }
+         let namedBundleIDs = AppIconStore.bundleIDs(namedIn: task)
+-        let brief = SkillStore.shared.taskBrief(for: task, apps: namedBundleIDs)
++        // A recording may contain literal presses from a previous request.
++        // Preserve notes and explicit skill lookup, but do not suggest replay for a new handoff.
++        let brief = SkillStore.shared.taskBrief(for: task, apps: namedBundleIDs, limit: ownerHandoff ? 0 : 12)
+         var parts = [systemPrompt(for: task, includeAutomaticUnlock: includeAutomaticUnlock), screenScrollInstruction]
+         if countedScroll { parts.append(countedScrollSection(includeReply: countedScrollReply)) }
+@@ -307,5 +309,14 @@ enum Harness {
+         // Poki is in front when a task starts, and finish_task brings Poki back when the task ends,
+         // so saving a new skill happens in the same reply as finish_task.
+-        parts.append("Start an app task with do {run: name} when a skill below fits, else do {launch: bundle id}, sending report_plan with that first action and updating currentStep as you progress. When an app's bundle id is not listed below, or a launch answers that no app with that bundle id is installed, call find_app {name} before anything else and launch the id it gives; never launch an id from memory. Say an app is not installed only after find_app says so, and then give the owner the App Store link it found. When find_app says more than one app could be the one, ask the owner which instead of picking. If find_app cannot read the installed apps, send do {button: \"home\"} by itself. Use the returned screen to swipe down on the Home Screen to search, then type the app's name and tap the matching result. Recommend an app the owner does not have only when the task really needs one that no installed app and the built-in browser (web tools) can do: find it with find_app {purpose}, name it, and give its App Store link; never install apps. When you already know the taps a part of the task takes, send them as one do {path: {goal, steps}} with each target named by the text it shows, in place of one call per tap. In a path, put expect: \"text\" on a step whose result you can name, dismiss: [...] for prompts that may be closed on the way, and read: [\"label\"] when the task is to read a value, so the whole task is one call. After a new app task succeeds, call finish_task together with skills {action: \"save\", name, description} named as the owner would ask for it.")
++        let plan = ownerHandoff
++            ? ". For a single app go straight to the first action without a separate plan or narration. Keep report_plan for mixed routes or complex tasks. For a sequence of visible keys use one do with their observed tap refs in order. Read the resulting screen before reporting any value."
++            : ", sending report_plan with that first action and updating currentStep as you progress."
++        let finish = ownerHandoff
++            ? "After verifying the outcome on the final screen send finish_task alone with the observed facts. Do not save anything unless requested. Never repeat uncertain input."
++            : "After a new app task succeeds, call finish_task together with skills {action: \"save\", name, description} named as the owner would ask for it."
++        let route = ownerHandoff
++            ? "Start an app task with do {launch: bundle id}. Use a recorded skill only when the owner explicitly requests it and the recorded inputs match the current task"
++            : "Start an app task with do {run: name} when a skill below fits, else do {launch: bundle id}"
++        parts.append("\(route)\(plan) When an app's bundle id is not listed below, or a launch answers that no app with that bundle id is installed, call find_app {name} before anything else and launch the id it gives; never launch an id from memory. Say an app is not installed only after find_app says so, and then give the owner the App Store link it found. When find_app says more than one app could be the one, ask the owner which instead of picking. If find_app cannot read the installed apps, send do {button: \"home\"} by itself. Use the returned screen to swipe down on the Home Screen to search, then type the app's name and tap the matching result. Recommend an app the owner does not have only when the task really needs one that no installed app and the built-in browser (web tools) can do: find it with find_app {purpose}, name it, and give its App Store link; never install apps. When you already know the taps a part of the task takes, send them as one do {path: {goal, steps}} with each target named by the text it shows, in place of one call per tap. In a path, put expect: \"text\" on a step whose result you can name, dismiss: [...] for prompts that may be closed on the way, and read: [\"label\"] when the task is to read a value, so the whole task is one call. \(finish)")
+         if asking {
+             parts.append("Ask with ask_user before the first action only when the owner's words can mean two different tasks (such as a train ticket or a flight), when the owner says they are unsure between the web and an app (even if they name an app), or when installed apps listed for this iPhone show several apps for the task and neither the owner's words nor their saved notes pick one. Keep each ask_user question within two lines (about 30 Chinese characters, or equally brief in English), because the Lock Screen shows only the question itself; put extra details in your reply text.")
+diff --git a/native/ios-app/Poki/Chat/PiLoop.swift b/native/ios-app/Poki/Chat/PiLoop.swift
+index 98da34f4..97ab83f4 100644
+--- a/native/ios-app/Poki/Chat/PiLoop.swift
++++ b/native/ios-app/Poki/Chat/PiLoop.swift
+@@ -716,4 +716,5 @@ final class PiLoop {
+                 }
+                 if !texts.isEmpty { timing?.firstOutput(.text, boundary: "message_end") }
++                timing?.completeTurn()
+                 timing?.record("model_complete", "stop=\(reply.stopReason.rawValue)")
+                 if !texts.isEmpty { await MainActor.run { texts.forEach(onText) } }
