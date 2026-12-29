@@ -436,6 +436,10 @@ export function galleryLayout(ratios, width, {height = 260, floor = 90, gap = 12
       for (let step = 0; step < 30; step++) { const mid = (low + top) / 2; if (tall(mid) > room) top = mid; else low = mid; }
       top = Math.max(floor, low);
     }
+    // Keep a pair side by side while both prints have room. Caption changes
+    // should not flip between one row and two when neither print is small.
+    if (count === 2 && !breaks && top <= room && top >= floor && ratios.every(r => r * top >= floor))
+      return {rows, height: Math.round(top)};
     let score = -Math.max(0, tall(top) - room) / 20;
     rows.forEach((row, at) => {
       const tallness = Math.min(top, fills[at]), used = tallness * shapes[at] + gap * (row.length - 1);

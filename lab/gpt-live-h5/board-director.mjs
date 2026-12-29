@@ -994,7 +994,13 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
               }
               // A script's list is drawn as a page of pictures only where its author asked for one:
               // the illustrator's own judgement of what an answer is about is for V's own words.
-              if (scripted && op.block.look === 'gallery' && !galleryInNotes(row.notes)) { const {look, ...plain} = op.block; op = {op: 'put', block: plain}; }
+              // A caption update can arrive as a plain list after the opening gallery.
+              // Keep its layout only for the same pictures in the same turn. A new
+              // text-only item must remain visible, even if the other items have photos.
+              const sameGallery = again && old.look === 'gallery' && op.block.t === 'list' &&
+                old.items.length === op.block.items.length && old.items.every((item, i) => item.img && item.img === op.block.items[i].img);
+              if (sameGallery) op = {op: 'put', block: {...op.block, look: 'gallery'}};
+              else if (scripted && op.block.look === 'gallery' && !galleryInNotes(row.notes)) { const {look, ...plain} = op.block; op = {op: 'put', block: plain}; }
             }
             // One screen: a page holds PAGE_BLOCKS blocks. More would only shrink it further or make it scroll.
             // Keep the existing density for text. Pictures and task results can continue beside it.

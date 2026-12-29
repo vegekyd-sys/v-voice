@@ -1,11 +1,12 @@
 // Private development builds only. Excluded from the public VOICE_UPDATES feed.
 export const VOICE_D_LIBRARY_UPDATE = {
-  version:'voice-d-company-tools.20261230.5',date:'2026-12-30',
+  version:'voice-d-company-tools.20261230.6',date:'2026-12-30',
   title:'在电话里按需使用 V 的工具（Candidate D）',status:'candidate-validation',
   items:[
     '电话里可以按需查找 V 的工具和技能，查网页、模型和报价。用全名或开头几个字母就能查找项目内已安装的命令。',
     '本人授权的设备在线时，可以按明确要求新建私有飞书文档。没有开放读取旧文档、分享或发消息。',
     '创作参数可在提交前修正，提交后跟进原任务。讲解找图会核对资料页，遇到慢网站可以尝试其他来源。',
+    '找到项目内的命令就能接着用。讲解补充图片说明时保留图集，空间足够时两张图并排显示。',
   ],
 };
 export const IOS_USAGE_REFRESH_CANDIDATE_UPDATE = {

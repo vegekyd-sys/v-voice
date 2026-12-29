@@ -593,3 +593,14 @@ test('two distinct unsubmitted validation receipts allow correction while failur
     assert.equal(h.requests[2].tools.some(t=>t.function.name==='openclaw'),!submitted);
   }
 });
+
+test('a returned project binary is a search hit even without a tool or guide named after it',async t=>{
+  const box=await sandbox(t);
+  box.library=async input=>input.query ? {ok:true,matches:[],bash:{programs:['printer']}} : {ok:false};
+  const h=await phone(t,box,[tool('a','openclaw',{query:'printer'}),tool('b','openclaw',{skill:'printer'}),
+    reply('有命令。')]);
+  h.say('查一下这个程序和使用说明。');
+  await wait(()=>h.spoken.length===1 && !h.workspace.busy);
+  assert(h.requests[2].tools.some(t=>t.function.name==='bash'));
+  assert(h.requests[2].tools.some(t=>t.function.name==='openclaw'));
+});

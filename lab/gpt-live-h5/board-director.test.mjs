@@ -897,3 +897,24 @@ test('individually cued photographs continue beyond a single hero print', async 
     assert.deepEqual(pages.map(z=>scenePictures(z).size),[6,3]);
   }
 });
+
+test('adding labels to a pair of pictures in the same answer keeps the original gallery', async () => {
+  const items = [picture('a', '钟楼', '老城 钟楼'), picture('b', '石桥', '老城 石桥')];
+  const user = {role:'user', text:'两张老城照片并排，标上年代'};
+  const script = '钟楼建于明代，石桥建于清代。';
+  for (const repeated of [false, true]) {
+    const replies = [
+      line({op:'scene', title:'老城'}) + line({op:'put', block:{id:'g', t:'list', look:'gallery', items}}),
+      line({op:'put', block:{id:'g', t:'list', ...(repeated && {look:'gallery'}),
+        items:items.map((item, cue) => ({...item, d:cue ? '清代' : '明代', cue}))}}),
+    ];
+    const board = createBoardDirector({stream:await cuePage(), complete:async function* () { yield replies.shift(); }});
+    await board.run({owner:'c', trigger:'user', turns:[user], unscripted:true});
+    assert.equal(board.scene('c').blocks[0].look, 'gallery');
+    board.note('c', {title:'老城', script, lines:[{say:script, show:'list 带图，标出年代'}]});
+    await board.run({owner:'c', trigger:'assistant_progress', turns:[user,{role:'assistant',text:script}]});
+    const [first] = board.scene('c').blocks;
+    assert.deepEqual(first.items.map(i=>i.d), ['明代','清代']);
+    assert.equal(first.look, 'gallery');
+  }
+});
