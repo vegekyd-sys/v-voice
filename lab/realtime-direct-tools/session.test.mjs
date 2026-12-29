@@ -5608,6 +5608,8 @@ test('the D project sends a single static sheet, retaining history and waiting f
 
 for (const state of ['image','video','cli','revoked','foreign']) test('D owner creation keeps the structured fast path without shell access: '+state, async t=>{
  const requests=[],commands=[],checks=[];
+ const assets=state==='image'?(await import('../gpt-live-h5/board-assets.mjs')).createAssetShelf():undefined;
+ if(assets)assets.share=async()=>({url:'https://example.test/fox.jpg'});
  const sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
  const gateway={
   labSession:state==='foreign'?'other':sessionKey,
@@ -5624,7 +5626,7 @@ for (const state of ['image','video','cli','revoked','foreign']) test('D owner c
    throw Error('unexpected RPC '+method);
   }
  };
- const f=await fixture(undefined,'ultra',{gateway,sessionKey,workspaceOwner:true,ownerMedia:true,
+ const f=await fixture(undefined,'ultra',{gateway,sessionKey,workspaceOwner:true,ownerMedia:true,assets,
   mediaCli:{sessionAccounts:true,forCall:async({scope})=>{
    assert.equal(scope.owner,true);
    return {execute:async command=>{commands.push(command);return {isError:false,media:{kind:state,url:'https://example.test/art'}};}};
@@ -5636,17 +5638,24 @@ for (const state of ['image','video','cli','revoked','foreign']) test('D owner c
     if(requests.length===1 && state!=='foreign'){
      if(state==='cli')yield {type:'tools',calls:[{id:'art',name:'openclaw',args:{voice:'',tool:'exec',
        args:{argv:['makaron','video','create','--video-model','catalog-choice','--script','纸雕红狐狸']}}}]};
-     else yield {type:'tools',calls:[{id:'art',name:'create_visual',args:{voice:'',kind:state==='video'?'video':'image',prompt:'纸雕红狐狸'}}]};
+     else yield {type:'tools',calls:[{id:'art',name:'create_visual',args:{voice:'',kind:state==='video'?'video':'image',prompt:'纸雕红狐狸',...(assets&&{images:['p1']})}}]};
     }else yield {type:'text',text:'收到。'};
    }),async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}}
  });
  t.after(()=>f.service.dispose());
- f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'请给我做一个纸雕狐狸。'})),false);
+ if(assets){
+  assets.found(f.reservation.voiceSessionId,{query:'狐狸'});
+  assets.visible(f.reservation.voiceSessionId,['p1']);
+ }
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:assets?'请把这张图改成纸雕狐狸。':'请给我做一个纸雕狐狸。'})),false);
  await until(()=>requests.length>(state==='foreign'?0:1));
  const names=requests[0].tools.map(tool=>tool.function.name);
  assert.equal(names.includes('create_visual'),state!=='foreign');
  assert(!names.includes('exec') && !names.includes('process'));
  if(state==='foreign')return assert.deepEqual(checks,[]);
+ const visual=requests[0].tools.find(tool=>tool.function.name==='create_visual').function;
+ assert.match(visual.description,/积分/u);
+ assert.ok(visual.description.length<120);
  assert.deepEqual(checks,[sessionKey]);
  const answer=requests[1].messages.find(m=>m.tool_call_id==='art').content;
  if(state==='revoked'){
@@ -5655,6 +5664,10 @@ for (const state of ['image','video','cli','revoked','foreign']) test('D owner c
  }else{
   assert.equal(commands.length,1);
   assert.match(commands[0],state==='cli'?/catalog-choice/:state==='video'?/fal-h3-max/:/gpt-image-2\.6-flare/);
+  if(assets){
+   assert.match(requests[0].messages[0].content,/讲解页已显示的原图.*p1「狐狸」/u);
+   assert.match(commands[0],/example\.test\/fox\.jpg/);
+  }
   assert.match(answer,/example\.test/);
  }
 });

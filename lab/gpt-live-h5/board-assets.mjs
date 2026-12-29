@@ -229,9 +229,15 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
     value.touched = now();
     return value;
   };
+  const notify = (value, displayOnly = false) => {
+    for (const reader of value.watchers) {
+      if (displayOnly && !reader.displayReceipt) continue;
+      try { reader.watcher(displayOnly); } catch { /* A reader's failure is its own. */ }
+    }
+  };
   const changed = (owner, value, {quiet = false} = {}) => {
     value.stamp++;
-    if (!quiet) for (const watcher of value.watchers) { try { watcher(); } catch { /* A reader's failure is its own. */ } }
+    if (!quiet) notify(value);
   };
   const find = (value, ref) => {
     const text = String(ref ?? '').trim().replace(/^@/u, '');
@@ -335,18 +341,21 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
   };
   // Those on the page V is on come first and in the order they stand there, so "the second one" is the
   // second in the line (ids go by when each photograph arrived, which is no order the caller can see).
-  const photosLine = (value, owner) => {
+  const photosLine = (value, owner, displayReceipt) => {
     if (!value.photos.length) return '';
     // The voice may still be on the first page of a preloaded album, or
     // the caller may have scrolled back. Prefer the client's display order.
     let here = value.visible?.map(id => value.photos.find(photo => photo.id === id)).filter(Boolean) ?? [];
-    if (!value.visible) {
+    if (displayReceipt) here = here.filter(photo => !photo.gone);
+    else if (!value.visible) {
       const scene = director?.state?.(owner)?.scene;
       if (scene) here = [...scenePictures(scene)].map(query => value.photos.find(photo => photo.query === query)).filter(Boolean);
     }
     // (One that is not what it was searched for is said to be so, with what it really shows: not a picture to work from.)
     const others = here.length >= 8 ? [] : value.photos.filter(photo => !here.includes(photo)).slice(here.length - 8);
     const say = photo => `${photo.id}「${photo.name}」${photo.gone ? '（搜错了，没找到对的，已撤下）' : photo.fits === false ? `（搜错了，图里其实是：${photo.see || '别的东西'}${photo.replacing ? '；正在换一张' : ''}）` : photo.swapped ? `（已换过${photo.see ? `，现在图里是：${photo.see}` : ''}）` : ''}`;
+    if (displayReceipt) return (here.length ? `讲解页已显示的原图（按顺序）：${here.map(say).join('、')}。` : '') +
+      (others.length ? `已找到、当前未确认显示的原图：${others.map(say).join('、')}。` : '');
     return here.length
       ? `这一页上搜到的照片（按画面上的先后，可当参考图）：${here.map(say).join('、')}。${others.length ? `之前页上的：${others.map(say).join('、')}。` : ''}`
       : `搜到的照片（可当参考图）：${others.map(say).join('、')}。`;
@@ -644,14 +653,19 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
     standingNote() {
       return kept.length ? `常驻素材（一直在你手上，随时可当参考图）：${kept.map(item => `${item.id}「${item.name}」${item.see ? `（${bounded(item.see, 60)}）` : ''}`).join('、')}。用户说“用你的形象”“你自己”“把你放进去”，创作命令里写 --image v（要它和别的图一起出现就写 --ref v）。` : '';
     },
-    context(owner) {
+    context(owner, {displayReceipt = false} = {}) {
       const value = owners.get(owner), ready = (value?.assets ?? []).filter(asset => asset.state === 'ready').slice(-8);
       const coming = (value?.assets ?? []).filter(asset => asset.state === 'making').map(asset => `${asset.kind === 'video' ? '视频' : '图片'}${asset.from ? `（由 ${asset.from} 做成）` : ''}`);
       const making = coming.length ? `正在做、还没好：${coming.join('、')}。` : '';
       const photo = value?.photos.find(item => item.id === value.picked);
-      if (!ready.length) return value?.photos.length || making ? `屏幕素材现状：还没有做好的图片或视频。${making}${photo ? `用户正点着 ${photo.id}「${photo.name}」。` : ''}${photosLine(value, owner)}` : ASSET_CONTEXT_EMPTY;
+      const originals = value ? photosLine(value, owner, displayReceipt) : '';
+      if (!ready.length) {
+        if (!originals && !making) return ASSET_CONTEXT_EMPTY;
+        const empty = displayReceipt && originals ? '' : '还没有做好的图片或视频。';
+        return `屏幕素材现状：${empty}${making}${photo ? `用户正点着 ${photo.id}「${photo.name}」。` : ''}${originals}`;
+      }
       const picked = ready.find(asset => asset.id === value.picked);
-      return `屏幕素材现状：${value.shot ? "最新原片："+(value.shot.id??"未就绪")+"。用户要求与V合影时调用 create_visual，默认用最新原片，明确回旧图才用 previous，同张调整用 continue。原片已收到，描述稍后补齐。":""}${ready.map(describe).join('；')}。${making}${picked ? `用户正点着 ${picked.id}。` : photo ? `用户正点着 ${photo.id}「${photo.name}」。` : `最新的是 ${ready.at(-1).id}。`}${photosLine(value, owner)}`;
+      return `屏幕素材现状：${value.shot ? "最新原片："+(value.shot.id??"未就绪")+"。用户要求与V合影时调用 create_visual，默认用最新原片，明确回旧图才用 previous，同张调整用 continue。原片已收到，描述稍后补齐。":""}${ready.map(describe).join('；')}。${making}${picked ? `用户正点着 ${picked.id}。` : photo ? `用户正点着 ${photo.id}「${photo.name}」。` : `最新的是 ${ready.at(-1).id}。`}${originals}`;
     },
     /** What V has at hand to make things from, by name: what was made, what was found, what it always has. */
     names(owner) {
@@ -729,7 +743,12 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
     },
     /** The page has the thing on screen (its picture loaded). */
     visible(owner,ids) {
-      const value=row(owner);value.visible=[...new Set(ids.slice(0,16))].filter(id=>typeof id==='string' && SHELF_ID.test(id) && find(value,id));
+      const value=row(owner);
+      const visible=[...new Set(ids.slice(0,16))].filter(id=>typeof id==='string' && SHELF_ID.test(id) && find(value,id));
+      if (value.visible?.length === visible.length && visible.every((id,i) => value.visible[i] === id)) return;
+      value.visible=visible;
+      // A page receipt can change the voice's context, never the page revision itself.
+      if (value.photos.length) notify(value, true);
     },
     openingName(owner,url) {
       const value=owners.get(owner);return value && [...value.assets,...pictures(value)].find(item=>item.url===url)?.name || '';
@@ -751,7 +770,11 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
         asset.shown=true;const ratio=shapes?.[id];if(Number.isFinite(ratio)&&ratio>0&&ratio<100)asset.displayRatio=ratio;} }
     },
     shown(owner, id) { return owners.get(owner)?.assets.find(asset => asset.id === id)?.shown === true; },
-    watch(owner, watcher) { const value = row(owner); value.watchers.add(watcher); return () => value.watchers.delete(watcher); },
+    watch(owner, watcher, {displayReceipt = false} = {}) {
+      const value = row(owner), reader = {watcher, displayReceipt};
+      value.watchers.add(reader);
+      return () => value.watchers.delete(reader);
+    },
     /** The call's own way of making a picture (its creation executor), offered to lessons. */
     attach(owner, maker) { row(owner).maker = typeof maker === 'function' ? maker : null; },
     canMake(owner) { const value = owners.get(owner); return Boolean(value?.maker) && value.made < makeLimit; },

@@ -2078,7 +2078,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     s.visualTool=s.mediaCliAvailable&&visualCapable&&(projectMedia||voiceTools.some(tool=>tool.name==='exec')&&voiceTools.some(tool=>tool.name==='process'));
     if(s.visualTool){
       const visual=traitsOf(s).shortToolCalls?withShortPrompt(CREATE_VISUAL_TOOL):CREATE_VISUAL_TOOL;
-      const tool=projectMedia?{...visual,description:'电话默认快速创作，不选择模型。'+visual.description}:visual;
+      const tool=projectMedia?{...visual,description:'用户委托创作时，按默认模型生成新图、改图或短视频并展示，消耗积分。引用素材用 images。讲解页可直接排版和展示原图。'}:visual;
       if (visualOptions.videoAspect) tool.parameters={...tool.parameters,properties:{
         ...tool.parameters.properties,aspect:{type:'string',description:'可选画幅，例如 16:9。'}}};
       voiceTools.push(tool);
@@ -2090,6 +2090,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const baseInstructions=s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(entries,context,s.model,directOptions)+(s.iphone&&traitsOf(s).phoneTurn?'\n'+IPHONE_ROUTING:'');
     // A model spoken to through SeedDuplex's adapter with a profile of its own (trait transport; SeedDuplex itself names
     // none): its model and key.
+    const screenOptions={displayReceipt:projectMedia};
+    const screenContext=()=>assets.context(s.id,screenOptions);
     const onSeeduplex=traitsOf(s).transport==='seeduplex';
     if(s.iphone?.judge&&traitsOf(s).phoneTurn&&!s.speakerRouting){
       s.phoneTurns=phoneTurns({
@@ -2104,7 +2106,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     }
     const callbacks={providerConfig:onSeeduplex?{voice:'xiaohe',model:SEED_REALTIME_PROFILE.model,apiKey:apiKeys.seedrealtime}:{voice:s.model==='seeduplex'?s.voice:'xiaohe',model:'1.2.6.1',apiKey:apiKeys.seeduplex},language:'zh-CN',
       ...(s.sessionBound?{greetingText:s.unidentified?'你好，我是 V，怎么称呼你？':'你好，我是 V，在呢。'}:{}),
-      instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+depthRouting+(lesson?.think?'\n'+(s.discussionText=DISCUSSION_NONE):''):ownWords(s)?'\n'+PARALLEL_ROUTING:'')+(traitsOf(s).tools!=='delegation'&&voiceTools.some(tool=>tool.name===PLACES_TOOL.name)?'\n'+PLACES_ROUTING:'')+(voiceTools.some(tool=>tool.name===PLAY_LESSON_TOOL.name)?'\n'+PLAY_LESSON_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=assets.context(s.id)):''),tools:voiceTools,depth:Boolean(lesson?.think),inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,forcedTurnEnd:traitsOf(s).turnEnd==='forced',noiseGate:traitsOf(s).noiseGate==='storm',yieldToModel:Boolean(speechYield),
+      instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+depthRouting+(lesson?.think?'\n'+(s.discussionText=DISCUSSION_NONE):''):ownWords(s)?'\n'+PARALLEL_ROUTING:'')+(traitsOf(s).tools!=='delegation'&&voiceTools.some(tool=>tool.name===PLACES_TOOL.name)?'\n'+PLACES_ROUTING:'')+(voiceTools.some(tool=>tool.name===PLAY_LESSON_TOOL.name)?'\n'+PLAY_LESSON_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=screenContext()):''),tools:voiceTools,depth:Boolean(lesson?.think),inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,forcedTurnEnd:traitsOf(s).turnEnd==='forced',noiseGate:traitsOf(s).noiseGate==='storm',yieldToModel:Boolean(speechYield),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
       // A voice that explains in its own words with a picture hint for each line (Ultra): the board draws it like a lesson's script.
       ...(lesson?.narrates&&traitsOf(s).explains==='speech'?{boardSkills:lesson.boardSkills,boardHintRules:lesson.hintRules||'',onBoardNotes:notes=>{if(current(s))lesson.narrate({owner:s.id,...notes});}}:{}),
@@ -2376,7 +2378,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       if(isGptLive(s.model))return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,model:s.providerModel,video:s.liveVideo,videoApiKey:s.liveVideo?gptLive.videoApiKey:null,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
         notes:routerNotes({phone:Boolean(s.iphone),sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name)&&depthRouting,places:voiceTools.some(tool=>tool.name===PLACES_TOOL.name),media:s.mediaCliAvailable?[mediaCliInstructions(entries,{surface:s.surface,visual:s.visualTool}),liveFramePolicy(s.frameUse)].filter(Boolean).join('\n'):'',screen:shelfFor(s)?screenPolicy():''}),
         // What is on the screen now (a1, p2…), as the model is told it: the arguments name pictures by it.
-        screen:shelfFor(s)||s.frameUse?()=>[shelfFor(s)?assets.context(s.id):'',s.frameUse?.create&&frames.latest(s.id)?'摄像头正在共享。镜头中的人或物写 camera，和 V 合影用 create_visual 并写 images: ["camera","v"]。':''].filter(Boolean).join('\n'):null,
+        screen:shelfFor(s)||s.frameUse?()=>[shelfFor(s)?screenContext():'',s.frameUse?.create&&frames.latest(s.id)?'摄像头正在共享。镜头中的人或物写 camera，和 V 合影用 create_visual 并写 images: ["camera","v"]。':''].filter(Boolean).join('\n'):null,
         route:createDelegationRouter({complete:gptLive.complete??null,choose:gptLive.choose??null,audit:event=>audit({...event,voiceSessionId:s.id})})});
       return s.model==='seeduplex'?new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,resume:s.resume})
         :new GrokVoiceBridge(owned,{createWebSocket,apiKey:apiKeys.grok,model:grokModel,voice:s.voice,speed:grokSpeed,expressiveTags:grokExpressiveTags});
@@ -2410,13 +2412,18 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       let screenText=s.screenStart??ASSET_CONTEXT_EMPTY,screenTimer=null;
       const refreshScreen=()=>{
         screenTimer=null;if(!current(s))return;
-        const next=assets.context(s.id);if(next===screenText)return;
-        request.instructions=request.instructions.replace(screenText,next);
+        const next=screenContext();if(next===screenText)return;
+        request.instructions=request.instructions.replace(screenText,()=>next);
         for(const lane of s.stagedBridges??[])lane.discard();
         s.bridge.updateTerminalContext?.(next,screenText,{notice:'屏幕素材通知',reply:'好，之后提到屏幕上的图片和视频，以这份为准。'});screenText=next;
         audit({type:'board.asset-context',voiceSessionId:s.id,chars:next.length});
       };
-      const unwatch=assets.watch(s.id,()=>{clearTimeout(screenTimer);screenTimer=setTimeout(refreshScreen,400);});
+      const unwatch=assets.watch(s.id,displayOnly=>{
+        clearTimeout(screenTimer);
+        // An arriving tool result can resume the model before the usual batch timer fires.
+        if(displayOnly)refreshScreen();
+        else screenTimer=setTimeout(refreshScreen,400);
+      },screenOptions);
       s.flushScreen=()=>{clearTimeout(screenTimer);refreshScreen();};
       s.closeAssets=()=>{unwatch();clearTimeout(screenTimer);s.closeAssetMakers?.();};
     }

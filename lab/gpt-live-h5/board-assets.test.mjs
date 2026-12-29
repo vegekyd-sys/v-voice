@@ -702,6 +702,32 @@ test('a caller\'s upload is looked at from its bytes, then given its stored addr
   assert.equal(shelf.relink('call', 'a9', 'https://cdn.example.test/x.jpg'), false);
 });
 
+test('a project distinguishes client-confirmed originals from preloads and newly made work', () => {
+  const shelf = createAssetShelf({director:{state:()=>({scene:{blocks:[{t:'photo',query:'山'}]}})}});
+  const read = () => shelf.context('call',{displayReceipt:true});
+  assert.equal(read(),ASSET_CONTEXT_EMPTY);
+  shelf.found('call',{query:'湖'});
+  shelf.found('call',{query:'山'});
+  assert.doesNotMatch(read(),/已显示|还没有做好的图片/u);
+  assert.match(read(),/未确认显示/u);
+  const seen=[];
+  const off=shelf.watch('call',()=>seen.push(read()),{displayReceipt:true});
+  shelf.visible('call',['p2','p1','p1','p9','fake']);
+  assert.match(read(),/讲解页已显示的原图（按顺序）：p2「山」、p1「湖」/u);
+  assert.doesNotMatch(read(),/p9|fake|还没有做好的图片/u);
+  assert.deepEqual(seen,[read()]);
+  shelf.visible('call',['p2','p1']);
+  assert.equal(seen.length,1);
+  shelf.visible('call',['p1']);
+  assert.match(seen[1],/已显示的原图（按顺序）：p1「湖」。.*未确认显示.*p2「山」/u);
+  shelf.visible('call',[]);
+  assert.doesNotMatch(seen[2],/已显示/u);
+  off();
+  shelf.visible('call',['p1']);
+  assert.equal(seen.length,3);
+  assert.match(shelf.context('call'),/还没有做好的图片或视频/u);
+});
+
 test('album references follow the visible page, not the last page fetched', () => {
   const shelf = createAssetShelf({director:{state:()=>({scene:{blocks:[{t:'photo',query:'花24'}]}})}});
   for (let n=1;n<=48;n++) shelf.found('a',{query:'花'+n});
