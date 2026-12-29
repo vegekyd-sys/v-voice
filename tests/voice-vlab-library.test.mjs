@@ -160,6 +160,53 @@ test('only model-visible, eligible, unique, in-scope instructions can be selecte
   assert.deepEqual(skillIndex({...report,skills}).map(x=>x.skill),['keep']);
 });
 
+test('a guide admits its own linked Markdown only, including paged sections and revoked links',async t=>{
+  const dir=await realpath(await mkdtemp(join(tmpdir(),'lib-'))),socket=join(dir,'s');
+  const folder=join(dir,'openclaw-workspace','design'),child=join(folder,'parts','official');
+  const main=join(folder,'SKILL.md'),doc=join(child,'SKILL.md');
+  await mkdir(child,{recursive:true});
+  const linkText='[manual](./parts/official/SKILL.md)';
+  await writeFile(main,linkText+' [code](run.sh) [external](https://example.org/a.md) [parent](../secret.md)');
+  await writeFile(doc,'A'.repeat(3980)+'\n## 第二章\n引用的资料');
+  await writeFile(join(folder,'unlisted.md'),'unlisted');
+  await writeFile(join(dir,'secret.md'),'private');
+  const server=guideReader(dir);
+  server.listen(socket);await once(server,'listening');
+  t.after(async()=>{server.close();await rm(dir,{recursive:true,force:true});});
+  const f=setup({socket});
+  f.skills.push(guide('design'));
+  const info=await f.run({skill:'design'});
+  assert.deepEqual(info.readWithSkill,['design/parts/official/SKILL.md']);
+  const skill=info.readWithSkill[0];
+  const first=await f.run({skill});
+  assert.equal(first.reference,'parts/official/SKILL.md');
+  assert.equal(first.skill,'design');
+  assert.equal(first.next,3600);
+  assert.equal((await f.run({skill,offset:first.sections[0].offset})).guide,'## 第二章\n引用的资料');
+  for(const ref of ['../secret.md','unlisted.md','run.sh','parts//official/SKILL.md','/etc/hosts','parts/official/../official/SKILL.md',''])
+    assert.equal((await f.run({skill:'design/'+ref})).ok,false);
+  await writeFile(main,'removed');
+  assert.equal((await f.run({skill})).ok,false);
+  await writeFile(main,linkText);
+  const example='说明\n```bash\nAPI_KEY=prefix_xxxxxxxx\n[auth](auth.md)\n```\n结束';
+  await writeFile(doc,example);
+  const cleaned=await f.run({skill});
+  assert.match(cleaned.guide,/说明[\s\S]+省略[\s\S]+结束/);
+  assert.doesNotMatch(JSON.stringify(cleaned),/API_KEY|prefix|auth\.md/);
+  await writeFile(doc,example.replace('```\n结束',''));
+  assert.equal((await f.run({skill})).ok,false);
+  await writeFile(doc,example+'\nAPI_KEY='+'z'.repeat(40));
+  assert.equal((await f.run({skill})).ok,false);
+  await writeFile(doc,'API_KEY='+'z'.repeat(40));
+  assert.equal((await f.run({skill})).ok,false);
+  await rm(doc);await symlink(join(dir,'secret.md'),doc);
+  assert.equal((await f.run({skill})).ok,false);
+  await rm(child,{recursive:true});await writeFile(join(dir,'SKILL.md'),'outside');
+  await symlink(dir,child);
+  assert.equal((await f.run({skill})).ok,false);
+  assert.doesNotMatch(JSON.stringify(f.audit),/private|outside|parts|引用的资料/);
+});
+
 test('on-demand guide pages are live, bounded and fail closed on link swaps and revocation',async t=>{
   const dir=await realpath(await mkdtemp(join(tmpdir(),'lib-'))),socket=join(dir,'s');
   const mount=join(dir,'openclaw-workspace'),folder=join(mount,'lesson'),file=join(folder,'SKILL.md');

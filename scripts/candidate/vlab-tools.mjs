@@ -197,11 +197,16 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
     const {query,skill,tool,offset=0}=input;
     if (!Number.isSafeInteger(offset)||offset<0) return invalid;
     if (word(query) && only(input,['query','offset'])) return search(query,offset);
-    if (word(skill) && only(input,['skill','offset'])) {
-      const entry=(await skills()).find(s=>s.skill===skill);
-      if (!entry) return missing(skill);
+    if (typeof skill==='string' && skill.length<=225 && only(input,['skill','offset'])) {
+      const [name,...parts]=skill.split('/');
+      if (!word(name)) return invalid;
+      const entry=(await skills()).find(s=>s.skill===name);
+      if (!entry) return parts.length ? refusal : missing(name);
       signal.throwIfAborted();
-      return {ok:true,skill,...await guidePage(socket,entry,offset,signal)};
+      const reference=parts.length?parts.join('/'):undefined;
+      const {links,reference:confirmed,...page}=await guidePage(socket,{...entry,reference},offset,signal);
+      return {ok:true,skill:name,...(confirmed && {reference:confirmed}),...page,
+        ...(links && {readWithSkill:links.map(path=>name+'/'+path)})};
     }
     if (word(tool) && only(input,['tool','args'])) {
       const item=(await tools()).find(x=>x.tool===tool);
