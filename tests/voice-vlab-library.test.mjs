@@ -20,7 +20,7 @@ function setup({socket,delay}={}) {
     if (method==='skills.status') return {...report,skills};
     if (method==='tools.catalog') {
       await delay;
-      return {agentId:state.catalogAgent??agentId,groups:[{id:'plugin:books',tools:structuredClone(state.catalog??tools)}]};
+      return {agentId:state.catalogAgent??agentId,groups:[{id:state.group??'plugin:books',tools:structuredClone(state.catalog??tools)}]};
     }
     assert.equal(input.sessionKey,sessionKey);
     assert.equal(input.agentId,agentId);
@@ -61,6 +61,40 @@ test('a new Gateway public read needs no Voice definition, is scoped and is rech
   assert.equal((await f.run(input)).ok,false);
   assert.equal(f.state.runs,1);
   assert.equal(f.state.leases,f.state.released);
+});
+
+test('the web group alone grants no phone access, a declared read needs no adapter',async()=>{
+  const f=setup();
+  f.state.group='web';
+  const next={id:'web_archive',source:'core'};
+  f.tools.push(...['web_search','web_fetch'].map(id=>({id,source:'core'})),next);
+  const names=async()=> (await f.run({query:'*'})).matches.filter(t=>t.callable).map(t=>t.tool);
+  assert.deepEqual(await names(),['web_search','web_fetch']);
+  assert.equal((await f.run({tool:next.id})).ok,false);
+  assert.equal(f.state.leases,0);
+  Object.assign(next,{risk:'low',tags:['public','read-only']});
+  f.state.time+=61000;
+  assert.deepEqual(await names(),['web_search','web_fetch',next.id]);
+  assert.equal((await f.run({tool:next.id,args:{query:'public'}})).ok,true);
+  assert.equal(f.state.runs,1);
+});
+
+test('an effective-only map does not bypass an explicit or ambiguous catalog decision',async()=>{
+  const f=setup();
+  const map={id:'v_map',source:'mcp',pluginId:'node-mcp'};
+  f.tools.push(map);
+  f.state.catalog=[];
+  const enabled=async()=> (await f.run({query:map.id})).matches[0].callable;
+  assert.equal(await enabled(),true);
+  for (const list of [[{...map,risk:'high'}],[map,map],[{...map,pluginId:'unrelated'}]]) {
+    f.state.catalog=list;
+    assert.equal((await f.run({tool:map.id,args:{action:'find',query:'museum',near:'Shanghai'}})).ok,false);
+    assert.equal(f.state.leases,0);
+  }
+  f.state.catalog=[];
+  map.risk='high';
+  f.state.time+=61000;
+  assert.equal(await enabled(),false);
 });
 
 test('a guessed name suggests bounded matches without granting access or running them',async()=>{

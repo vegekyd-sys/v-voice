@@ -19,10 +19,15 @@ const map=createMapToolSearch();
 // current VLab build omits risk metadata for legacy tools. Only trust
 // *server* declarations. Descriptions and skill text never grant access.
 function access(t,catalog) {
-  if (t.source==='mcp' && t.pluginId==='node-mcp' && t.id==='v_map') return 'map';
+  if (t.risk!=null && t.risk!=='low') return;
+  const nativeMap=t.source==='mcp' && t.pluginId==='node-mcp' && t.id==='v_map';
+  // VLab lists this MCP tool only in tools.effective. An explicit catalog
+  // entry, including an ambiguous one, must still be respected.
+  if (nativeMap && !catalog.has(t.id)) return 'map';
   const c=catalog.get(t.id);
-  if (!c || c.source!==t.source || c.pluginId!==t.pluginId || c.risk && c.risk!=='low') return;
-  if (c.source==='core' && c.group==='web') return 'web';
+  if (!c || c.source!==t.source || c.pluginId!==t.pluginId || c.risk!=null && c.risk!=='low') return;
+  if (nativeMap) return 'map';
+  if (c.source==='core' && c.group==='web' && ['web_search','web_fetch'].includes(t.id)) return 'web';
   if (c.source==='core' && ['get_goal','session_status'].includes(t.id)) return 'current';
   if (c.source==='plugin' && c.pluginId==='workboard' && t.id==='workboard_stats') return 'counts';
   if (c.risk==='low' && Array.isArray(c.tags) && c.tags.includes('public') && c.tags.includes('read-only')) return 'public';
@@ -160,7 +165,7 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
           !only(args,args.action==='route'?['action','from','to','mode']:['action','near','query']) ||
           !(args.action==='route'?[args.from,args.to]:[args.near,args.query]).every(word) ||
           args.mode && !['walking','bicycling','driving','transit'].includes(args.mode)) return invalid;
-    } else if (mode==='web' && ['web_search','web_fetch'].includes(name)) {
+    } else if (mode==='web') {
       try { args=validateTool(name,args); } catch { return invalid; }
     } else if (!publicArgs(args)) return refusal;
     if (mode!==access(item.entry,await catalog())) return refusal;
