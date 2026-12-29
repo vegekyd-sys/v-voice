@@ -91,7 +91,7 @@ private struct UsageTimeline: TimelineProvider {
 
 struct RelayUsageWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "com.versa.vvoice.relay-usage", provider: UsageTimeline()) { entry in
+        StaticConfiguration(kind: UsageWidgetAccess.kind, provider: UsageTimeline()) { entry in
             UsageCard(entry: entry)
                 .privacySensitive()
         }
@@ -202,8 +202,21 @@ private struct UsageCard: View {
                 }
                 Spacer(minLength: 0)
                 if entry.preview { Text("示例") }
-                else if !small, let snapshot = entry.snapshot {
-                    Text("更新 \(Date(timeIntervalSince1970: snapshot.updated), format: .dateTime.hour().minute())")
+                else {
+                    if !small, let snapshot = entry.snapshot {
+                        Text("更新 \(Date(timeIntervalSince1970: snapshot.updated), format: .dateTime.hour().minute())")
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    Button(intent: RefreshRelayUsageIntent()) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .frame(width: 26, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("刷新订阅用量")
+                    .padding(.vertical, -3)
                 }
             }
             .font(.caption2).foregroundStyle(secondary)

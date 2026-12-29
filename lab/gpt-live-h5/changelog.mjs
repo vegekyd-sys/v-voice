@@ -1,4 +1,12 @@
 // Private development builds only. Excluded from the public VOICE_UPDATES feed.
+export const IOS_USAGE_REFRESH_CANDIDATE_UPDATE = {
+  version:'voice-ios-personal-phone.20261229.5',date:'2026-12-29',
+  title:'在桌面刷新订阅用量（个人开发版）',status:'candidate-validation',
+  items:[
+    '小、中、大号「Relay 用量」都可以点右上角刷新。打开 V Voice 时也会请求小组件重新取数。',
+    '刷新只读取最近一次采集的用量。沿用已有个人入口，不用重新绑定。',
+  ],
+};
 export const IOS_PERSONAL_PHONE_CANDIDATE_UPDATE = {
   version:'voice-ios-personal-phone.20261229.4',date:'2026-12-29',
   title:'后台接收手机任务和查看 Fireworks 用量（个人开发版）',status:'candidate-validation',
@@ -247,6 +255,7 @@ export const VOICE_UPDATES = [
     title:'在 iPhone 小组件查看 Fireworks 用量',status:'released',
     items:[
       '绑定个人入口后，「Relay 用量」小组件可以查看 Fireworks 的 5 小时和月度额度及重置时间。三个尺寸都显示完整名称。',
+      '新版小组件可点右上角的刷新按钮读取最近一次采集的用量。正常打开 V Voice 也会请求刷新，无需重新绑定。',
       '最多展示四个订阅。某个订阅暂时读不到用量时，有数据的订阅会自动补位。中号和大号下方仍单独显示 DeepSeek 余额。',
     ],
   },

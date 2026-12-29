@@ -1,7 +1,6 @@
 import Foundation
 import Security
 import CryptoKit
-import WidgetKit
 import VVoiceCore
 
 struct BoundConversation: Codable, Equatable {
@@ -90,7 +89,7 @@ private struct BindingLibrary: Codable {
                                      bearer: digest("vvoice-usage-v1:" + digest(record.binding.access)))
         }
         if UsageWidgetAccess.replace(with: access) {
-            WidgetCenter.shared.reloadTimelines(ofKind: "com.versa.vvoice.relay-usage")
+            UsageWidgetAccess.reloadIfNeeded(accessChanged: true, bound: access != nil)
         }
     }
     private func library() -> BindingLibrary {
