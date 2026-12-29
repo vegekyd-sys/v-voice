@@ -50,7 +50,14 @@ for path in ['lab/realtime-direct-tools/workspace-worker.mjs','lab/voice-ai.mjs'
 # Debian routes some commands and shared libraries through /etc/alternatives.
 # Recreate only links to files already in the read-only toolchain. Never
 # mount the host configuration directory or follow aliases outside those trees.
+data_mounts = []
 if args.vlab_owner:
+    from vlab_toolchain import package_data
+    # Runtime templates and dictionaries are often packaged separately.
+    # Only the isolated worker mounts them, never the whole host share tree.
+    for data in package_data():
+        (root / data.relative_to('/')).mkdir(mode=0o755, exist_ok=True)
+        data_mounts.append('BindReadOnlyPaths=' + str(data))
     links = root / 'etc/alternatives'
     links.mkdir(mode=0o755, exist_ok=True)
     assert links.resolve() == links and links.stat().st_uid == 0
@@ -143,6 +150,7 @@ properties = [
     'RootDirectory='+str(root), 'WorkingDirectory=/workspace', 'DynamicUser=yes', 'Group=' + ('lab-db91-parity' if args.vlab_owner else 'openclaw'),
     'RuntimeDirectory='+name, 'RuntimeDirectoryMode=0750', 'UMask=0007',
     'BindReadOnlyPaths=/usr/bin /usr/lib /usr/lib64 /usr/share/git-core /opt/node-v22.23.1/bin/node:/opt/node',
+    *data_mounts,
     *(['BindPaths='+str(project)+':/workspace', 'BindReadOnlyPaths='+str(project/'widgets')+':/workspace/widgets'] if args.vlab_owner
       else ['MountImages='+str(image)+':/workspace:rw,nosuid,nodev']),
     'ProtectSystem=strict', 'ReadWritePaths=/workspace', 'TemporaryFileSystem=/tmp:rw,nosuid,nodev,size=32M,mode=1777',
