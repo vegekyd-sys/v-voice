@@ -1,4 +1,5 @@
 import {orderedTranscriptRows} from './transcript-presentation.mjs';
+import {emptyScene} from './board-scene.mjs';
 // The page's single view state. app.js (the call engine) writes it; the React
 // UI (ui-bundle.mjs) reads it. Pure data: no DOM, no network, no timers.
 
@@ -235,7 +236,13 @@ export function createCallView(initial = {}) {
     // A drawing can follow the component. Bind to the first real sheet
     // once, without writing executable content into its scene or replay.
     const {boardApp, board} = state;
-    if (boardApp && !boardApp.page && (board?.title || board?.blocks?.length))
+    // A whole report mustn't push a new image or film several screens
+    // down. Keep the document on a neighbouring sheet in either order.
+    if (boardApp?.renderDocument && (!boardApp.page || boardApp.page.serial === board?.serial) &&
+        board?.blocks?.some(block => block.t === 'work')) {
+      const page = {...emptyScene(), serial:'doc-' + boardApp.serial, title:boardApp.title};
+      state.boardApp = {...boardApp, page};
+    } else if (boardApp && !boardApp.page && (board?.title || board?.blocks?.length))
       state.boardApp = {...boardApp, page:board};
     for (const listener of listeners) listener();
   };

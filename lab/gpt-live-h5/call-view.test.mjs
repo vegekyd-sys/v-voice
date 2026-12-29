@@ -170,6 +170,22 @@ test('a backend task whose result goes to the call\'s Feishu chat says it takes 
  assert.equal(resolveStatus(connected({tasks:tasks.list(4000)}).get(),4000).hint,'挂断也会继续');
 });
 
+test('a long document and a created image or video keep independent sheets in either order',()=>{
+  const work={serial:2, title:'折纸狐狸', blocks:[{t:'work',asset:'a1'}]};
+  for(const board of [null,{serial:2,title:'准备中',blocks:[]},work]){
+    const v=connected({board});
+    v.boardEvent({action:'document',id:'draft',markdown:'# 分镜稿'},()=>{},100,()=>{});
+    v.set({board:work});
+    const report=v.get().boardApp.page;
+    assert.notEqual(report.serial,work.serial);
+    assert.equal(report.title,'分镜稿');
+    assert.deepEqual(report.blocks,[]);
+    assert.equal(v.get().board,work);
+    v.set({board:{...work,serial:3,blocks:[{t:'work',asset:'a2'}]}});
+    assert.equal(v.get().boardApp.page,report);
+  }
+});
+
 test('live Markdown reuses the current sheet without executing markup or acknowledging hidden text',()=>{
   const page={serial:8,title:'眼镜',blocks:[]}, v=connected({board:page}), results=[];
   const receive=(action,id,markdown)=>v.boardEvent({action,id,markdown,html:'bad'},r=>results.push(r),100,

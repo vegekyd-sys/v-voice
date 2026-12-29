@@ -132,8 +132,8 @@ function BoardDocument({app,visible,titled}) {
   useLayoutEffect(()=>{
     if(!visible)return;
     const node=paper.current, host=node.closest('.board-scroll');
-    if(host)host.scrollTop=0;
     if(confirmed.current===app.id || !node.textContent.trim())return;
+    if(host)host.scrollTop=0;
     const observer=new IntersectionObserver(([entry])=>{
       if(!entry.isIntersecting || entry.intersectionRect.height<1 || entry.intersectionRect.width<1 ||
          document.hidden || !node.isConnected || confirmed.current===app.id)return;
