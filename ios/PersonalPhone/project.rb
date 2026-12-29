@@ -83,7 +83,7 @@ if review
 end
 t["PhoneEngine"]["settings"]["base"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] += conditions
 # 64 (review) / 65 (owner) are preserved at commit 145ce42d.
-v["settings"]["base"]["CURRENT_PROJECT_VERSION"] = review ? 70 : 73
+v["settings"]["base"]["CURRENT_PROJECT_VERSION"] = review ? 70 : 74
 base.merge!({
   "ENABLE_DEBUG_DYLIB"=>"NO",
   "SWIFT_ACTIVE_COMPILATION_CONDITIONS"=>"$(inherited) PRIVATE_PHONE" + conditions,

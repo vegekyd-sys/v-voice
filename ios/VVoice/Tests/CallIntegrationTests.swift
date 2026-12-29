@@ -5,6 +5,21 @@ import VVoiceCore
 @testable import VVoice
 
 @MainActor final class CallIntegrationTests: XCTestCase {
+    func testUsageWidgetReloadsOnOpenAndAlwaysOnAccessChange() {
+        let now = ContinuousClock.now
+        var policy = UsageReloadPolicy()
+        XCTAssertFalse(policy.shouldReload(now: now, accessChanged: false, bound: false))
+        XCTAssertTrue(policy.shouldReload(now: now, accessChanged: false, bound: true))
+        XCTAssertFalse(policy.shouldReload(now: now + .seconds(299), accessChanged: false, bound: true))
+        XCTAssertTrue(policy.shouldReload(now: now + .seconds(300), accessChanged: false, bound: true))
+        XCTAssertTrue(policy.shouldReload(now: now + .seconds(301), accessChanged: true, bound: true))
+        XCTAssertTrue(policy.shouldReload(now: now + .seconds(302), accessChanged: true, bound: false))
+        XCTAssertFalse(policy.shouldReload(now: now + .seconds(900), accessChanged: false, bound: false))
+        XCTAssertTrue(policy.shouldReload(now: now + .seconds(901), accessChanged: true, bound: true))
+        XCTAssertFalse(policy.shouldReload(now: now + .seconds(902), accessChanged: false, bound: true))
+        XCTAssertFalse(RefreshRelayUsageIntent.isDiscoverable)
+    }
+
     func testUnboundStartNeverActivatesMicrophoneOrCall() async throws {
         let store = BindingStore(service: "com.versa.vvoice.unavailable-public.\(UUID().uuidString)"); defer { store.remove() }
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [BindingMockProtocol.self]

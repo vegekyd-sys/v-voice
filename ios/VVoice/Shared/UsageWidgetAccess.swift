@@ -1,8 +1,34 @@
+import AppIntents
 import Foundation
 import Security
+import WidgetKit
+
+/// A widget button interaction reloads its timeline when perform returns.
+/// Only the existing timeline provider reads the scoped credential and fetches data.
+struct RefreshRelayUsageIntent: AppIntent {
+    static let title: LocalizedStringResource = "刷新订阅用量"
+    static var isDiscoverable: Bool { false }
+    static var supportedModes: IntentModes { .background }
+    func perform() async throws -> some IntentResult { .result() }
+}
+
+#if !VOICE_WIDGET
+struct UsageReloadPolicy {
+    private var lastRequest: ContinuousClock.Instant?
+
+    mutating func shouldReload(now: ContinuousClock.Instant, accessChanged: Bool, bound: Bool) -> Bool {
+        // Always invalidate the previous account's timeline, including on sign-out.
+        guard accessChanged || bound else { return false }
+        if !accessChanged, let lastRequest, now - lastRequest < .seconds(300) { return false }
+        lastRequest = now
+        return true
+    }
+}
+#endif
 
 /// The extension gets only the read-only usage endpoint and its scoped bearer.
 struct UsageWidgetAccess: Codable, Equatable {
+    static let kind = "com.versa.vvoice.relay-usage"
     let endpoint: URL
     let bearer: String
 
@@ -26,6 +52,18 @@ struct UsageWidgetAccess: Codable, Equatable {
     }
 
     #if !VOICE_WIDGET
+    @MainActor private static var reloadPolicy = UsageReloadPolicy()
+
+    @MainActor static func refreshOnForeground() {
+        reloadIfNeeded(accessChanged: false, bound: read() != nil)
+    }
+
+    @MainActor static func reloadIfNeeded(accessChanged: Bool, bound: Bool) {
+        if reloadPolicy.shouldReload(now: .now, accessChanged: accessChanged, bound: bound) {
+            WidgetCenter.shared.reloadTimelines(ofKind: kind)
+        }
+    }
+
     static func replace(with newValue: Self?) -> Bool {
         guard let q = query, read() != newValue else { return false }
         guard let newValue else { return SecItemDelete(q as CFDictionary) == errSecSuccess }
