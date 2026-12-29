@@ -1635,6 +1635,9 @@ export class UltraVoiceBridge {
     }
     this.mergeNext = null;
     const message={role:'user',content:merged};
+    const cursor = this.workspace?.openclaw && input.position;
+    if (cursor?.responseId && typeof cursor.playedText==='string' && typeof cursor.said==='string')
+      message.duringPlayback={id:cursor.responseId,at:cursor.playedText.length,said:cursor.said};
     this.roomTurn=observation;
     this.room?.remember(message,observation);
     this.history.push(message);

@@ -787,6 +787,34 @@ test('a different speaker on the exact same words invalidates the partial floor 
  assert.equal(observation.content,text);
 });
 
+test('continued speech stays after an aside in the playback read, including while the reply is still streaming',()=>{
+  const question={role:'user',content:'讲讲地铁。'};
+  const line={role:'assistant',content:'开头。中段。结尾。还没播出的内容。',playoutId:'now'};
+  const user=(content,at,said)=>({role:'user',content,duringPlayback:{id:'now',at,said}});
+  const first=user('旁边的话。',3,'开头。'), second=user('前一句的补充。',6,'中段。');
+  const position={responseId:'now',playedText:'开头。中段。结尾。',said:'开头。中段。结尾。',ahead:'下一句。'};
+  for(const history of [[question,line,first,second],[question,first,second]]){
+    const {recent,choices}=overlapContext(history,position);
+    assert.equal(choices[0].原问题,question.content);
+    assert.equal(recent[1].content,'（K 正在回答「讲讲地铁。」）开头。');
+    assert.deepEqual(recent.map(x=>x.role),['user','assistant','user','assistant','user','assistant']);
+    assert.match(recent[2].content,/旁边的话。$/);
+    assert.equal(recent[3].content,'中段。');
+    assert.equal(recent[5].content,'结尾。');
+    assert.doesNotMatch(JSON.stringify(recent),/还没播出的内容|duringPlayback/);
+  }
+  const bounded=overlapContext([question,line,first,second],{...position,said:'结尾。'});
+  assert.doesNotMatch(JSON.stringify(bounded.recent),/开头|中段/);
+  assert(bounded.recent.every(m=>m.content));
+  assert.deepEqual(bounded.recent.at(-1),{role:'assistant',content:'结尾。'});
+  const old=overlapContext([question,line,{role:'user',content:first.content}],position);
+  for(const marker of [{...first.duringPlayback,id:'another'},{...first.duringPlayback,said:'不同。'}]){
+    const got=overlapContext([question,line,{...first,duringPlayback:marker}],position);
+    assert.deepEqual(got,old);
+  }
+  assert.equal(line.content,'开头。中段。结尾。还没播出的内容。');
+});
+
 test('the choices pair each question with its own bounded next words in one place',()=>{
   const previous={role:'assistant',content:'先谈声音。',resumeText:'再说回声。'+'🐋'.repeat(90)+'后续长稿。'};
   const history=[{role:'user',content:'介绍海洋动物。'},previous,

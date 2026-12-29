@@ -73,8 +73,24 @@ export function overlapContext(history, position, room) {
       live();
     } else if (m.role === 'user' && m.content) {
       const content = String(room?.content(m) ?? m.content).slice(-240);
+      // An earlier aside can sit between two audible parts of this same
+      // answer. Keep the existing excerpt, split at the playback cursor
+      // so continued speech is not presented as preceding the aside.
+      const mark = m.duringPlayback;
+      const played = position.playedText;
+      const same = mark && mark.id === position.responseId && played?.endsWith(position.said) &&
+        mark.at <= played.length && played.endsWith(mark.said, mark.at);
+      if (same && !playing && !current) live();
       if (!playing) question = content;
       recent.push({role:'user',content:playing ? '（上次插话，已原位续播）'+content : content});
+      if (playing && same && mark.at < played.length && position.said) {
+        const n = Math.min(played.length - mark.at, position.said.length, playing.content.length);
+        const tail = playing.content.slice(-n);
+        playing.content = playing.content.slice(0, -n);
+        if (!playing.content) recent.splice(recent.indexOf(playing), 1);
+        playing = {role:'assistant',content:tail};
+        recent.push(playing);
+      }
     } else if (m.role === 'assistant' && (m.content || m.unspoken)) {
       let content = String(m.content ?? '').slice(-240);
       if (m === previous && m.resumeText && window.indexOf(m)>=window.length-8) {
