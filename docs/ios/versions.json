@@ -35,7 +35,264 @@
     "build": 8,
     "ipaSHA256": "a3393b1a9227f1472d50140b5948e714bd3614a41f70e1a551897387ae3f0bab"
   },
-  "deviceReportedBuild": "63",
+  "deviceReportedBuild": "72",
+  "personalPhoneCandidate": {
+    "date": "2026-12-27",
+    "version": "voice-ios-personal-phone.20261227.1",
+    "sourceCommit": "145ce42d6f9b0a9e7aefa700bc60eaa8d15b33b5",
+    "engineTag": "app-0.5.7-prealpha.3210",
+    "engineCommit": "e9660743ba50de1511c16f75dacaf4635847c67b",
+    "build": 65,
+    "scope": "personal Apple Development install only, original application identifier and Keychain groups",
+    "publicRelease": false,
+    "hardwareReviewBuild": 64,
+    "calculatorVerifiedRuns": 6,
+    "signedBackgroundDelegateVerified": true,
+    "liveCallAcceptance": false,
+    "liveFeishuAcceptance": false,
+    "lockedAvailabilityVerified": false,
+    "rollbackVoiceBuild": 63,
+    "localFollowUp": {
+      "build": 67,
+      "sourceCommit": "6c6420cb97d0154d4a843ae200249104364550cc",
+      "installedOnDevice": false,
+      "remoteControlConfigured": false,
+      "hardwareReviewBuild": 66,
+      "engineTests": 719,
+      "nativeHostTests": {
+        "passed": 139,
+        "skipped": 8,
+        "failed": 0
+      },
+      "simulatorEngineRoundTrip": true,
+      "simulatorVoiceAndChatArbitration": true
+    },
+    "backgroundCandidate": {
+      "date": "2026-12-29",
+      "version": "voice-ios-personal-phone.20261229.2",
+      "build": 71,
+      "sourceCommit": "5ba6e8f545674c811a060fd86714b6faa0dfef3b",
+      "engineTag": "app-0.5.7-prealpha.3210",
+      "engineCommit": "e9660743ba50de1511c16f75dacaf4635847c67b",
+      "rollbackVoiceBuild": 65,
+      "withdrawnBuild": 69,
+      "withdrawnReason": "On iOS 27 a restarted process could accept a task before the screen reader was ready. Build 71 also checks readiness in the current process.",
+      "candidateOnly": true,
+      "publicRelease": false,
+      "installedOnDevice": true,
+      "physicalTest": {
+        "system": "27.2.1",
+        "inPlaceFrom": 65,
+        "originalBindingPreserved": true,
+        "relayConnectedInBackground": true,
+        "afterIdle": "Feishu initiated one task. A stale idle callback left the runner unavailable after reopening. No confirmed screen action.",
+        "terminal": "not_done",
+        "totalMs": 78331
+      },
+      "signedOwnerPackageVerified": true,
+      "standbyRequiresOptIn": true,
+      "liveFeishuAcceptance": false,
+      "liveCallAcceptance": false,
+      "lockedAvailabilityVerified": false,
+      "physicalBackgroundAcceptance": false,
+      "standbyMode": "opt-in mixed silent audio on owner development build",
+      "localTests": {
+        "engineTests": 721,
+        "voiceCoreTests": 55,
+        "authTests": 2,
+        "upstreamCheckTests": 2,
+        "shellTests": 3,
+        "deviceBuildGuards": 3,
+        "upgradeChecks": 38,
+        "unchangedSuiteResultsReused": [
+          "engineTests",
+          "voiceCoreTests",
+          "authTests"
+        ],
+        "nativeHost": {
+          "passed": 143,
+          "skipped": 8,
+          "failed": 0
+        },
+        "simulatorUpgradeSystems": [
+          "26.5",
+          "27.0"
+        ],
+        "simulatorBuildSequence": [
+          65,
+          71,
+          65,
+          71
+        ],
+        "syntheticVoiceAccountSelectionPreserved": true,
+        "simulatorEngineSequences": [
+          [
+            "0.5.5",
+            "0.5.7-prealpha.3210",
+            "0.5.5"
+          ],
+          [
+            "0.5.7-prealpha.3210",
+            "0.5.7",
+            "0.5.7-prealpha.3210"
+          ]
+        ],
+        "stagedStableRevision": "6c6eb2cbc33c9b88866bd553b9a9a20321c4706b",
+        "simulatorAgentReplay": {
+          "scope": "Separate unbound iOS 27 test target, local scripted tool responses through native ChatModel and PiLoop. No hosted model.",
+          "shortSeparateMedianMs": 1556.0,
+          "shortReuseMedianMs": 1423.5,
+          "shortSeparateMeanMs": 1557.8,
+          "shortReuseMeanMs": 1421.5,
+          "launchCount": 10,
+          "consentCount": 1,
+          "correctCount": 10,
+          "afterIdleSeparateMs": 4223,
+          "afterIdleReuseMs": 2479,
+          "postFinishMaxMs": 225,
+          "shortPairsFaster": 4
+        },
+        "simulatorBackground": {
+          "scope": "Unbound simulator, synthetic foreground chat, signed loopback MCP, two native taps and fresh readback. No provider inference.",
+          "iOS26.5": {
+            "initial": {
+              "idleMs": 186026,
+              "roundTripMs": 2093,
+              "socket": "retained"
+            },
+            "restored": {
+              "idleMs": 600875,
+              "roundTripMs": 2113,
+              "socket": "retained"
+            },
+            "reconnectMs": 975,
+            "slowMs": 66286
+          },
+          "iOS27.0": {
+            "initial": {
+              "idleMs": 187619,
+              "roundTripMs": 2826,
+              "socket": "retained"
+            },
+            "restored": {
+              "idleMs": 602386,
+              "roundTripMs": 2113,
+              "socket": "retained"
+            },
+            "reconnectMs": 851,
+            "slowMs": 66082,
+            "refusedReconnects": 18,
+            "recoveryMs": 10847,
+            "outageSeconds": 75
+          },
+          "iOS27OneHour": {
+            "wait": {
+              "idleMs": 3601715,
+              "roundTripMs": 2693
+            },
+            "sameSocket": true,
+            "observationsBeforePost": 11,
+            "silentReconnectMs": 61979,
+            "recoveryTaskMs": 2006,
+            "stoppedProcessObservationMs": 45003,
+            "tools": {
+              "reopenMs": 32,
+              "firstReadMs": 195,
+              "allToolsMs": 1651
+            }
+          }
+        }
+      }
+    },
+    "backgroundWakeFix": {
+      "date": "2026-12-29",
+      "version": "voice-ios-personal-phone.20261229.3",
+      "build": 72,
+      "sourceCommit": "7da1c3def2624476bd4c97323695dc65c9623b36",
+      "engineTag": "app-0.5.7-prealpha.3210",
+      "engineCommit": "e9660743ba50de1511c16f75dacaf4635847c67b",
+      "installedOnDevice": true,
+      "candidateOnly": true,
+      "publicRelease": false,
+      "originalBindingPreserved": true,
+      "previousBuild": 71,
+      "rollbackVoiceBuild": 65,
+      "standbyRequiresOptIn": true,
+      "signedOwnerPackageVerified": true,
+      "previousGrantRestoredOnOrdinaryLaunch": true,
+      "liveFeishuAcceptance": true,
+      "physicalBackgroundAcceptance": true,
+      "lockedAvailabilityVerified": false,
+      "liveCallAcceptance": false,
+      "physicalTest": {
+        "system": "27.2.1",
+        "scope": "Owner development install on one unlocked USB-connected iPhone. Owner initiated one task from the same phone in a Feishu group. Final linked reply independently checked.",
+        "backendAfterIdle": {
+          "status": "done",
+          "phoneJobMs": 13976,
+          "screenReads": 12
+        },
+        "feishuAfterPriorTaskClosed": {
+          "status": "done",
+          "phoneJobMs": 20696,
+          "screenReads": 11,
+          "messageToLastCardUpdateMs": 43738,
+          "phoneModelRequestMs": 14629,
+          "phoneToolMs": 5815
+        }
+      },
+      "localTests": {
+        "upgradeChecksFrom65": 38,
+        "upgradeChecksFrom71": 38,
+        "lateLauncherStopReproducedOn71": true,
+        "staleEventRegressionPassesOn72": true,
+        "swiftLauncherTests": [
+          "0.5.5",
+          "0.5.7-prealpha.3210",
+          "0.5.7"
+        ],
+        "forwardCheck": {
+          "generatedProject": "app-0.5.7",
+          "fullBuild": false,
+          "sameSourceExceptVersionMetadata": "app-0.5.8-prealpha.3216",
+          "installed": false
+        },
+        "consentChecks": {
+          "verifiedOfflineLaunches": 5,
+          "persistentConsentOnExit": 2,
+          "noConsentOnExit": 3,
+          "verifierChangeClearedConsent": true,
+          "manuallyStoppedRemainsOffline": true,
+          "oneRunRemainsOffline": true
+        },
+        "unboundSimulatorAfterIdle": {
+          "system": "27.0",
+          "mountedOnlyRustLauncher": true,
+          "fixture": "Synthetic foreground chat on an isolated simulator, local MCP and signed relay, two taps and a fresh read. No hosted inference.",
+          "runs": [
+            {
+              "foregroundLaunchToRequestMs": 99552,
+              "requestToReceiptMs": 5705
+            },
+            {
+              "foregroundLaunchToRequestMs": 94812,
+              "requestToReceiptMs": 3465
+            }
+          ]
+        }
+      }
+    },
+    "widgetIntegration": {
+      "version": "voice-ios-personal-phone.20261229.4",
+      "serviceVersion": "voice-relay-usage.20261229.1",
+      "build": 73,
+      "rollbackVoiceBuild": 72,
+      "ownerDevelopmentOnly": true,
+      "publicRelease": false,
+      "engineTag": "app-0.5.7-prealpha.3210",
+      "widget": "Relay usage, Fireworks 5-hour and monthly windows"
+    }
+  },
   "savedH5Baseline": {
     "build": 10,
     "sourceCommit": "3ffeb94",

@@ -1,0 +1,4 @@
+{
+  "stable": {"tag": "app-0.5.5", "commit": "b15a8a7aa99a8d9be36ab001761ead198f0cd0da"},
+  "preview": {"tag": "app-0.5.7-prealpha.3210", "commit": "e9660743ba50de1511c16f75dacaf4635847c67b"}
+}

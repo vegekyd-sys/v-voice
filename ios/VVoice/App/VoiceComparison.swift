@@ -22,18 +22,36 @@ struct VoiceListening: Decodable {
     private(set) var error = ""
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var epoch = UUID()
+    #if PRIVATE_PHONE
+    @ObservationIgnored private var previewActivated = false
+    #endif
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         let identity = ObjectIdentifier(player)
         Task { @MainActor [weak self] in
             guard let self, let current = self.player, ObjectIdentifier(current) == identity else { return }
             self.player = nil; self.playing = nil
+            #if PRIVATE_PHONE
+            previewActivated = false
+            PhonePanel.previewAudio(false)
+            #endif
             // Do not deactivate here: Action Button may already own the session.
         }
     }
     func stop(callActive: Bool) {
+        #if PRIVATE_PHONE
+        let hadSession = previewActivated
+        previewActivated = false
+        #endif
         epoch = UUID(); player?.stop(); player = nil; playing = nil; loading = nil
         // A newly started Action Button call owns the audio session immediately.
+        #if PRIVATE_PHONE
+        // View teardown and a cancelled download don't own audio. In particular, never
+        // deactivate the phone receiver that already resumed after a completed sample.
+        if hadSession && !callActive { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        PhonePanel.previewAudio(false)
+        #else
         if !callActive { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        #endif
     }
     func play(_ id: String, call: CallCoordinator) async {
         guard !call.active else { return }
@@ -42,8 +60,14 @@ struct VoiceListening: Decodable {
         do {
             let bytes = try await call.api.comparisonAudio(id)
             guard !Task.isCancelled, owner == epoch, !call.active else { return }
+            #if PRIVATE_PHONE
+            PhonePanel.previewAudio(true)
+            #endif
             let audio = AVAudioSession.sharedInstance()
             try audio.setCategory(.playback, mode: .default); try audio.setActive(true)
+            #if PRIVATE_PHONE
+            previewActivated = true
+            #endif
             let player = try AVAudioPlayer(data: bytes)
             guard player.play() else { throw CocoaError(.fileReadCorruptFile) }
             player.delegate = self

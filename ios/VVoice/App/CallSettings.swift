@@ -104,6 +104,19 @@ struct SettingsView: View {
                 }
 
                 VStack(spacing: 12) {
+                    #if PRIVATE_PHONE
+                    NavigationLink { PhonePanel() } label: {
+                        HStack(spacing: 14) {
+                            settingsIcon("iphone")
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("控制这台 iPhone").font(VoiceStyle.font(15, weight: .semibold))
+                                Text(PhonePanel.summary).font(VoiceStyle.font(12)).foregroundStyle(VoiceStyle.muted)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(VoiceStyle.faint)
+                        }.padding(17).contentShape(Rectangle())
+                    }.buttonStyle(.plain).background(.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 21))
+                    #endif
                     NavigationLink { ActionButtonInstructions() } label: {
                         HStack(spacing: 14) {
                             settingsIcon("button.programmable")
