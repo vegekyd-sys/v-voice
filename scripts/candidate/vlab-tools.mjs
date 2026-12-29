@@ -1,5 +1,6 @@
 // This is a read-only projection of the authenticated Gateway, not a new
 // RPC endpoint. No directory dump, paths or guides in the dial-time prompt.
+import {pinyin} from 'pinyin-pro';
 import {validateTool} from '../../lab/realtime-direct-tools/tools.mjs';
 import {createMapToolSearch} from '../../lab/realtime-direct-tools/place-lookup.mjs';
 import {guidePage,skillIndex,summary} from './vlab-skills.mjs';
@@ -195,11 +196,21 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
     const term=query.trim().toLowerCase();
     const weak=/^[a-z0-9]+$/.test(term) && !hits.matches.some(m=>
       (m.tool??m.skill).toLowerCase().includes(term) || m.description.toLowerCase().split(/[^a-z0-9]+/).includes(term));
-    const code=!offset && (weak||!hits.total||miss) && /^[a-z][a-z ._-]{3,39}$/.test(term) && soundex(term);
-    if (code) {
-      const hints=[...(s??[]),...(t??[])].filter(x=>soundex(x.skill??x.tool)===code)
-        .sort((a,b)=>(a.skill??a.tool).length-(b.skill??b.tool).length).slice(0,4);
-      if (hints.length) hits.similarNames=results(hints,'*',0).matches;
+    const mixed=/[a-z]/.test(term)&&/\p{Script=Han}/u.test(term);
+    if (!offset && (miss || weak || !hits.total || mixed) && /^[a-z ._\p{Script=Han}-]{3,39}$/u.test(term)) {
+      const letters=mixed ? pinyin(term,{toneType:'none',type:'array'}).join('') : term;
+      const key=soundex(letters);
+      if (key) {
+        const ranked=[...(s??[]),...(t??[])].map(x=>{
+          const name=x.tool??x.skill, code=soundex(name);
+          // A mixed-script transcript can change the initial. In that
+          // case require all three consonant groups, without padding.
+          const sameTail=!key.includes('0') && code?.slice(1)===key.slice(1);
+          const rank=code===key ? 2 : sameTail ? 1 : 0;
+          return {x,rank,length:name.length};
+        }).filter(m=>m.rank).sort((a,b)=>b.rank-a.rank||Number(!!b.x.mode)-Number(!!a.x.mode)||a.length-b.length);
+        if (ranked.length) hits.similarNames=results(ranked.slice(0,4).map(m=>m.x),'*',0).matches;
+      }
     }
     return {ok:true,...hits,...(!t||!s?{partial:true}:{}),
       ...((miss || weak || !hits.total) && s?.length && !offset && {skillNames:alternatives(s)})};

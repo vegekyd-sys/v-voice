@@ -107,6 +107,14 @@ test('transcribed Latin names offer catalogue choices only, never aliases for ex
   let m=await f.run({query:'syncly'});
   assert.equal(m.total,0);
   assert.deepEqual(m.similarNames,[{skill:'scene-cli',description:guide('').description}]);
+  for (const query of ['心clear','thinkly','CINCLI']) {
+    const fallback=await f.run({query});
+    assert.equal(fallback.similarNames[0].skill,'scene-cli');
+  }
+  assert.equal((await f.run({query:'CIN CLI'})).matches[0].skill,'scene-cli');
+  // An initial mismatch with only padded short codes is too weak.
+  f.skills.push(guide('sing'));
+  assert.equal((await f.run({query:'king'})).similarNames,undefined);
   assert.equal((await f.run({query:'scene'})).similarNames,undefined);
   assert.equal((await f.run({query:'syncly',offset:6})).similarNames,undefined);
   m=await f.run({skill:'syncly'});

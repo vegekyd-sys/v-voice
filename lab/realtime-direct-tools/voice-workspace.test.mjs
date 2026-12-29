@@ -426,10 +426,14 @@ test('a failed lookup after an empty search gets an answer instead of ten more t
   await wait(()=>h.spoken.length===1 && !h.workspace.busy);
   assert.equal(h.requests.length,3);
   assert.deepEqual(h.requests[2].tools,[]);
-  assert.match(h.requests[2].messages.at(-1).content,/找不到这份指南/);
+  assert.deepEqual(h.requests[2].messages.at(-1),{role:'system',content:'工具阶段已结束，本轮仅支持语音回复。'});
+  assert.equal(h.requests[2].messages.at(-2).role,'tool');
+  assert.match(h.requests[2].messages.at(-2).content,/找不到这份指南/);
   h.say('再看一下。');
   await wait(()=>h.spoken.length===2);
   assert(h.requests.at(-1).tools.some(t=>t.function.name==='openclaw'));
+  for (const input of [h.requests[0],h.requests[1],h.requests.at(-1)])
+    assert(!input.messages.some(m=>m.content?.includes('工具阶段已结束')));
 });
 
 test('different spellings of the same returned page cannot keep the search alive',async t=>{

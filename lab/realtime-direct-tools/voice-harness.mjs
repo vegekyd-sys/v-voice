@@ -108,9 +108,15 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
       return new ReadableStream({start(controller){output=controller;},cancel});
     }
     const voice = {
-      onConfig: (ctx,config) => ({providerMessages:messages,
-        tools:answerOnly || ctx.iteration>=STEPS-1 ? [] : config.tools
-          .filter(offered).map(workspace.adapt)}),
+      onConfig(ctx,config) {
+        const done=answerOnly || ctx.iteration>=STEPS-1;
+        // Omitting the schemas alone can leave a provider imitating an
+        // earlier invocation. Describe the current step only on this
+        // terminal request. Keep the tool receipts and history intact.
+        const providerMessages=done && workspace.openclaw
+          ? [...messages,{role:'system',content:'工具阶段已结束，本轮仅支持语音回复。'}] : messages;
+        return {providerMessages,tools:done ? [] : config.tools.filter(offered).map(workspace.adapt)};
+      },
       onChunk(_,event) {
         if (event.type==='TOOL_CALL_END' && (!event.input || Array.isArray(event.input))) malformed=true;
         if (event.type==='TEXT_MESSAGE_CONTENT') {
