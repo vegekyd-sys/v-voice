@@ -20,7 +20,7 @@ function setup({socket,delay}={}) {
     if (method==='skills.status') return {...report,skills};
     if (method==='tools.catalog') {
       await delay;
-      return {agentId,groups:[{id:'plugin:books',tools:structuredClone(tools)}]};
+      return {agentId:state.catalogAgent??agentId,groups:[{id:'plugin:books',tools:structuredClone(state.catalog??tools)}]};
     }
     assert.equal(input.sessionKey,sessionKey);
     assert.equal(input.agentId,agentId);
@@ -132,6 +132,24 @@ test('no implicit privileges, current-session overrides, private receipts or fak
   await assert.rejects(f.service.authorizeMedia('other'));
   f.tools.pop();f.tools.splice(f.tools.findIndex(x=>x.id==='exec'),1);
   await assert.rejects(f.service.authorizeMedia(sessionKey));
+});
+
+test('mis-scoped or ambiguous declarations never grant rights, including after a warm lookup',async()=>{
+  const f=setup();
+  f.tools.push({id:'exec',source:'core'},{id:'process',source:'core'},fresh('public_read'),
+    {...fresh('bad_tags'),tags:'not-public-not-read-only'});
+  await f.run({query:'*'});
+  await f.service.authorizeMedia(sessionKey);
+  assert.equal((await f.run({tool:'bad_tags'})).ok,false);
+  f.state.catalog=structuredClone(f.tools);
+  f.tools.shift();
+  await assert.rejects(f.service.authorizeMedia(sessionKey));
+  f.state.catalog.push(fresh('public_read'));
+  assert.equal((await f.run({tool:'public_read'})).ok,false);
+  f.state.catalog.pop();
+  f.state.catalogAgent='foreign';
+  assert.equal((await f.run({tool:'public_read'})).ok,false);
+  assert.equal(f.state.runs,0);
 });
 
 test('only model-visible, eligible, unique, in-scope instructions can be selected',()=>{

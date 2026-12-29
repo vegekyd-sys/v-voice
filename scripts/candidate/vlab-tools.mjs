@@ -23,8 +23,8 @@ function access(t,catalog) {
   if (!c || c.source!==t.source || c.pluginId!==t.pluginId || c.risk && c.risk!=='low') return;
   if (c.source==='core' && c.group==='web') return 'web';
   if (c.source==='core' && ['get_goal','session_status'].includes(t.id)) return 'current';
-  if (c.pluginId==='workboard' && t.id==='workboard_stats') return 'counts';
-  if (c.risk==='low' && c.tags?.includes('public') && c.tags.includes('read-only')) return 'public';
+  if (c.source==='plugin' && c.pluginId==='workboard' && t.id==='workboard_stats') return 'counts';
+  if (c.risk==='low' && Array.isArray(c.tags) && c.tags.includes('public') && c.tags.includes('read-only')) return 'public';
 }
 
 const hints={
@@ -110,14 +110,21 @@ function projected(mode,name,output) {
 
 export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
   const scope={agentId:'makaron',sessionKey};
-  const catalog=async()=>new Map(records(await client.request('tools.catalog',catalogOptions,{timeoutMs:8000})).map(t=>[t.id,t]));
+  async function catalog() {
+    const c=await client.request('tools.catalog',catalogOptions,{timeoutMs:8000});
+    if (c.agentId!==scope.agentId) throw Error('Unexpected agent');
+    const unique=new Map();
+    for (const t of records(c)) unique.set(t.id,unique.has(t.id) ? null : t);
+    return unique;
+  }
+  const effective=()=>client.request('tools.effective',scope,{timeoutMs:20000});
   const skills=async()=>skillIndex(await client.request('skills.status',{agentId:'makaron'},{timeoutMs:5000}));
   // A single warm-up on the service, never on the call path. Subsequent
   // refreshes are coalesced. A miss doesn't disable project tools or calls.
   let snapshot,pending;
   function tools() {
     if (snapshot && now()-snapshot.at<60000) return Promise.resolve(snapshot.list);
-    return pending??=Promise.all([client.request('tools.effective',scope,{timeoutMs:20000}),catalog()])
+    return pending??=Promise.all([effective(),catalog()])
       .then(([r,c])=>{
         const list=toolIndex(r,c);
         snapshot={at:now(),list};
@@ -207,8 +214,12 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
   return {
     async authorizeMedia(target) {
       if (target!==sessionKey) throw Error('创作权限不可用');
-      const c=await catalog();
-      if (!['exec','process'].every(k=>c.get(k)?.source==='core')) throw Error('当前会话创作权限已撤回');
+      // The private runner has no tools.invoke to enforce a late revocation.
+      // Check the current session as well as the agent, outside the warm index.
+      const [r,c]=await Promise.all([effective(),catalog()]);
+      const allowed=toolIndex(r,c);
+      if (!['exec','process'].every(k=>c.get(k)?.source==='core' &&
+          allowed.some(t=>t.tool===k && t.entry.source==='core'))) throw Error('当前会话创作权限已撤回');
     },
     openLibrary(target,audit) {
       if (target!==sessionKey) throw Error('Invalid project');
