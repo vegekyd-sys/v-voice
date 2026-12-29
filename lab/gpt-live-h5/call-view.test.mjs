@@ -325,6 +325,9 @@ test('the iPhone summary remains one short action, independent of duration and p
 test('the older bound shell snapshot is compacted only for the exact known handoff shape',()=>{
  const before=task({activity:'background',stage:'手机：已交给手机上的 Poki（已做 3 步）',step:7});
  assert.equal(phonePresentation(before).step,3);
+ assert.equal(phonePresentation({...before,stage:'手机：已交给手机执行（已做 12 步）'}).step,12);
+ assert.equal(phonePresentation({...before,stage:'手机：有一步在等你在手机上确认，确认后才能继续'}).needsApproval,true);
+ assert.equal(phonePresentation({...before,stage:'手机：有一步在等你在手机上确认，确认前 Poki 不会继续'}).needsApproval,true);
  assert.equal(resolveStatus(connected({tasks:[before]}).get(),84000).text,'正在操作手机');
  assert.equal(phonePresentation({...before,stage:'手机：调查使用趋势'}),null);
  assert.equal(phonePresentation({...before,stage:'手机：已交给手机上的 Poki（已做 3 步） other'}),null);

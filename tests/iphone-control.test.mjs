@@ -1,4 +1,4 @@
-// Synthetic: a fake v-iphone service behind a fake Gateway answers iphone_ask_poki the way
+// Synthetic: a fake v-iphone service behind a fake Gateway answers iphone_control the way
 // platform apps/v-iphone/README.md ("Voice 的接口") says. Tasks and answers are made up. This proves
 // how Voice calls and follows the phone tool, not a real iPhone or the real Gateway.
 import test from 'node:test';
@@ -6,10 +6,12 @@ import assert from 'node:assert/strict';
 import {createIphoneCaller, gatewayInvoke, iphoneAnswer} from '../lib/iphone/worker.mjs';
 import {iphoneCall, IPHONE_TOOLS} from '../lib/iphone/tools.mjs';
 import {iphoneFromEnv} from '../lib/iphone/from-env.mjs';
+import {toolBriefs} from '../lab/realtime-direct-tools/capabilities.mjs';
+import {VOICE_UPDATES} from '../lab/gpt-live-h5/changelog.mjs';
 
 const working = (over = {}) => ({status: 'ok', taskId: 't-1', state: 'working', approvalWaiting: false, approvalId: null, steps: 0, ms: 100, text: '', ...over});
 
-/** A fake Gateway whose iphone_ask_poki plays `script` (one answer per call; a function may throw). */
+/** A fake Gateway whose iphone_control plays `script` (one answer per call; a function may throw). */
 function fakeGateway(script) {
   const calls = [];
   return {calls, async request(method, params, options) {
@@ -23,12 +25,21 @@ function fakeGateway(script) {
 const quick = (over = {}) => createIphoneCaller({checkEveryMs: 1, ...over});
 const invokeFor = gateway => gatewayInvoke({gateway, agentId: 'agent-fixture', sessionKey: 'agent:fixture:session'});
 
+test('a missing or denied phone tool never retries under another name', async () => {
+  for (const code of ['not_found', 'forbidden', 'requires_approval']) {
+    const gateway = fakeGateway([{ok: false, error: {code}}]);
+    const outcome = await quick().run({task: '仅测试'}, {invoke: invokeFor(gateway)});
+    assert.equal(outcome.status, 'failed');
+    assert.deepEqual(gateway.calls.map(c => c.params.name), ['iphone_control']);
+  }
+});
+
 test('a task is handed over through tools.invoke with the call\'s own agent and session, holder voice, and polled until its result', async () => {
   const gateway = fakeGateway([{...working(), status: 'working', steps: 0}, working({steps: 1}), working({state: 'done', steps: 2, text: '示例音乐在放示例歌'})]);
   const records = [];
   const outcome = await quick({record: e => records.push(e)}).run({task: '在示例音乐里放一首示例歌'}, {invoke: invokeFor(gateway)});
   assert.deepEqual([outcome.status, outcome.result], ['done', '示例音乐在放示例歌']);
-  assert.deepEqual(gateway.calls.map(c => [c.method, c.params.name, c.params.agentId, c.params.sessionKey]), Array(3).fill(['tools.invoke', 'iphone_ask_poki', 'agent-fixture', 'agent:fixture:session']));
+  assert.deepEqual(gateway.calls.map(c => [c.method, c.params.name, c.params.agentId, c.params.sessionKey]), Array(3).fill(['tools.invoke', 'iphone_control', 'agent-fixture', 'agent:fixture:session']));
   assert.deepEqual(gateway.calls.map(c => c.params.args), [
     {task: '在示例音乐里放一首示例歌', holder: 'voice', details: true},
     {check: true, taskId: 't-1', holder: 'voice', details: true},
@@ -55,17 +66,38 @@ test('only a change of state is a stage: an approval waiting on the phone, then 
   assert(records[0].timing.approvalWaitMs >= 0);
 });
 
-test('busy and offline are said at once and nothing is polled; a phone without ask_poki says how to turn it on', async () => {
+test('the public feed explains the standalone personal build and where to authorize it', () => {
+  const note = VOICE_UPDATES.find(entry => entry.version === 'voice-iphone-control.20261229.1');
+  assert.equal(note.status, 'released');
+  assert.match(note.title, /只用 V Voice.*iPhone/u);
+  const body = note.items.join(' ');
+  for (const phrase of ['个人版', '手机操控', '无需另装', '本人', '控制这台 iPhone', '允许并保持连接', '解锁', '飞书', '停止并断开'])
+    assert.ok(body.includes(phrase), phrase);
+});
+
+test('only the phone control name and the actual settings page are presented to callers', () => {
+  const briefs = toolBriefs(new Set(['iphone_task']));
+  assert.equal(briefs.length, 1);
+  for (const text of [JSON.stringify(IPHONE_TOOLS), ...briefs]) {
+    assert.match(text, /手机操控/u);
+    assert.doesNotMatch(text, /poki/iu);
+  }
+});
+
+test('busy and offline are said at once and nothing is polled, including with the old relay', async () => {
   for (const status of ['busy', 'offline']) {
     const gateway = fakeGateway([{status, taskId: null, state: status, approvalWaiting: false, approvalId: null, steps: 0, ms: 5, text: ''}]);
     const outcome = await quick().run({task: '打开示例音乐'}, {invoke: invokeFor(gateway)});
     assert.equal(outcome.status, status);
+    if (status === 'offline') assert.match(outcome.message, /V Voice.*控制这台 iPhone/u);
+    assert.doesNotMatch(outcome.message, /poki/iu);
     assert.equal(gateway.calls.length, 1);
   }
-  const gateway = fakeGateway([{...working(), status: 'working'}, working({state: 'unavailable', text: ''})]);
+  const gateway = fakeGateway([{...working(), status: 'working'}, working({state: 'unavailable', text: '请打开 Poki 的 ask_poki 工具'})]);
   const outcome = await quick().run({task: '打开示例音乐'}, {invoke: invokeFor(gateway)});
   assert.equal(outcome.status, 'unavailable');
-  assert.match(outcome.message, /ask_poki 工具/u);
+  assert.match(outcome.message, /V Voice.*控制这台 iPhone/u);
+  assert.doesNotMatch(outcome.message, /poki/iu);
 });
 
 test('not done and failed carry Poki\'s reason; lost and still_working never read as success', async () => {
@@ -107,8 +139,8 @@ test('a task given up (the call ended, or cancelled) is cancelled on V so the ph
 
 test('the answer is read from the structured content; a receipt without it is no answer', () => {
   assert.deepEqual(iphoneAnswer({ok: true, output: {details: {structuredContent: {status: 'ok', state: 'done'}}}}), {status: 'ok', state: 'done'});
-  assert.throws(() => iphoneAnswer({ok: true, output: {content: []}}), /no structured answer/u);
-  assert.throws(() => iphoneAnswer({ok: false}), /refused/u);
+  assert.throws(() => iphoneAnswer({ok: true, output: {content: []}}), {code: 'no_answer', message: '手机操控没有返回有效回执'});
+  assert.throws(() => iphoneAnswer({ok: false}), {code: 'refused', message: '手机操控未获授权'});
 });
 
 test('the voice tool is one task line, checked; the phone is off unless VOICE_IPHONE_TOOL=1', () => {
@@ -266,4 +298,42 @@ test('a new call from the verified owner DM requires the same registered phone a
  for(const diff of [{gateway:null},{legacyBindings:[]},{legacyBindings:[{...owner,disabled:true}]},{kind:'group'},{nativeChatId:'oc_other'},{agentId:'other'},{actorPrincipal:{...binding.actorPrincipal,openId:'ou_other'}},{actorPrincipal:null},{permissionProfile:'unidentified'}]){
   assert.equal(registeredPhoneDm({...binding,...diff}),false);
  }
+});
+
+test('the owner call selects one paired node tool before dispatch and pins that name across status and cancel', async () => {
+  const ready = (name, fields={}) => ({connected:true, paired:true, nodePluginTools:[{name}], ...fields});
+  const current = ready('iphone_control'), old = ready('iphone_ask_poki');
+  const directory = nodes => ({async request(method, args) {
+    assert.equal(method, 'node.list');
+    assert.deepEqual(args, {});
+    return {nodes};
+  }});
+  for (const node of [old, current]) {
+    const nodes = [node, ready('v_map'), {...current,connected:false}];
+    const gateway = fakeGateway([() => {nodes.push(node);return working({status:'working',revision:1});}, working({state:'done',text:'OK'})]);
+    const client = iphoneFromEnv({VOICE_IPHONE_TOOL:'1',VOICE_IPHONE_OWNER_SESSION:'agent:makaron:feishu:direct:ou_fixture'}, {directory:directory(nodes),log:{}});
+    const outcome = await client.run({task:'read'},{invoke:invokeFor(gateway)});
+    assert.equal(outcome.status,'done');
+    assert.deepEqual(gateway.calls.map(x=>x.params.name), Array(2).fill(node.nodePluginTools[0].name));
+    const stop = new AbortController();
+    const cancelling = fakeGateway([() => {stop.abort();return working({status:'working'});},working({state:'cancelled'})]);
+    const result = await quick({directory:directory([node])}).run({task:'read'}, {invoke:invokeFor(cancelling),signal:stop.signal});
+    assert.equal(result.status,'cancelled');
+    assert.equal(cancelling.calls.at(-1).params.args.cancel,true);
+    assert.deepEqual(cancelling.calls.map(x=>x.params.name), Array(2).fill(node.nodePluginTools[0].name));
+  }
+  for (const nodes of [[],[current,old],[current,current],[{...old,connected:false}],[{...old,paired:false}],
+    [{...old,pendingRequestId:'changed'}],[ready('iphone_control_other')],undefined]) {
+    const gateway = fakeGateway([]);
+    const result = await quick({directory:directory(nodes)}).run({task:'read'}, {invoke:invokeFor(gateway)});
+    assert.equal(result.status,'unavailable');
+    assert.equal(gateway.calls.length,0);
+  }
+  const gateway = fakeGateway([]);
+  const aborted = new AbortController();
+  const stop = {async request(){aborted.abort();return {nodes:[current]};}};
+  const result = await quick({directory:stop}).run({task:'read'}, {invoke:invokeFor(gateway),signal:aborted.signal});
+  assert.equal(result.status,'cancelled');
+  await assert.rejects(invokeFor(gateway)({task:'read'},'exec'), {code:'refused'});
+  assert.equal(gateway.calls.length,0);
 });

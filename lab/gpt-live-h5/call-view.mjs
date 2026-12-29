@@ -57,7 +57,7 @@ export const clock = ms => {
 // A version-one iOS snapshot may still contain a stage from the first personal
 // candidate. Decode only its exact protocol, never the caller's words.
 export function phonePresentation(task) {
-  const legacy = task.activity === 'background' && /^手机：(已交给手机上的 Poki|有一步在等你在手机上确认，确认前 Poki 不会继续|那一步的确认已经处理了)(?:（已做 (\d{1,6}) 步）)?$/u.exec(task.stage ?? '');
+  const legacy = task.activity === 'background' && /^手机：(已交给手机(?:执行|上的 Poki)|有一步在等你在手机上确认，(?:确认后才能继续|确认前 Poki 不会继续)|那一步的确认已经处理了)(?:（已做 (\d{1,6}) 步）)?$/u.exec(task.stage ?? '');
   if (task.activity !== 'phone' && !legacy) return null;
   const needsApproval = task.stage === '等待本人确认' || Boolean(legacy && legacy[1].startsWith('有一步'));
   const connecting = task.stage === '连接手机';

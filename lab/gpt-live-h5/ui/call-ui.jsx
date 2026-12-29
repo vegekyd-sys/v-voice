@@ -578,7 +578,7 @@ function TaskSheet({state, now, actions, onClose}) {
     <>
       <div className="sheet-veil" onClick={onClose} />
       <section className="sheet" role="dialog" aria-modal="true" aria-labelledby="taskSheetTitle" tabIndex={-1} ref={ref}>
-        <h2 id="taskSheetTitle">{phoneOnly?'我的 iPhone':foregroundOnly?'当前任务':'后台任务'}
+        <h2 id="taskSheetTitle">{phoneOnly?'手机操控':foregroundOnly?'当前任务':'后台任务'}
           {!phoneOnly && <small>{foregroundOnly?'停止等待不会撤销已经提交的生成':'挂断后也会继续'}</small>}
           {phoneOnly && <button type="button" className="phone-sheet-close" aria-label="关闭手机任务详情" onClick={onClose}><Icon d="m6 6 12 12M6 18 18 6" /></button>}
         </h2>
