@@ -7,7 +7,7 @@ import {commandRegistry,ownerCommandServer} from '../scripts/candidate/vlab-comm
 import {webProviders} from '../scripts/candidate/vlab-providers.mjs';
 import {createLibrary} from '../scripts/candidate/vlab-tools.mjs';
 import {labGateway} from '../scripts/candidate/vlab-gateway.mjs';
-import {createVoiceMediaCli,mediaArgv,mediaCommandFromArgv,validateMediaArgv} from '../lab/realtime-direct-tools/media-cli.mjs';
+import {createVoiceMediaCli,mediaArgv,mediaCommandFromArgv,validateMediaArgv,mediaCommandUsage} from '../lab/realtime-direct-tools/media-cli.mjs';
 
 const agentId='makaron',sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
 const shell=fn=>({request:fn,stop(){},ready:true});
@@ -235,4 +235,52 @@ test('a valid option uses the catalog limits, including a duration outside the f
   for (const seconds of ['2','21','3.5','NaN','1e1']) assert.throws(()=>validateMediaArgv([...argv.slice(0,-1),seconds],{video:[row]}));
   assert.throws(()=>validateMediaArgv(argv,{video:[{model:row.model}]}));
   assert.throws(()=>validateMediaArgv(argv.map(x=>x===row.model?'fal-h3-max':x)));
+});
+
+test('grant scope is visible with the skill, on help and on refusal without launching the full program',async t=>{
+  const grant=await install(t);
+  const a=library(await commandRegistry([grant],()=>assert.fail('help must not invoke this account')));
+  const hit=await a.ask({query:'atlas-print'});
+  const offered=hit.exec.programs[0];
+  assert.match(hit.scope,/仅能执行/u);
+  assert.deepEqual(offered.allowed,['send --title text --body markdown']);
+  assert.doesNotMatch(JSON.stringify(hit),/--as|--profile/);
+  const help=await a.ask(call(['printer','send','--help']));
+  assert.deepEqual(help.result.allowed,offered.allowed);
+  const fail=await a.ask(call(['printer','send','--title','A']));
+  assert.equal(fail.submission,'not-submitted');
+  assert.deepEqual(fail.allowed,offered.allowed);
+  assert.equal(fail.retryable,true);
+});
+
+test('a command handler owns its option schema, never the retry policy for an unknown result',async t=>{
+  const grant=await install(t);
+  const binding={...grant,rules:[{prefix:['poster'],handler:'render'}]};
+  const commands=await commandRegistry([binding],()=>assert.fail('unexpected launch'),new Set(),{render:([name])=>name+' --format VALUE'});
+  const options=commands.list([{skill:'atlas-print',bins:['printer']}])[0].allowed;
+  assert.deepEqual(options,['poster --format VALUE']);
+  for (const sent of [true,false]) {
+    const invoke=commands.forCall({render:async()=>sent?{ok:false,status:'unknown'}:
+      {ok:false,status:'not-started',submission:'not-submitted',error:'Choose a format'}});
+    const r=await invoke({argv:['printer','poster']},[{bins:['printer']}],signal());
+    assert.equal(r.retryable,sent?undefined:true);
+    assert.deepEqual(r.allowed,sent?undefined:options);
+  }
+});
+
+test('catalogue creation exposes only validated output options, never arbitrary audio or input files',()=>{
+  const catalog={video:[{model:'new-video',minSeconds:4,maxSeconds:8,resolutions:['480p']}]};
+  const command=['video','create','--video-model','new-video','--script','waves','--aspect','16:9'];
+  const usage=mediaCommandUsage(['video','create']);
+  for (const flag of ['--generated-audio','--no-generated-audio']) {
+    const r=validateMediaArgv([...command,flag],catalog);
+    assert(usage.includes(flag));
+    assert.equal(r.flags.aspect,'16:9');
+    assert.equal(r.flags[flag.slice(2)],true);
+    assert.throws(()=>validateMediaArgv([...command,flag,flag],catalog));
+  }
+  for (const extra of [['--audio','file'],['--generated-audio','true'],['--no-generated-audio','--generated-audio'],
+    ['--wait'],['--out','elsewhere']]) assert.throws(()=>validateMediaArgv([...command,...extra],catalog));
+  assert.throws(()=>validateMediaArgv(command.map(x=>x==='16:9'?'0:9':x),catalog));
+  assert.throws(()=>validateMediaArgv(command.map(x=>x==='new-video'?'fal-h3-max':x)));
 });

@@ -560,3 +560,36 @@ test('a D floor decision cannot publish a speculative command; the full agent ca
     if (['keep','listen','wait'].includes(mode))assert.equal(played,0,mode);
   }
 });
+
+test('a native argument rejection in the project does not cancel the greeting during a correction',async t=>{
+  const box=await sandbox(t),lead=Promise.withResolvers(),answer=Promise.withResolvers();
+  box.tools=[{name:'local_action',parameters:{type:'object',properties:{}}}];
+  box.receiver=()=>({error:'invalid arguments'});
+  box.library=async()=>({ok:true});
+  box.beforeAudio=text=>text.includes('看看')?lead.promise:undefined;
+  const h=await phone(t,box,[tool('bad','local_action',{voice:'我看看。'}),
+    tool('guide','openclaw',{query:'options'}),answer.promise]);
+  h.say('请处理一下。');
+  await wait(()=>h.requests.length===3);
+  lead.resolve();
+  await wait(()=>h.spoken.length===1);
+  assert.deepEqual(h.spoken,['我看看。']);
+  answer.resolve(reply('完成了。'));
+  await wait(()=>h.spoken.length===2);
+  assert.deepEqual(h.spoken,['我看看。','完成了。']);
+});
+
+test('two distinct unsubmitted validation receipts allow correction while failures stay bounded',async t=>{
+  for (const submitted of [false,true]) {
+    const box=await sandbox(t);
+    let calls=0;
+    box.library=async()=>++calls===3?{ok:true,result:'ok'}:{ok:false,retryable:true,
+      submission:submitted?'unknown':'not-submitted',error:'option '+calls};
+    const attempt=n=>tool('action'+n,'openclaw',{tool:'exec',args:{argv:['print','layout',String(n)]}});
+    const h=await phone(t,box,[attempt(1),attempt(2),...submitted?[]:[attempt(3)],reply('收到了。')]);
+    h.say('排个版。');
+    await wait(()=>h.spoken.length && !h.workspace.busy);
+    assert.equal(calls,submitted?2:3);
+    assert.equal(h.requests[2].tools.some(t=>t.function.name==='openclaw'),!submitted);
+  }
+});

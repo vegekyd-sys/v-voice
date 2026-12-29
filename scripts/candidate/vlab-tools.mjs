@@ -217,6 +217,7 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
   function usage(programs,related) {
     const local=related && commands?.local?.(related);
     return {
+      ...(commands && {scope:'本通电话仅能执行 callable=true 的工具、exec.programs[].allowed 列出的命令和项目内操作。Skill 是参考资料，不能把指南里的其他功能说成可用。'}),
       ...(programs?.length && {exec:{tool:'exec',args:{argv:['程序名','子命令','参数']},programs}}),
       ...(local?.length && {bash:{programs:local,usage:'项目内直接用 bash。无网络和账号，指南里的脚本路径未挂载。'}})
     };
@@ -234,7 +235,7 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
     const exact=programs?.filter(p=>p.program===term || p.usage.toLowerCase().includes(term));
     const relevant=exact?.length ? exact : relatedPrograms?.length ? relatedPrograms :
       hits.matches.some(x=>x.tool==='exec') ? programs : undefined;
-    Object.assign(hits,usage(relevant,related));
+    const accessInfo=usage(relevant,related);
     // A short transcribed name can match only the middle of an unrelated
     // word. Keep those hits, but offer the same names as on a miss.
     const weak=/^[a-z0-9]+$/.test(term) && !hits.matches.some(m=>
@@ -255,7 +256,7 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
         if (ranked.length) hits.similarNames=results(ranked.slice(0,4).map(m=>m.x),'*',0).matches;
       }
     }
-    return {ok:true,...hits,...(!t||!s?{partial:true}:{}),
+    return {ok:true,...accessInfo,...hits,...(!t||!s?{partial:true}:{}),
       ...((miss || weak || !hits.total) && s?.length && !offset && {skillNames:alternatives(s)})};
   }
 

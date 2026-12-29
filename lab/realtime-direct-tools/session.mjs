@@ -1387,6 +1387,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     }
     // Skill-driven and fast creations share the admitted account, the
     // request's single paid submission, its board and completion receipt.
+    const visualOptions={videoAspect:Boolean(projectMedia && mediaCli?.prepare)};
     const projectHandlers=projectMedia && s.mediaCliAvailable ? {
       turn:()=>s.latestUserTurn?.receivedAt,
       async media(argv,signal,callId) {
@@ -1604,7 +1605,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         }
         try{if(!s.visualTool)throw Error('本通话未开放创作。');
           if(!mediaStatusQuestion(requestTurn?.text)){
-            createVisualExecution(visual); // Validate the original schema before replacing its references.
+            createVisualExecution(visual,visualOptions); // Validate the original schema before replacing its references.
             if(traitsOf(s).portraitPlanner&&ultra?.chat&&shelfFor(s)&&assets.canLook&&visual.kind!=='video'&&(captured.shot||captured.frame&&!captured.frame.still)){
               const chat=s.iphone?.ultraStandard&&ultra.iphoneChat?ultra.iphoneChat:ultra.chat;
               try{
@@ -1627,7 +1628,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
               visual=edit.args;
             }
           }
-          call={...call,name:'exec',args:createVisualExecution(visual),awaitMediaResult:true};}
+          call={...call,name:'exec',args:createVisualExecution(visual,visualOptions),awaitMediaResult:true};}
         catch(error){callError=error.message;
           // Which argument had which shape (no values): what a model sends that is refused.
           audit({type:'call.provider-status',voiceSessionId:s.id,stage:'tool-arguments-invalid',tool:CREATE_VISUAL_TOOL.name,argShape:Object.entries(call.args??{}).map(([k,v])=>k+':'+(Array.isArray(v)?'array':typeof v)).join(',').slice(0,120)});}
@@ -2077,7 +2078,10 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     s.visualTool=s.mediaCliAvailable&&visualCapable&&(projectMedia||voiceTools.some(tool=>tool.name==='exec')&&voiceTools.some(tool=>tool.name==='process'));
     if(s.visualTool){
       const visual=traitsOf(s).shortToolCalls?withShortPrompt(CREATE_VISUAL_TOOL):CREATE_VISUAL_TOOL;
-      voiceTools.push(projectMedia?{...visual,description:'电话默认快速创作，不选择模型。'+visual.description}:visual);
+      const tool=projectMedia?{...visual,description:'电话默认快速创作，不选择模型。'+visual.description}:visual;
+      if (visualOptions.videoAspect) tool.parameters={...tool.parameters,properties:{
+        ...tool.parameters.properties,aspect:{type:'string',description:'可选画幅，例如 16:9。'}}};
+      voiceTools.push(tool);
     }
     // The call's current picture, for the tools this call already has (live-frame.mjs): creation runs on the call's own media runner.
     s.frameUse=liveFrameUse({traits:traitsOf(s),unidentified:s.unidentified,publicVoice:s.publicVoice,lend:Boolean(frameLender),visualTool:s.visualTool,delegate:voiceTools.some(tool=>tool.name==='delegate_to_v')});

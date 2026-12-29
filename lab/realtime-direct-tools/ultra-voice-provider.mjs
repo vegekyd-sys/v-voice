@@ -2868,10 +2868,12 @@ export class UltraVoiceBridge {
     if (!batch.accepting || batch.ignored) {
       const opening = [...this.responses].find(r => r.toolOpening && r.message === batch.message);
       if (opening?.live && opening.firstAudioAt == null) {
-        // Only the first action supplies the preface. Native phone tools
-        // retain their existing timing, including the fast clock path.
+        // A rejected argument may be followed by a correction. Preserve
+        // the model's opening until replacement audio is actually ready.
+        // Successful native calls still supersede it immediately.
         const first=batch.message.tool_calls?.[0]?.function.name;
-        if (!batch.ignored && this.workspace?.openclaw && first && !this.tools.some(t=>t.function.name===first))
+        const failed=result?.error || result?.isError || result?.ok===false;
+        if (!batch.ignored && this.workspace?.openclaw && first && (failed || !this.tools.some(t=>t.function.name===first)))
           opening.pendingProjectLead=true;
         else this.stop(opening, 'response-replaced', {queued:true});
       }

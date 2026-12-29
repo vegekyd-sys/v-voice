@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {readFile,writeFile} from 'node:fs/promises';
 import {accessSync,constants,realpathSync} from 'node:fs';
 import {createMediaAccounts} from '../../lab/realtime-direct-tools/media-accounts.mjs';
-import {createVoiceMediaCli} from '../../lab/realtime-direct-tools/media-cli.mjs';
+import {createVoiceMediaCli,mediaCommandUsage} from '../../lab/realtime-direct-tools/media-cli.mjs';
 import {startVoicePhone} from '../../lab/gpt-live-h5/server.mjs';
 import {labGateway} from './vlab-gateway.mjs';
 import {commandRegistry} from './vlab-commands.mjs';
@@ -37,7 +37,7 @@ if (process.env.VOICE_LAB_PROGRAMS==='1') {
       return true;
     } catch { return false; }
   }};
-  commands=await commandRegistry(access.bindings,undefined,bins);
+  commands=await commandRegistry(access.bindings,undefined,bins,{media:mediaCommandUsage});
   providers=await mountedProviders(access.web);
   mediaBinary=binding.program;
   catalog=await commands.catalog('makaron').catch(()=>undefined);

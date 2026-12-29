@@ -55,6 +55,23 @@ export function cameraEdit(args){
   return {kind:'image',prompt,images,...(aspect?{aspect}:{})};
 }
 const specs={edit:['image-model','aspect','image','ref'],create:['image','title'],'video create':['video-model','duration','video-resolution','script','image'], 'video status':[]};
+// The same option set describes and checks each licensed command. Extra
+// video options require the lab runner with a live account catalogue.
+const clipOptions=[...specs['video create'],'aspect'];
+const clipSwitches=['generated-audio','no-generated-audio'];
+function options(verb,catalog) {
+  const clip=verb==='video create' && catalog;
+  return {values:clip?clipOptions:specs[verb],switches:clip?clipSwitches:[]};
+}
+export function mediaCommandUsage(prefix) {
+  const verb=prefix.join(' ');
+  if (!Object.hasOwn(specs,verb)) throw Error('Unknown media operation');
+  const {values,switches}=options(verb,true);
+  const required=verb==='edit'?['image-model']:verb==='video create'?['video-model','script']:[];
+  return [verb,...values.map(k=>required.includes(k)?'--'+k+' VALUE':'[--'+k+' VALUE]'),
+    ...(switches.length?['['+switches.map(k=>'--'+k).join('|')+']']:[]),
+    ...(verb==='edit'?['描述']:verb==='video status'?['任务ID']:[])].join(' ');
+}
 // The pictures a thing is made from may be several (two characters in one frame need a picture of each):
 // one base picture and further references for an image, several pictures for a reference video.
 // (As many as the models take: the call's image model as CALL_IMAGE_MODEL says, FAL H3 Max nine images.)
@@ -65,10 +82,16 @@ export function validateMediaArgv(argv,catalog,reference=https) {
   if(!Object.hasOwn(specs,verb))throw Error('仅支持图片生成/保存、视频生成/查询');
   // (A picture's description written as --prompt, as models often write it, is the description.)
   if(verb==='edit'){const at=argv.indexOf('--prompt');if(at>0&&argv[at+1]&&!argv[at+1].startsWith('--')){const [,text]=argv.splice(at,2);argv.push(text);}}
+  const {values,switches}=options(verb,catalog);
   const flags={},lists={},positionals=[];
   for(let i=verb.startsWith('video ')?2:1;i<argv.length;i++){
     const v=argv[i];if(v.startsWith('-')){const key=v.slice(2),many=repeats[verb]?.[key]??1;
-      if(!v.startsWith('--')||!specs[verb].includes(key)||!argv[i+1]||argv[i+1].startsWith('--'))throw Error('不支持的创作选项：'+v.slice(0,30)+'（这里只能用 '+specs[verb].map(name=>'--'+name).join('、')+'）');
+      if(v.startsWith('--') && switches.includes(key)){
+        if(switches.some(k=>Object.hasOwn(flags,k)))throw Error('声音开关只能选一次。');
+        flags[key]=true;
+        continue;
+      }
+      if(!v.startsWith('--')||!values.includes(key)||!argv[i+1]||argv[i+1].startsWith('--'))throw Error('不支持的创作选项：'+v.slice(0,30)+'（这里只能用 '+[...values,...switches].map(name=>'--'+name).join('、')+'）');
       if(Object.hasOwn(flags,key)&&many===1)throw Error('不支持的创作选项：--'+key+' 只能写一次');
       if((lists[key]?.length??0)>=many)throw Error('参考图太多：--'+key+' 最多 '+many+' 个');
       (lists[key]??=[]).push(argv[++i]);flags[key]??=lists[key][0];
@@ -91,7 +114,7 @@ export function validateMediaArgv(argv,catalog,reference=https) {
     if(quality && !option.resolutions?.includes(quality))
       throw Error('当前模型可用的 --video-resolution 为 '+(option.resolutions??[]).join('、')+'，未提交。');
   }
-  if(flags.aspect&&!/^\d{1,2}:\d{1,2}$/u.test(flags.aspect))throw Error('无效画幅');
+  if(flags.aspect&&!/^[1-9]\d?:[1-9]\d?$/u.test(flags.aspect))throw Error('无效画幅');
   // (A length it cannot make is said so, so the caller can be told what it can: "三十秒" is asked for often.)
   if(video&&!option&&flags.script&&!/^([5-9]|1[0-5])$/u.test(flags.duration??'5'))throw Error('本地校验未提交、未扣费：这里一条视频只能做 5 到 15 的整数秒，最长 15 秒。用户要更长的，用 delegate_to_v 交后台去拼（告诉用户要多等一会儿）；用户同意先看 15 秒的，再按 15 秒重新提交。不到 5 秒的按 5 秒做。');
   if(video&&(!flags.script||!option&&flags['video-resolution']&&flags['video-resolution']!=='768p'))throw Error('无效视频参数');

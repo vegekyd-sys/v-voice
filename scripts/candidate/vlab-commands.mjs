@@ -152,7 +152,21 @@ export async function ownerCommandServer(grant,launch) {
   });
 }
 
-export async function commandRegistry(bindings,launch=spawn,terminal=new Set()) {
+// Use exactly the same server grant for discovery, help and execution.
+// Never expose fixed identity/transport arguments or full binary help
+// for a limited account. A dedicated public help grant stays separate.
+function describe(rule,syntax) {
+  if (rule.handler) return syntax[rule.handler](rule.prefix);
+  const flags=Object.entries(rule.flags??{}).map(([k,v])=>{
+    const option=k+' '+v;
+    return rule.required?.includes(k)?option:'['+option+']';
+  });
+  return [...rule.prefix,...flags,...(rule.switches??[]).map(k=>'['+k+']')].join(' ');
+}
+function details(binding,rules=binding.rules) {
+  return {usage:binding.usage,allowed:rules.map(r=>r.syntax).filter(Boolean)};
+}
+export async function commandRegistry(bindings,launch=spawn,terminal=new Set(),syntax={}) {
   const programs=new Map();
   for (const entry of bindings) {
     const name=basename(entry.program);
@@ -166,7 +180,7 @@ export async function commandRegistry(bindings,launch=spawn,terminal=new Set()) 
     if (!id.test(name) || programs.has(name) || !entry.program.startsWith('/') ||
         !entry.rules?.length || !entry.rules.every(r=>r.prefix.every(text))) throw Error('Invalid CLI grant');
     await access(entry.program,constants.X_OK);
-    programs.set(name,entry);
+    programs.set(name,{...entry,rules:entry.rules.map(r=>({...r,syntax:describe(r,syntax)}))});
   }
   function available(skills) {
     return [...programs].filter(([name,b])=>skills.some(s=>
@@ -174,7 +188,7 @@ export async function commandRegistry(bindings,launch=spawn,terminal=new Set()) 
         s.skill===name+'-cli' || b.skills?.includes(s.skill))));
   }
   function list(skills) {
-    return available(skills).map(([name,b])=>({program:name,usage:b.usage}));
+    return available(skills).map(([name,b])=>({program:name,...details(b)}));
   }
   function forCall(handlers={}) {
     const submitted=new Map();
@@ -185,16 +199,24 @@ export async function commandRegistry(bindings,launch=spawn,terminal=new Set()) 
       const binding=available(skills).find(([n])=>n===name)?.[1];
       if (!binding) return {...bad,available:list(skills)};
       const help=args.at(-1)==='--help';
-      if (help && (binding.subcommandHelp && args.length<=4 && args.slice(0,-1).every(s=>/^[a-z][a-z0-9-]{0,32}$/u.test(s)) ||
-          binding.rules.some(r=>args.length-1<=r.prefix.length && args.slice(0,-1).every((s,i)=>s===r.prefix[i]))))
-        return launch(binding,{args},signal,true);
+      if (help) {
+        const path=args.slice(0,-1);
+        if (binding.subcommandHelp && path.length<=3 && path.every(s=>/^[a-z][a-z0-9-]{0,32}$/u.test(s)))
+          return launch(binding,{args},signal,true);
+        const rules=binding.rules.filter(r=>path.every((s,i)=>s===r.prefix[i]));
+        return rules.length?{ok:true,result:details(binding,rules)}:bad;
+      }
       const rule=binding.rules.find(r=>r.prefix.every((s,i)=>args[i]===s));
-      const rejected={...bad,usage:binding.usage};
+      const rejected={...bad,...details(binding),submission:'not-submitted',retryable:true};
       if (!rule) return rejected;
       signal.throwIfAborted();
       if (rule.handler) {
         if (!Object.hasOwn(handlers,rule.handler)) return rejected;
-        return handlers[rule.handler](argv,signal,callId);
+        const result=await handlers[rule.handler](argv,signal,callId);
+        // Only an explicit preflight refusal permits correcting the input.
+        if (result?.status==='not-started' && result.submission==='not-submitted')
+          return {...result,allowed:[rule.syntax],retryable:true};
+        return result;
       }
       const parsed=parse(rule,args);
       if (!parsed) return rejected;

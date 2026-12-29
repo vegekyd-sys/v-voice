@@ -364,3 +364,11 @@ test('discovered video commands use the CLI wait protocol without parsing provid
  await assert.rejects(runner.execute('makaron video status ticket-1 --wait',undefined,{fromLibrary:true}));
  assert.deepEqual((await fs.readFile(log,'utf8')).trim().split('\n'),[a.slice(8).replaceAll("'",""),'video status ticket-1 --wait']);
 });
+
+test('optional video aspect requires the catalogue-backed project and cannot inject another argument',async()=>{
+ const {createVisualExecution}=await import('./media-cli-policy.mjs');
+ const args={kind:'video',prompt:'waves',aspect:'16:9',seconds:5};
+ assert.throws(()=>createVisualExecution(args));
+ assert.match(createVisualExecution(args,{videoAspect:true}).command,/--aspect 16:9 /u);
+ for(const aspect of ['16:9 --out','0:4',[],null])assert.throws(()=>createVisualExecution({...args,aspect},{videoAspect:true}));
+});

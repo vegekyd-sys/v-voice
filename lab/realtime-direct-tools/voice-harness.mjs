@@ -84,7 +84,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
     // Compare the returned pages within this run, independent of how the
     // model spells defaults or orders the arguments. Parallel reads are
     // one step. A new page in that batch still permits a continuation.
-    const seenLookups=new Set();
+    const seenLookups=new Set(), corrections=new Set();
     let stalled=0, statusRead=false, answerOnly=false, received=false;
     function offered(tool) {
       if (tool.name==='openclaw') return stalled<2;
@@ -172,8 +172,16 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
             answerOnly=true;
           if (name==='openclaw') {
             lookup=true;
-            if (!result?.ok) failed=true;
-            else if (result.matches?.length!==0) {
+            if (!result?.ok) {
+              // A different preflight error is useful information, but a
+              // submitted or ambiguous job must never earn a second try.
+              const reason=result?.error;
+              if (result?.retryable===true && result.submission==='not-submitted' && reason &&
+                  !corrections.has(reason) && corrections.size<2) {
+                corrections.add(reason);
+                progress=true;
+              } else failed=true;
+            } else if (result.matches?.length!==0) {
               const key=JSON.stringify(result);
               if (seenLookups.has(key)) failed=true;
               else progress=true;

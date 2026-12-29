@@ -76,7 +76,7 @@ export function visualImages(value) {
   if (typeof images === 'string') images = [images];
   return images;
 }
-export function createVisualExecution(args) {
+export function createVisualExecution(args,{videoAspect=false}={}) {
   // A call without `kind` is a picture: SeedRealtime sent images and prompt only, four times in a row, and every one was
   // refused (Candidate, 12/04 18:02); the fifth, with kind, made the picture 5 s late. The tool itself still asks for it.
   if (args && (args.kind === undefined || args.kind === null || args.kind === '')) args = {...args, kind: 'image'};
@@ -95,11 +95,12 @@ export function createVisualExecution(args) {
     command = `makaron edit --image-model ${CALL_IMAGE_MODEL.id}${args.aspect?' --aspect '+args.aspect:''}${refs} ${quote(args.prompt)}`;
   } else {
     const seconds=args.seconds??5;
-    if (args.aspect!==undefined || !/^(?:[5-9]|1[0-5])$/u.test(String(seconds)) || !['string','number'].includes(typeof seconds)) throw Error('视频时长须在 5 到 15 秒之间。');
+    if (args.aspect!==undefined && (!videoAspect || typeof args.aspect!=='string' || !/^[1-9]\d?:[1-9]\d?$/u.test(args.aspect))) throw Error('视频画幅无效或当前不支持。');
+    if (!/^(?:[5-9]|1[0-5])$/u.test(String(seconds)) || !['string','number'].includes(typeof seconds)) throw Error('视频时长须在 5 到 15 秒之间。');
     // A clip made from pictures names each of them in its script, in order.
     const marks = images.map((_,i)=>`<<<media_${i+1}>>>`);
     const script = images.length && !/<<<media_\d+>>>/u.test(args.prompt) ? `以 ${marks.join('、')} 为参考：${args.prompt}` : args.prompt;
-    command = `makaron video create --video-model fal-h3-max --duration ${seconds} --video-resolution 768p${images.map(name=>' --image '+quote(name.trim())).join('')} --script ${quote(script)}`;
+    command = `makaron video create --video-model fal-h3-max --duration ${seconds} --video-resolution 768p${args.aspect?' --aspect '+args.aspect:''}${images.map(name=>' --image '+quote(name.trim())).join('')} --script ${quote(script)}`;
   }
   const work=image?'图':'视频';
   return {command,timeoutSeconds:120,completionLine:work+'做好了，你看看。',failureLine:'这次没拿到'+work+'。'};
