@@ -282,6 +282,14 @@
         }
       }
     },
+    "independentControlNote": {
+      "version": "voice-iphone-control.20261229.1",
+      "title": "只用 V Voice 就能操作 iPhone",
+      "toolDisplayName": "手机操控",
+      "ownerDevelopmentOnly": true,
+      "verifiedShellBuild": 73,
+      "delivery": "V Voice H5 updates and phone tool labels. No native build, device migration or change to the owner binding."
+    },
     "widgetIntegration": {
       "version": "voice-ios-personal-phone.20261229.4",
       "serviceVersion": "voice-relay-usage.20261229.1",

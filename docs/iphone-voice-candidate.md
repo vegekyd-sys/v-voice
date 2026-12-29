@@ -1,6 +1,6 @@
 # 私有通话的 iPhone 任务候选
 
-默认关闭。开启需要服务端设置 `VOICE_IPHONE_TOOL=1`，并将 `VOICE_IPHONE_OWNER_SESSION` 绑定到已验证的本人飞书私聊。Gateway 需要提供 `iphone_ask_poki`。浏览器参数不能指定账号、会话、设备或执行权限。访客、其他账号、群聊、课堂入口和音响不提供此工具。发消息、付款、删除等操作仍依赖手机侧本人确认。
+默认关闭。开启需要服务端设置 `VOICE_IPHONE_TOOL=1`，并将 `VOICE_IPHONE_OWNER_SESSION` 绑定到已验证的本人飞书私聊。Gateway 需要提供 `iphone_control`。浏览器参数不能指定账号、会话、设备或执行权限。访客、其他账号、群聊、课堂入口和音响不提供此工具。发消息、付款、删除等操作仍依赖手机侧本人确认。
 
 ## 语音路径
 

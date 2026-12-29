@@ -46,7 +46,7 @@ test('verified owner in Backup or a never-registered group gets only the signed 
     assert.deepEqual(calls.map(x=>x.method),['voice.feishu.resolve','voice.feishu.resolve','tools.invoke','tools.invoke']);
     for(const {who,params} of calls.slice(2)){
       assert.equal(who.chatId,'oc_dm');assert.equal(who.openId,actor.openId);
-      assert.equal(params.sessionKey,dm);assert.equal(params.name,'iphone_ask_poki');
+      assert.equal(params.sessionKey,dm);assert.equal(params.name,'iphone_control');
       assert.equal(params.args.holder,'voice');
     }
     assert.equal(binding.sessionKey,key(chat));assert.equal(binding.replyTarget.to,chat);

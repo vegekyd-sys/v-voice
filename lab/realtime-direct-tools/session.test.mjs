@@ -5103,14 +5103,14 @@ test('iPhone task uses the pinned personal DM for the native iOS owner and keeps
  assert(!owner.upstream.sent.some(e=>e.item?.output?.includes('working')),'instant terminal is not an in-progress ack');
  assert(owner.upstream.sent.some(e=>e.item?.output?.includes('示例播放器已经播放示例歌')));
  assert.deepEqual(owner.invocations.filter(a=>a?.name?.startsWith('iphone_')).map(a=>[a.name,a.sessionKey,a.agentId,a.args]),
-   [['iphone_ask_poki',key,'makaron',{task:'示例播放器播放示例歌',holder:'voice',details:true}]]);
+   [['iphone_control',key,'makaron',{task:'示例播放器播放示例歌',holder:'voice',details:true}]]);
  assert(effects().some(e=>e.op==='task.upsert'&&e.activity==='phone'&&e.stage==='连接手机'));
  assert(!JSON.stringify(owner.audit.filter(e=>e.callId==='phone-1')).includes('示例歌'));
  const actor={...config,ownerMedia:false,actorScoped:true,registeredPhone:true,toolIdentity:{openId:'ou_fixture',tenantKey:'tenant',appId:'app'}};
  const reentered=await fixture(receive,'grok',actor);t.after(()=>reentered.service.dispose());
  assert(declared(reentered));
  reentered.call('iphone_task',{task:'打开计算器'},'phone-2');
- assert(await until(()=>reentered.invocations.some(x=>x.name==='iphone_ask_poki'&&x.sessionKey===key)));
+ assert(await until(()=>reentered.invocations.some(x=>x.name==='iphone_control'&&x.sessionKey===key)));
  const groupKey='agent:makaron:feishu:group:oc_backup', sent=[];
  const groupPhone={groupKey,ownerKey:key,invoke:async args=>{sent.push(args);return (await receive()).output.details.structuredContent;}};
  const opts={...actor,registeredPhone:false,sessionKey:groupKey,groupPhone};
@@ -5119,7 +5119,7 @@ test('iPhone task uses the pinned personal DM for the native iOS owner and keeps
  group.call('iphone_task',{task:'播放示例歌'},'group-phone');
  assert(await until(()=>sent.length===1));
  assert.deepEqual(sent,[{task:'播放示例歌'}]);
- assert.equal(group.invocations.filter(x=>x?.name==='iphone_ask_poki').length,0);
+ assert.equal(group.invocations.filter(x=>x?.name==='iphone_control').length,0);
  for(const diff of [{groupPhone:null},{toolIdentity:{openId:'ou_other'}},{sessionBound:false},
    {unidentified:true},{sessionKey:groupKey+'2'},{groupPhone:{...groupPhone,ownerKey:key+'2'}}]){
    const denied=await fixture(receive,'grok',{...opts,...diff});t.after(()=>denied.service.dispose());
@@ -5149,7 +5149,7 @@ test('iPhone task relinquishes voice polling only when the iOS call hangs up',as
  await f.service.close(f.reservation.voiceSessionId);
  assert(await until(()=>events.length===1));
  assert.equal(events[0].status,'detached');
- assert.equal(f.invocations.filter(a=>a.name==='iphone_ask_poki').length,1);
+ assert.equal(f.invocations.filter(a=>a.name==='iphone_control').length,1);
 });
 
 test('an iPhone job stays quiet through all three Seed progress intervals and delivers the actual verdict',async t=>{
@@ -5187,7 +5187,7 @@ for(const model of ['seedrealtime','seeduplex']){
   const f=await fixture(async a=>a.args.check?finish.promise:accept.promise,model,
     {ownerMedia:true,iphone,traitsFor:currentTraits,apiKeys:{[model]:'fixture'},auditToolArguments:true});
   t.after(()=>f.service.dispose());
-  const starts=()=>f.invocations.filter(a=>a.name==='iphone_ask_poki'&&a.args.task);
+  const starts=()=>f.invocations.filter(a=>a.name==='iphone_control'&&a.args.task);
   const spoken=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text);
   phoneTurn(f,'在手机上打开示例时钟','first');
   f.event({type:'response.created',response:{id:'r'}});
@@ -5259,7 +5259,7 @@ for (const opening of ['', '我看看书签。']) test('Ultra preserves iPhone s
  });
  t.after(()=>f.service.dispose());
  f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'示例手机请求'})),false);
- assert(await until(()=>f.invocations.some(a=>a.name==='iphone_ask_poki')));
+ assert(await until(()=>f.invocations.some(a=>a.name==='iphone_control')));
  assert.equal(requests.length,1);
  const {type,...schema}=IPHONE_TOOLS[0];
  const modelSchema=schemas[0].find(tool=>tool.name==='iphone_task');
@@ -5268,9 +5268,9 @@ for (const opening of ['', '我看看书签。']) test('Ultra preserves iPhone s
  assert.deepEqual(modelSchema.parameters.required,['voice',...schema.parameters.required]);
  assert.deepEqual({...modelSchema,parameters:{...modelSchema.parameters,properties,
    required:modelSchema.parameters.required.slice(1)}},schema);
- assert(!Object.hasOwn(f.invocations.find(a=>a.name==='iphone_ask_poki').args,'voice'));
+ assert(!Object.hasOwn(f.invocations.find(a=>a.name==='iphone_control').args,'voice'));
  assert(!requests[0][0].content.includes(IPHONE_ROUTING));
- assert.equal(f.invocations.find(a=>a.name==='iphone_ask_poki').args.task,task);
+ assert.equal(f.invocations.find(a=>a.name==='iphone_control').args.task,task);
  ack.resolve(phoneReceipt({state:'working',status:'working'}));
  const results=()=>requests.map(messages=>messages.find(m=>m.role==='tool'&&m.tool_call_id==='owner-tool')?.content).filter(Boolean).map(JSON.parse);
  if (!opening) assert(await until(()=>results().some(e=>e.accepted===true)));
@@ -5291,7 +5291,7 @@ test('Seed iPhone decision cannot start work without the pinned owner, even if t
   t.after(()=>f.service.dispose());
   phoneTurn(f,'示例请求','user');
   assert(!f.upstream.sent.find(e=>e.type==='session.create').session.tools.some(t=>t.name==='iphone_task'));
-  assert(!f.invocations.some(a=>a.name==='iphone_ask_poki'));
+  assert(!f.invocations.some(a=>a.name==='iphone_control'));
  }
  assert.equal(judged,0);
 });
@@ -5305,9 +5305,10 @@ test('Seed simultaneous native and host paths submit once and never claim an off
   phoneTurn(f,'手机上的模拟任务','turn');
   phoneFunction(f,'native-id');
   assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.status==='offline')));
-  assert.equal(f.invocations.filter(a=>a.name==='iphone_ask_poki').length,1);
+  assert.equal(f.invocations.filter(a=>a.name==='iphone_control').length,1);
   assert(!f.upstream.sent.some(e=>JSON.stringify(e).includes('working')));
-  assert(f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text.includes('没有连到')));
+  assert(f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/手机操控未连接.*V Voice/u.test(e.text)));
+  assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/poki/iu.test(e.text)));
   assert(!f.client.sent.some(e=>e.stage==='手机操作'));
  }
 });
@@ -5322,7 +5323,7 @@ for(const model of ['seedrealtime','seeduplex']){
    const f=await fixture(async a=>a.args.check?phoneReceipt({state:'done',text:'真实回执示例'}):ack.promise,model,
      {iphone,ownerMedia:true,traitsFor:currentTraits,apiKeys:{[model]:'fixture'}});
    t.after(()=>f.service.dispose());
-   const starts=()=>f.invocations.filter(a=>a.name==='iphone_ask_poki'&&a.args.task);
+   const starts=()=>f.invocations.filter(a=>a.name==='iphone_control'&&a.args.task);
    const decide=()=>decision.resolve(route==='unavailable'?null:{name:route,confidence:route==='clarify'?0.4:0.99});
    phoneTurn(f,'在示例应用内打开第一个条目','one');
    if(first==='decision'){decide();await delay(5);}
