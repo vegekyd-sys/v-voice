@@ -2123,8 +2123,8 @@ export class UltraVoiceBridge {
     if (replace && !floor && !waitForTail && (previous || this.clientPlaying)) this.clearResponse('response-replaced');
     const response = {id: randomUUID(), controller: new AbortController(), said: [], source, live: true, floor, streamingVoice:Boolean(openSpeech)};
     if (this.agentFloor && !source) response.parts=[];
-    const libraryLead = receiptId && !replace && !floor && this.workspace?.openclaw &&
-      [...this.responses].find(r=>r.pendingLibraryLead && r.live && r.firstAudioAt==null);
+    const projectLead = receiptId && !replace && !floor && this.workspace?.openclaw &&
+      [...this.responses].find(r=>r.pendingProjectLead && r.live && r.firstAudioAt==null);
     let after = !replace && !floor && previous ? previous.speech.done : audioGate;
     if (floor) response.behind = previous;
     this.responses.add(response);
@@ -2166,10 +2166,10 @@ export class UltraVoiceBridge {
       received:()=>{
         if (response.pcmAt!=null) return;
         response.pcmAt=this.now();
-        // An intermediate catalogue hit is not an audible answer. Only
-        // retire an unheard lead-in if the next line is ready to play.
-        if (response.live && libraryLead?.live && libraryLead.firstAudioAt==null)
-          this.stop(libraryLead,'response-replaced',{queued:true,clearedResponseId:libraryLead.id});
+        // The first file or directory hit may precede more project work.
+        // Retire an unheard preface only when the answer can play.
+        if (response.live && projectLead?.live && projectLead.firstAudioAt==null)
+          this.stop(projectLead,'response-replaced',{queued:true,clearedResponseId:projectLead.id});
       },
       canContinue:()=>!speechRate && replace && !floor && !previous && this.responses.size===1 &&
         !this.closed && !this.held && response.live && !response.cancelled && !response.synthesisFailed,
@@ -2868,8 +2868,11 @@ export class UltraVoiceBridge {
     if (!batch.accepting || batch.ignored) {
       const opening = [...this.responses].find(r => r.toolOpening && r.message === batch.message);
       if (opening?.live && opening.firstAudioAt == null) {
-        if (!batch.ignored && this.workspace?.openclaw && batch.message.tool_calls?.some(c=>c.function.name==='openclaw'))
-          opening.pendingLibraryLead=true;
+        // Only the first action supplies the preface. Native phone tools
+        // retain their existing timing, including the fast clock path.
+        const first=batch.message.tool_calls?.[0]?.function.name;
+        if (!batch.ignored && this.workspace?.openclaw && first && !this.tools.some(t=>t.function.name===first))
+          opening.pendingProjectLead=true;
         else this.stop(opening, 'response-replaced', {queued:true});
       }
       if (opening) batch.spoke = opening.firstAudioAt != null;

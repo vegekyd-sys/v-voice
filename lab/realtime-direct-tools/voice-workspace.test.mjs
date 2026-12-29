@@ -356,6 +356,24 @@ test('a quick catalogue receipt cannot silence the opening while the agent reads
   assert.deepEqual(heard,['我看看。','找到了。']);
 });
 
+test('a fast file or command result cannot cancel the only greeting while more project work is running',async t=>{
+  const box=await sandbox(t), lead=Promise.withResolvers(), answer=Promise.withResolvers();
+  box.library=async()=>({ok:true});
+  box.beforeAudio=text=>text.includes('算')?lead.promise:undefined;
+  const h=await phone(t,box,[
+    tool('files','list_files',{path:'.',voice:'我来算一下。'}),
+    tool('run','bash',{command:'printf 42',voice:'再等等。'}),answer.promise]);
+  h.say('用工作区的程序算一下。');
+  await wait(()=>h.requests.length===3);
+  lead.resolve();
+  await new Promise(resolve=>setImmediate(resolve));
+  const preface=h.spoken.slice();
+  answer.resolve(reply('四十二。'));
+  await wait(()=>h.spoken.includes('四十二。'));
+  assert.deepEqual(preface,['我来算一下。']);
+  assert.deepEqual(h.spoken,['我来算一下。','四十二。']);
+});
+
 test('a ready answer overtakes only the still unheard directory preface',async t=>{
   const box=await sandbox(t);
   box.library=async()=>({ok:true});
