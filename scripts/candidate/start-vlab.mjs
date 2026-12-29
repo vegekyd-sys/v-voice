@@ -2,7 +2,7 @@
 import {hostname} from 'node:os';
 import {join} from 'node:path';
 import {readFile,writeFile} from 'node:fs/promises';
-import {accessSync,constants,realpathSync} from 'node:fs';
+import {accessSync,constants,realpathSync,statSync} from 'node:fs';
 import {createMediaAccounts} from '../../lab/realtime-direct-tools/media-accounts.mjs';
 import {createVoiceMediaCli,mediaCommandUsage} from '../../lab/realtime-direct-tools/media-cli.mjs';
 import {startVoicePhone} from '../../lab/gpt-live-h5/server.mjs';
@@ -32,7 +32,7 @@ if (process.env.VOICE_LAB_PROGRAMS==='1') {
     if (name==='node') return true;
     try {
       const path=realpathSync('/usr/bin/'+name);
-      if (!path.startsWith('/usr/bin/')) return false;
+      if (!path.startsWith('/usr/bin/') || !statSync(path).isFile()) return false;
       accessSync(path,constants.X_OK);
       return true;
     } catch { return false; }

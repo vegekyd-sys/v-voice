@@ -225,13 +225,19 @@ test('the live catalog rejects a mismatched option before creating a board job, 
 });
 
 test('a newly discovered local dependency runs only through the isolated terminal',async()=>{
-  const a=library(await commandRegistry([],()=>assert.fail('unexpected host launch'),new Set(['printer'])));
+  const terminal=new Set(['printer']);
+  const a=library(await commandRegistry([],()=>assert.fail('unexpected host launch'),terminal));
   const reply=await a.ask({query:'printer'});
   assert.equal(reply.matches[0].skill,skill.name);
   assert.deepEqual(reply.bash.programs,['printer']);
   assert.equal(reply.exec,undefined);
   assert.equal((await a.ask(call(argv))).ok,false);
   a.enabled=false;
+  const after=await a.ask({query:'printer'});
+  assert.deepEqual(after.matches,[]);
+  assert.deepEqual(after.bash.programs,['printer']);
+  assert.equal((await a.ask({query:skill.name})).bash,undefined);
+  terminal.delete('printer');
   assert.equal((await a.ask({query:'printer'})).bash,undefined);
 });
 
@@ -290,4 +296,31 @@ test('catalogue creation exposes only validated output options, never arbitrary 
     ['--wait'],['--out','elsewhere']]) assert.throws(()=>validateMediaArgv([...command,...extra],catalog));
   assert.throws(()=>validateMediaArgv(command.map(x=>x==='16:9'?'0:9':x),catalog));
   assert.throws(()=>validateMediaArgv(command.map(x=>x==='new-video'?'fal-h3-max':x)));
+});
+
+test('an exact project CLI lookup works without a matching skill or a new host permission',async t=>{
+  const bin='unlisted-utility';
+  const asked=[];
+  const terminal={has(n){asked.push(n);return [bin,'printer'].includes(n)}};
+  const a=library(await commandRegistry([await install(t)],offline,terminal));
+  await a.ask({query:'制作图表'});
+  assert.deepEqual(asked,[]);
+  const hit=await a.ask({query:bin});
+  assert.deepEqual(hit.bash.programs,[bin]);
+  assert.equal(hit.exec,undefined);
+  assert.equal(hit.skillNames,undefined);
+  assert.match(hit.bash.usage,/无网络/);
+  assert.equal((await a.ask(call([bin,'--help']))).ok,false);
+  for(const query of ['../'+bin,bin+' --help','/'+bin,'*','printer']){
+    const r=await a.ask({query});
+    assert.equal(r.bash,undefined);
+  }
+  // A broad search can independently surface the guide's declared name.
+  assert.deepEqual(asked.filter(n=>n!==skill.name),[bin]);
+  asked.length=0;
+  const client=shell(async method=>method==='skills.status'?{...report,skills:[]}:{agentId,groups:groups(false)});
+  const restricted=createLibrary({sessionKey,client,enter:offline,commands:await commandRegistry([],offline,terminal)});
+  const ask=restricted.openLibrary(sessionKey,()=>{},{});
+  assert.equal((await ask({query:bin},signal(),'test')).bash,undefined);
+  assert.deepEqual(asked,[]);
 });

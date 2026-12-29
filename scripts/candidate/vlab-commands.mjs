@@ -248,11 +248,12 @@ export async function commandRegistry(bindings,launch=spawn,terminal=new Set(),s
     const r=project(await launch(binding,parsed,AbortSignal.timeout(7000),false),rule);
     return r.result?.[rule.catalog];
   }
-  // An uncredentialed program advertised by a live Skill can run in the
-  // existing isolated terminal. Never turn a bin name into a host command.
-  function local(skills) {
-    const names=skills.flatMap(s=>[...s.bins??[],s.skill]);
-    return [...new Set(names.filter(n=>id.test(n) && !programs.has(n) && terminal.has(n)))].slice(0,12);
+  // A local command may exist independently of any Skill. Test only an
+  // exact name or a declared dependency, never a shell expression or path.
+  // Account bindings are never advertised as project executables.
+  function local(skills,exact='') {
+    const names=new Set([exact,...skills.flatMap(s=>[...s.bins??[],s.skill])]);
+    return [...names].filter(n=>id.test(n) && !programs.has(n) && terminal.has(n)).slice(0,12);
   }
   // A device-bound grant can be much narrower than the service's
   // installed guides. Give the model an upper bound, never the catalogue,

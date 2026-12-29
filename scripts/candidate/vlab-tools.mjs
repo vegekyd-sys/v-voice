@@ -214,8 +214,8 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
   function available(tools,skills) {
     return executable(tools) && skills?.length ? commands?.list(skills) : undefined;
   }
-  function usage(programs,related) {
-    const local=related && commands?.local?.(related);
+  function usage(programs,related,exact) {
+    const local=related && commands?.local?.(related,exact);
     return {
       ...(commands && {scope:'本通电话仅能执行 callable=true 的工具、exec.programs[].allowed 列出的命令和项目内操作。Skill 是参考资料，不能把指南里的其他功能说成可用。'}),
       ...(programs?.length && {exec:{tool:'exec',args:{argv:['程序名','子命令','参数']},programs}}),
@@ -235,7 +235,10 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
     const exact=programs?.filter(p=>p.program===term || p.usage.toLowerCase().includes(term));
     const relevant=exact?.length ? exact : relatedPrograms?.length ? relatedPrograms :
       hits.matches.some(x=>x.tool==='exec') ? programs : undefined;
-    const accessInfo=usage(relevant,related);
+    const name=query.trim();
+    const accessInfo=usage(relevant,related,offset || t?.some(x=>x.tool===name) ? undefined : name);
+    if (accessInfo.bash?.programs.includes(name))
+      return {ok:true,...accessInfo,...hits};
     // A short transcribed name can match only the middle of an unrelated
     // word. Keep those hits, but offer the same names as on a miss.
     const weak=/^[a-z0-9]+$/.test(term) && !hits.matches.some(m=>
@@ -263,9 +266,9 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
   // A miss may be a display name or a guessed identifier. Return choices
   // with the refusal, without ever running a near match.
   async function missing(name) {
-    const {matches,skillNames,similarNames}=await search(name,0,true);
-    return matches?.length || skillNames || similarNames ?
-      {ok:false,error:'名称未命中，未执行。可选项见下。',matches,skillNames,similarNames} : refusal;
+    const {matches,skillNames,similarNames,bash}=await search(name,0,true);
+    return matches?.length || skillNames || similarNames || bash ?
+      {ok:false,error:'名称未命中，未执行。可选项见下。',matches,skillNames,similarNames,...(bash && {bash})} : refusal;
   }
 
   async function execute(input,signal,callId,exec) {
