@@ -2,7 +2,7 @@
 import {hostname} from 'node:os';
 import {join} from 'node:path';
 import {readFile,writeFile} from 'node:fs/promises';
-import {accessSync,constants,realpathSync,statSync} from 'node:fs';
+import {accessSync,constants,readdirSync,realpathSync,statSync} from 'node:fs';
 import {createMediaAccounts} from '../../lab/realtime-direct-tools/media-accounts.mjs';
 import {createVoiceMediaCli,mediaCommandUsage} from '../../lab/realtime-direct-tools/media-cli.mjs';
 import {startVoicePhone} from '../../lab/gpt-live-h5/server.mjs';
@@ -28,15 +28,18 @@ if (process.env.VOICE_LAB_PROGRAMS==='1') {
   if (!binding?.program.endsWith('/makaron') || binding.credential?.source!=='makaron') throw Error('Media account mismatch');
   // The workspace unit mounts /usr/bin read-only, plus its own Node.
   // Its shell cannot see service credentials or /usr/local/bin.
-  const bins={has(name){
-    if (name==='node') return true;
-    try {
-      const path=realpathSync('/usr/bin/'+name);
-      if (!path.startsWith('/usr/bin/') || !statSync(path).isFile()) return false;
-      accessSync(path,constants.X_OK);
-      return true;
-    } catch { return false; }
-  }};
+  const bins={
+    keys:()=>['node',...readdirSync('/usr/bin')],
+    has(name){
+      if (name==='node') return true;
+      try {
+        const path=realpathSync('/usr/bin/'+name);
+        if (!path.startsWith('/usr/bin/') || !statSync(path).isFile()) return false;
+        accessSync(path,constants.X_OK);
+        return true;
+      } catch { return false; }
+    }
+  };
   commands=await commandRegistry(access.bindings,undefined,bins,{media:mediaCommandUsage});
   providers=await mountedProviders(access.web);
   mediaBinary=binding.program;

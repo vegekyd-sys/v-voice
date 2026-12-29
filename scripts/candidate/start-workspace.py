@@ -47,6 +47,27 @@ for path in ['lab/realtime-direct-tools/workspace-worker.mjs','lab/voice-ai.mjs'
     data = (source / path).read_bytes()
     assert hashlib.sha256(data).hexdigest() == checks[path]
     (root / 'app' / path).write_bytes(data)
+# Debian routes some commands and shared libraries through /etc/alternatives.
+# Recreate only links to files already in the read-only toolchain. Never
+# mount the host configuration directory or follow aliases outside those trees.
+if args.vlab_owner:
+    links = root / 'etc/alternatives'
+    links.mkdir(mode=0o755, exist_ok=True)
+    assert links.resolve() == links and links.stat().st_uid == 0
+    for alias in pathlib.Path('/etc/alternatives').glob('*'):
+        if not alias.is_symlink():
+            continue
+        try:
+            target = alias.resolve(strict=True)
+        except (OSError, RuntimeError):
+            continue
+        if not any(target.is_relative_to(base) for base in ('/usr/bin', '/usr/lib', '/usr/lib64')) or not target.is_file():
+            continue
+        path = links / alias.name
+        if path.is_symlink():
+            assert path.readlink() == target
+        else:
+            path.symlink_to(target)
 # The disk is private, finite and retained when the caller hangs up. Never
 # format, follow or replace an existing workspace.
 image = private / 'files.ext4'

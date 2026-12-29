@@ -248,12 +248,19 @@ export async function commandRegistry(bindings,launch=spawn,terminal=new Set(),s
     const r=project(await launch(binding,parsed,AbortSignal.timeout(7000),false),rule);
     return r.result?.[rule.catalog];
   }
-  // A local command may exist independently of any Skill. Test only an
-  // exact name or a declared dependency, never a shell expression or path.
-  // Account bindings are never advertised as project executables.
-  function local(skills,exact='') {
-    const names=new Set([exact,...skills.flatMap(s=>[...s.bins??[],s.skill])]);
-    return [...names].filter(n=>id.test(n) && !programs.has(n) && terminal.has(n)).slice(0,12);
+  // Check installed names, never shell expressions or paths. On a miss,
+  // offer completions for the prefix. These are names, not aliases: this
+  // lookup cannot launch anything or turn a grant into a project binary.
+  function local(skills,term='') {
+    const installed=n=>id.test(n) && !programs.has(n) && terminal.has(n);
+    const names=new Set([term,...skills.flatMap(s=>[...s.bins??[],s.skill])]);
+    const found=[...names].filter(installed).slice(0,12);
+    if (found.length || term.length<2 || !id.test(term) || programs.has(term)) return found;
+    for (const name of terminal.keys?.()??[]) {
+      if (name.startsWith(term) && installed(name)) found.push(name);
+      if (found.length===6) break;
+    }
+    return found;
   }
   // A device-bound grant can be much narrower than the service's
   // installed guides. Give the model an upper bound, never the catalogue,

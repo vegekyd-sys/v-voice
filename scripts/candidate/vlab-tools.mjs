@@ -237,7 +237,7 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
       hits.matches.some(x=>x.tool==='exec') ? programs : undefined;
     const name=query.trim();
     const accessInfo=usage(relevant,related,offset || t?.some(x=>x.tool===name) ? undefined : name);
-    if (accessInfo.bash?.programs.includes(name))
+    if (accessInfo.bash && (!hits.total || accessInfo.bash.programs.includes(name)))
       return {ok:true,...accessInfo,...hits};
     // A short transcribed name can match only the middle of an unrelated
     // word. Keep those hits, but offer the same names as on a miss.
@@ -331,7 +331,8 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
         const program=input?.tool==='exec' && input.args?.argv?.[0];
         audit({callId,operation:input?.query?'search':input?.skill?'guide':'invoke',ok:result.ok,
           ...(program && result.ok && {program}),...(result.status && {status:result.status}),
-          ...(result.ok && {name:result.skill??input.tool,matchCount:result.matches?.length}),ms:now()-start});
+          ...(result.ok && {name:result.skill??input.tool,matchCount:result.matches?.length}),
+          ...(result.bash && {localCount:result.bash.programs.length}),ms:now()-start});
         return result;
       };
       invoke.commands=Boolean(exec);

@@ -798,3 +798,27 @@ test('a timed out page or replacement can be retried without resurrecting refuse
   assert.equal(await finder.find(key,options),null);
   assert.equal(attempt,4);
 });
+
+test('a slow authorized source can use the full caption once, under the same deadline',async()=>{
+  const key='云雀 官方照片',subject='云雀';
+  const first='https://www.britannica.com/unresponsive';
+  const second='https://birds.example/lark';
+  const requests=[],terms=[];
+  const finder=createPhotoFinder({lookup,languages:[],timeoutMs:200,pictureTimeoutMs:8,
+    fetchImpl:async (url,{signal})=>{
+      requests.push(url);
+      if(url===first)return new Promise((_,reject)=>{
+        signal.throwIfAborted();
+        signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+      });
+      if(url===second)return html('<title>云雀</title><img src="/lark.png" alt="云雀">');
+      return image(distinct(),'image/png');
+    }});
+  const found=await finder.find(key,{subject,completePrefetch:true,search:async words=>{
+    terms.push(words);
+    return {results:(words===key?[first,second]:[first]).map(url=>({url}))};
+  }});
+  assert.equal(found?.source,'birds.example');
+  assert.deepEqual(terms,[subject,key]);
+  assert.deepEqual(requests,[first,second,'https://birds.example/lark.png']);
+});

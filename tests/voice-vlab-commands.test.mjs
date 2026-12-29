@@ -324,3 +324,17 @@ test('an exact project CLI lookup works without a matching skill or a new host p
   assert.equal((await ask({query:bin},signal(),'test')).bash,undefined);
   assert.deepEqual(asked,[]);
 });
+
+test('terminal completion offers mounted binaries only, never an implicit alias or a host command',async t=>{
+  const bins=new Set(['printer','printenv','profile-check','prune','print-file','present','project','program','copy']);
+  const a=library(await commandRegistry([await install(t)],offline,bins));
+  const r=await a.ask({query:'pr'});
+  assert.equal(r.bash.programs.length,6);
+  assert.ok(r.bash.programs.includes('printenv'));
+  assert.ok(!r.bash.programs.includes('printer'));
+  assert.equal(a.logs.at(-1).localCount,6);
+  assert.equal((await a.ask(call(['pr','--help']))).ok,false);
+  assert.equal((await a.ask({query:'c'})).bash,undefined);
+  assert.deepEqual((await a.ask({query:'copy'})).bash.programs,['copy']);
+  assert.equal((await a.ask({query:'../pr'})).bash,undefined);
+});

@@ -454,10 +454,11 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     // Each attempt settles to a picture or null: one that fails after another
     // has already won must not become an unhandled rejection (that ended the
     // Voice process on the Candidate).
-    const tried = pages.map(page => (async () => {
+    const stop = new AbortController(), downloading = AbortSignal.any([signal,stop.signal]);
+    const load = page => (async () => {
       const address = await publicHttps(page, {lookup});
-      if (!address) return null;
-      const response = await get(address.href, signal, 'text/html');
+      if (!address || downloading.aborted) return null;
+      const response = await get(address.href, downloading, 'text/html');
       if (!/html/iu.test(response.headers.get('content-type') ?? '')) return null;
       const html = (await response.text()).slice(0, 600000);
       // A reference article may name its subject without repeating the
@@ -469,12 +470,31 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       if (article && (!found || /(?:^|[\/_.-])(?:bg|background)(?:[_.-]|$)/iu.test(new URL(found).pathname)))
         found = figure(html,address,title);
       const image = found && await publicHttps(found, {lookup});
-      const result = image ? await picture(image.href, signal, address.hostname, query) : null;
-      return result && !refused(query, result) && own(result, article?subject:query) ? {...result, host: address.hostname} : null;
-    })().catch(() => null));
-    if (named) return firstPicture(tried,650,p=>REFERENCE.test(p.host));
-    for (const attempt of tried) { const found = await attempt; if (found) return found; }
-    return null;
+      const result = image ? await picture(image.href, downloading, address.hostname, query) : null;
+      return result && !downloading.aborted && !refused(query, result) && own(result, article?subject:query) ? {...result, host: address.hostname} : null;
+    })().catch(() => null);
+    const tried = pages.map(load);
+    let timer;
+    try {
+      if (!named) {
+        for (const attempt of tried) { const found = await attempt; if (found) return found; }
+        return null;
+      }
+      const preferred = p => REFERENCE.test(p.host);
+      const primary = firstPicture(tried,650,preferred);
+      if (query===words || !pages.length) return await primary;
+      // A slow site can monopolize every retry of the same search. Give
+      // the full board caption one chance at other sources, using this
+      // call's search grant and the time left on the original download.
+      const slow = new Promise(resolve => { timer=setTimeout(resolve,pictureTimeoutMs); });
+      const found = await Promise.race([primary,slow]);
+      if (found!==undefined || signal.aborted) return found ?? null;
+      const extra = async () => {
+        const addresses=urlsIn(await searchNow(query)).filter(p=>!pages.includes(p)).slice(0,5);
+        return downloading.aborted ? null : firstPicture(addresses.map(load),650,preferred);
+      };
+      return await firstPicture([primary,extra()],0);
+    } finally { clearTimeout(timer); stop.abort(); }
   }
   async function find(key, signal, searchNow, begin, prefetched, subject) {
     const started = now();
