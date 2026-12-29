@@ -342,6 +342,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),operation:event.operation,ok:event.ok===true,
         ...(Number.isFinite(event.ms)&&{ms:Math.max(0,Math.round(event.ms))}),
         ...(event.operation==='search'&&Number.isSafeInteger(event.matchCount)&&{matchCount:event.matchCount}),
+        ...(event.operation==='search'&&Number.isSafeInteger(event.localCount)&&event.localCount>=0&&{localCount:event.localCount}),
         ...(event.operation==='invoke'&&event.name==='exec'&&event.ok===true&&typeof event.program==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,78}$/u.test(event.program)&&{program:event.program}),
         ...(event.operation==='invoke'&&event.ok===false&&['offline','denied','not-started','unknown','failed'].includes(event.status)&&{status:event.status}),
         ...(event.operation!=='search'&&event.ok===true&&typeof event.name==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,78}$/u.test(event.name)&&{name:event.name})});
