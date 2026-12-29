@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-relay-usage-20261229",
-  "version": "voice-relay-usage.20261229.1",
-  "entryCommit": "985ce78c812322b1232b081e8996c43854635126",
-  "deviceEntryCommit": "985ce78c812322b1232b081e8996c43854635126",
-  "filesSha256": "06783a3120a6fdeaf4321220deeb9fba72e074a0e21f5bf0a0d41a4a7b9a251d",
-  "registration": "voice-relay-usage-20261229/release.json",
-  "previousEntryCommit": "86185ba97a0d60904590d765f56731e45e27831e",
+  "release": "voice-iphone-control-20261229",
+  "version": "voice-iphone-control.20261229.1",
+  "entryCommit": "888957ee0397277648692b38cb6a9d8f4599406e",
+  "deviceEntryCommit": "888957ee0397277648692b38cb6a9d8f4599406e",
+  "filesSha256": "331bf8c7a16327ea6b3d6a401a7d2c89783a4a460212c51262d5f1890b3ee2ce",
+  "registration": "voice-iphone-control-20261229/release.json",
+  "previousEntryCommit": "985ce78c812322b1232b081e8996c43854635126",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-29T15:45:46+08:00",
-  "runtimeDifference": "iPhone 用量小组件支持 Fireworks 的 5 小时与月度窗口。个人开发版 73 同步保留后台手机任务。"
+  "validatedAt": "2026-12-29T17:36:26+08:00",
+  "runtimeDifference": "首页补充个人版独立操作 iPhone 的说明。语音工具和任务详情统一显示「手机操控」，仅向已核实的本人手机派单。"
 }

@@ -288,7 +288,11 @@
       "toolDisplayName": "手机操控",
       "ownerDevelopmentOnly": true,
       "verifiedShellBuild": 73,
-      "delivery": "V Voice H5 updates and phone tool labels. No native build, device migration or change to the owner binding."
+      "delivery": "V Voice H5 updates and phone tool labels. No native build, device migration or change to the owner binding.",
+      "releaseCommit": "888957ee0397277648692b38cb6a9d8f4599406e",
+      "mergePR": 507,
+      "iosShellRevision": "f40a19f0118534dd0d6147f4d0ae13e0c4da4855e590d8af453c27e342ab7aaa",
+      "simulatorVerified": true
     },
     "widgetIntegration": {
       "version": "voice-ios-personal-phone.20261229.4",
