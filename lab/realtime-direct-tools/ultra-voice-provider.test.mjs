@@ -2504,6 +2504,38 @@ test('D keeps a third playback read for the settled revision without acting on o
   }
 });
 
+test('only a fresh keep on the same extended draft can withdraw a D preview before primary recognition',async t=>{
+  for (const mode of ['extend','unknown','reaffirm','revised','cancelled','changed','separate','standard']) {
+    const b=Object.create(UltraVoiceBridge.prototype),holds=[],probes=[];
+    let id='voice';
+    Object.assign(b,{workspace:mode!=='standard'?{openclaw:{}}:undefined,enableAgentFloor:true,clientPlaying:true,
+      history:[],finalEnd:0,playingSince:10,now:Date.now,asrClock:{mic:t=>t},
+      evidence:{at:()=>2000,between:()=>({voice:true})},
+      request:{agentYield:true,spokenSoFar:()=>({responseId:id,said:'A',ahead:'B'}),
+        previewYield:(target,on=true)=>target===id && holds.push(on)},
+      chat:async function*(req){const gate=Promise.withResolvers();probes.push({...gate,req});yield {type:'text',text:await gate.promise};}});
+    const flush=()=>new Promise(resolve=>setImmediate(resolve));
+    b.playbackDraft('first',500,1300);
+    probes[0].resolve('L');
+    await flush();
+    assert.deepEqual(holds,[true]);
+    b.playbackDraft('first part',mode==='separate'?1700:500,1900,0);
+    if(mode==='standard'||mode==='separate') assert.equal(probes.length,1);
+    else {
+      assert.equal(probes.length,2);
+      if(mode==='revised')b.playbackDraft('first part again',500,1970);
+      if(mode==='cancelled')b.cancelRead();
+      if(mode==='changed')id='another';
+      probes[1].resolve(mode==='unknown'?'U':mode==='reaffirm'?'L':'K');
+      await flush();
+    }
+    assert.deepEqual(holds,mode==='extend'?[true,false]:[true],mode);
+    assert.deepEqual(b.history,[]);
+    assert(probes.every(p=>!p.req.tools.length));
+    b.cancelRead();
+  }
+});
+
 test('D counts time already queued behind two reads when a revision settles',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const b=Object.create(UltraVoiceBridge.prototype), gates=[], held=[];

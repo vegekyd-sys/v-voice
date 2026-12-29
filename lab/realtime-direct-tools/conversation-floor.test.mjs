@@ -1202,6 +1202,24 @@ test('a guest speaks between two audio pieces: a late listen cuts the same reply
   }
 });
 
+test('a retracted preview releases only its own advisory pause before the main recognizer starts',t=>{
+  const {s,floor,events}=fixture(t);
+  s.agentYield=true;
+  s.bridge={agentFloor:true};
+  const {previewYield}=floor.callbacks(s);
+  assert.equal(previewYield('first'),true);
+  assert.equal(previewYield('other',false),false);
+  assert.equal(previewYield('first',false),true);
+  assert.equal(events.at(-1).type,'input.speech.ignored');
+  assert.equal(events.at(-1).preservedResponseId,'first');
+  const count=events.length;
+  s.yieldWait={responseId:'first'};
+  assert.equal(previewYield('first',false),false);
+  s.floor={responseId:'first',state:'judging'};
+  assert.equal(previewYield('first',false),false);
+  assert.equal(events.length,count);
+});
+
 test('semantic preview is scoped to an active opted-in playback, not a final cut', t => {
   const {s, floor, request, events} = fixture(t);
   assert.equal(request.previewYield, undefined);

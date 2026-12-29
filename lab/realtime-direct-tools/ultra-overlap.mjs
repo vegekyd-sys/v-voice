@@ -32,7 +32,7 @@ export async function readInterruption(chat, recent, text, signal) {
     if (part.type==='text') verdict+=part.text;
     if (verdict.length>12) return false;
   }
-  return !signal.aborted && verdict.trim()==='L';
+  return !signal.aborted && verdict.trim();
 }
 
 // The cursor may end inside a word or just before punctuation. Offer

@@ -789,18 +789,23 @@ export class UltraVoiceBridge {
     if (!key || end-start!==to-from || end<=this.finalEnd || at<end || at-end>1200 ||
         start<this.playingSince-120 || this.request.isPlaybackEcho?.(text,{after:true})) return;
     const position=this.request.spokenSoFar?.(), id=position?.responseId;
-    if (!id || this.earlyHold===id) return;
+    if (!id) return;
     let job=this.reading;
+    const reviewing=this.earlyHold===id;
+    if (reviewing && (!job?.advisory || job.id!==id || start>job.end+300)) return;
     if (!job || job.id!==id || start>job.end+300) {
       this.cancelRead();
       job=this.reading={id,controller:new AbortController(),count:0,pending:0};
     }
     job.end=end;
     job.latest=key;
+    // A premature hold on an incomplete sound can hide seconds of
+    // playback. Use the remaining reads only on an extended utterance.
+    if (reviewing && (end<=job.advisory.end || key.length<=job.advisory.length)) return;
     // Do not queue a correction behind an unfinished syllable. At most
     // two simultaneous reads; only the newest draft may cause a hold.
     // Time spent behind running reads already counts towards settling.
-    if (this.workspace && job.count===2) settleAt ??= this.now()+300;
+    if (this.workspace && (job.count===2 || reviewing)) settleAt ??= this.now()+300;
     if (job.pending>=2){
       job.next=[text,from,to,job.next?.[0]===text ? job.next[3] : settleAt];
       return;
@@ -827,10 +832,19 @@ export class UltraVoiceBridge {
     const {recent}=overlapContext(this.history,position,this.room);
     const signal=AbortSignal.any([job.controller.signal,AbortSignal.timeout(1200)]);
     const began=this.now();
-    void readInterruption(this.chat,recent,text,signal).then(yes=>{
+    void readInterruption(this.chat,recent,text,signal).then(letter=>{
+      const yes=letter==='L';
       if (signal.aborted || this.reading!==job || this.held || !this.clientPlaying || !this.agentFloor) return;
-      this.request.onDiagnostic?.({stage:'ultra-listen',kind:yes?'listen':'pending',ms:Math.round(this.now()-began),final:false,early:true});
-      if (yes && job.latest===key && this.request.previewYield?.(id)) this.earlyHold=id;
+      const kind=yes?'listen':reviewing && letter==='K'?'keep':'pending';
+      this.request.onDiagnostic?.({stage:'ultra-listen',kind,ms:Math.round(this.now()-began),final:false,early:true});
+      if (job.latest!==key) return;
+      if (!reviewing && yes && this.request.previewYield?.(id)) {
+        this.earlyHold=id;
+        if (this.workspace?.openclaw) job.advisory={end,length:key.length};
+      } else if (reviewing && letter==='K' && this.earlyHold===id && this.request.previewYield?.(id,false)) {
+        this.earlyHold=null;
+        job.advisory=null;
+      }
     }).catch(()=>{}).finally(()=>{
       job.pending--;
       if(this.reading===job && job.next){
