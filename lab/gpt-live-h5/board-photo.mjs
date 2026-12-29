@@ -437,7 +437,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     }
     return '';
   }
-  async function web(query, signal, searchNow, subject) {
+  async function web(query, signal, searchNow, subject, begin) {
     if (!searchNow) return null;
     // A web page labels the subject. Keep the full identifying context
     // for search. Drop only stand-alone picture-type words after a verified
@@ -446,6 +446,10 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     const words = named ? [subject,...(' '+query+' ').replace(' '+subject+' ',' ').trim().split(/\s+/u)
       .filter(w=>!KIND_WORDS.has(w.toLowerCase()) && w.replace(KIND,''))].join(' ') : query;
     const pages = urlsIn(await searchNow(words)).slice(0, 5);
+    if (signal.aborted) return null;
+    // A call-scoped search and its parallel downloads are separate sources.
+    // Never spend the downloads' entire allowance waiting for search results.
+    if (subject && pages.length) begin();
     // Every page is tried at once; the best-ranked one that has a usable picture wins.
     // Each attempt settles to a picture or null: one that fails after another
     // has already won must not become an unhandled rejection (that ended the
@@ -500,9 +504,12 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     }
     // Scraping the pages V's search finds is the last resort of a service without an image search:
     // it is slow, and it is where site logos and unrelated pictures came from.
-    if (!value && !braveKey) { try { value = await web(key, signal, searchNow, subject); } catch { failed = true; } }
+    if (!value && !braveKey) { try { value = await web(key, signal, searchNow, subject, begin); } catch { failed = true; } }
     // (`why` and `settled`: why there is none, and whether that is the answer or only "not just now".)
-    if (!value && failed && !why) why = signal.aborted ? 'timeout' : 'unavailable';
+    // Page attempts settle to null even on cancellation. A timeout cannot
+    // answer whether a picture exists or populate the negative cache.
+    if (!value && signal.aborted) { failed = true; why = 'timeout'; }
+    if (!value && failed && !why) why = 'unavailable';
     observe({type: 'board.photo', query: key, found: Boolean(value), ...(!value ? {why: why || 'none', settled: !failed} : {}), source: value?.source ?? null, bytes: value?.bytes.length ?? 0, durationMs: now() - started});
     // "No such picture" is worth remembering; "could not ask" is not. On disk only what was looked at (`confirm`).
     if (value && keepUnchecked) { sweep(); keep(key, value); }
@@ -556,8 +563,8 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       cache.delete(key); unkeep(key);
       observe({type: 'board.photo-judged', query: key, fits: false, why, host: value?.host || null, held: Boolean(value)});
       const next = look ? await api.find(key, {signal, search: searchNow, subject, completePrefetch:Boolean(subject)}) : null;
-      // (Nothing else could be found, or not just now: either way this name has no picture for a while.)
-      if (!next) { cache.delete(key); cache.set(key, {at: now(), value: null}); }
+      // For an authorized replacement let find() cache only a settled miss.
+      if (!next && (!look || !subject)) { cache.delete(key); cache.set(key, {at: now(), value: null}); }
       return next;
     },
     /** Whether "no picture" for this query is an answer worth keeping, not a lookup that could

@@ -769,3 +769,32 @@ test('a refused result can use the same authorized public search without reusing
   assert.deepEqual(calls,['云雀 鸣禽','云雀 鸣禽']);
   assert.notDeepEqual(first.from,next.from);
 });
+
+test('a timed out page or replacement can be retried without resurrecting refused artwork',async()=>{
+  const key='云雀 图片', events=[];
+  let attempt=0;
+  const finder=createPhotoFinder({lookup,languages:[],timeoutMs:35,observe:e=>events.push(e),
+    fetchImpl:async (url,{signal})=>{
+      if(!url.includes('/bird-'))return image(distinct(),'image/png');
+      if(attempt%2===1)return new Promise((_,reject)=>{
+        signal.throwIfAborted();
+        signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+      });
+      return html('<title>云雀</title><img alt="云雀" src="'+attempt+'.png">');
+    }});
+  const options={subject:'云雀',completePrefetch:true,search:async()=>({
+    results:[{url:'https://www.britannica.com/bird-'+(++attempt)}]})};
+  for(const action of ['find','again']){
+    assert.equal(await finder[action](key,options),null);
+    assert.equal(finder.settled(key),false);
+    assert.equal(events.at(-1).why,'timeout');
+    const picture=await finder.find(key,options);
+    assert.equal(finder.settled(key),true);
+    assert.deepEqual(picture.from,['https://www.britannica.com/'+attempt+'.png']);
+  }
+  assert.equal(attempt,4);
+  assert.equal(await finder.again(key,{...options,search:async()=>({results:[]})}),null);
+  assert.equal(finder.settled(key),true);
+  assert.equal(await finder.find(key,options),null);
+  assert.equal(attempt,4);
+});
