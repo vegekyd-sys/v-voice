@@ -77,9 +77,11 @@ import AppIntents
                 // Static shortcuts are extracted from the app. Refresh
                 // metadata once after the foreground scene has rendered,
                 // never during a background Action Button launch.
-                guard scene == .active, !shortcutsRefreshed else { return }
+                guard scene == .active else { return }
                 try? await Task.sleep(for: .milliseconds(500))
                 guard !Task.isCancelled, scene == .active, !call.active else { return }
+                UsageWidgetAccess.refreshOnForeground()
+                guard !shortcutsRefreshed else { return }
                 shortcutsRefreshed = true
                 CallDiagnostics.record("shortcuts.refresh.begin")
                 VoiceShortcuts.updateAppShortcutParameters()

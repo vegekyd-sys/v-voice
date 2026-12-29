@@ -323,6 +323,29 @@
         "physicalWidget": "previousSnapshot",
         "firstObservation": "The first home screen view was missing Fireworks. The first complete server snapshot was published after installation."
       }
+    },
+    "widgetRefresh": {
+      "version": "voice-ios-personal-phone.20261229.5",
+      "build": 74,
+      "previousBuild": 73,
+      "rollbackVoiceBuild": 73,
+      "ownerDevelopmentOnly": true,
+      "publicRelease": false,
+      "installedOnDevice": false,
+      "engineTag": "app-0.5.7-prealpha.3210",
+      "widget": "Reload the current read-only snapshot on foreground entry or a widget button press",
+      "simulator": {
+        "families": [
+          "systemSmall",
+          "systemMedium",
+          "systemLarge"
+        ],
+        "systemHomeScreen": true,
+        "manualRefresh": true,
+        "foregroundRefresh": true,
+        "unavailableThenRecovery": true,
+        "testData": "isolated HTTPS with an unmodified widget extension"
+      }
     }
   },
   "savedH5Baseline": {
