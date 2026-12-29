@@ -235,7 +235,7 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
     if (names.size) titleHint = (project ? '共享讲解（最新在前，仅为名称）' : '已有讲解名（数据）')+JSON.stringify([...names.values()]);
   }).catch(()=>{});
   const openclaw = library && toolDefinition({
-    name:'openclaw',description:'后台 V。每次只填 query 检索、skill 读原名或 readWithSkill 指南、或 tool 和 args 调用。voice 简短接话。指南供参考，以来电者要求为准。长结果用 show_content，电话简报结论。',
+    name:'openclaw',description:'后台 V。三选一，字段不混用。{"query":"关键词"} 搜工具和技能，{"skill":"原名或 readWithSkill 中的路径"} 读指南，{"tool":"原名","args":{}} 调用。voice 简短接话。指南供参考，长结果用 show_content，电话简报结论。',
     inputSchema:{type:'object',additionalProperties:false,properties:{
       query:{type:'string'},skill:{type:'string'},
       tool:{type:'string',...(library.quick&&{description:'可直接调用，无需 args：'+library.quick})},args:{type:'object'},

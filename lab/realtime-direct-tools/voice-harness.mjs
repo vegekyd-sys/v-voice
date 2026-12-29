@@ -81,10 +81,11 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
     const adapter = slot.adapter ??= createAdapter();
     const host = slot.host ??= createHarnessHost({persistence:memoryPersistence(),logger:silent});
     let operation, stop, output, gate, approved, malformed, results, discardDraft;
-    // Count progress within this TanStack run only. Two empty or repeated
-    // library receipts retire this tool for the run, not for the next turn.
+    // Compare the returned pages within this run, independent of how the
+    // model spells defaults or orders the arguments. Parallel reads are
+    // one step. A new page in that batch still permits a continuation.
     const seenLookups=new Set();
-    let stalled=0, statusRead=false;
+    let stalled=0, statusRead=false, answerOnly=false, received=false;
     function offered(tool) {
       if (tool.name==='openclaw') return stalled<2;
       // Project status is a snapshot. Progress is pushed to the phone. A
@@ -98,7 +99,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
     }
     function listen(input) {
       gate = approved = results = null;
-      malformed = false;
+      malformed = received = false;
       messages = input.messages;
       // Each inference gets its own deadline. The time spent in a script or
       // an external tool doesn't count against the spoken answer.
@@ -108,11 +109,14 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
     }
     const voice = {
       onConfig: (ctx,config) => ({providerMessages:messages,
-        tools:ctx.iteration>=STEPS-1 ? [] : config.tools
+        tools:answerOnly || ctx.iteration>=STEPS-1 ? [] : config.tools
           .filter(offered).map(workspace.adapt)}),
       onChunk(_,event) {
         if (event.type==='TOOL_CALL_END' && (!event.input || Array.isArray(event.input))) malformed=true;
-        if (event.type==='TEXT_MESSAGE_CONTENT') output.enqueue({type:'text',text:event.delta});
+        if (event.type==='TEXT_MESSAGE_CONTENT') {
+          if (event.delta?.trim()) received=true;
+          output.enqueue({type:'text',text:event.delta});
+        }
         if (event.type==='REASONING_START') output.enqueue({type:'reasoning'});
         if (event.type==='RUN_FINISHED' && event.usage) output.enqueue({type:'usage',usage:{
           prompt_tokens:event.usage.promptTokens,completion_tokens:event.usage.completionTokens,
@@ -120,7 +124,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
       },
       async onInterruptBoundary(ctx) {
         if (ctx.phase!=='beforeTools') return;
-        if (malformed || ctx.iteration>=STEPS-1 || stop.aborted) return ctx.abort();
+        if (malformed || answerOnly || ctx.iteration>=STEPS-1 || stop.aborted) return ctx.abort();
         const raw = adapter.convertMessage(ctx.messages.at(-1)).tool_calls;
         if (workspace.readingCurrent(raw)) adapter.preparing?.(true);
         const calls = raw.map(({id,function:fn})=>({id,...fn}));
@@ -151,17 +155,33 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
         approved=null;
         // A validation failure may contain source code. Only deliver a
         // bounded refusal. Pair parallel results even when completion races.
-        const receipts=actions.map(({id,name,arguments:args})=>{
+        let lookup=false, progress=false, failed=false;
+        const receipts=actions.map(({id,name})=>{
           const r=results?.find(item=>item.toolCallId===id);
           const result=!r || r.state==='output-error' ? unavailable : r.result ?? null;
           if (name==='openclaw_agent_control') statusRead=true;
+          // Some providers keep emitting a tool present only in the
+          // history. The SDK refuses it. Reserve the next step for speech.
+          if (workspace.openclaw && result===unavailable && !adapter.schemas.some(t=>t.function.name===name))
+            answerOnly=true;
           if (name==='openclaw') {
-            const progress=result?.ok && result.matches?.length!==0 && !seenLookups.has(args);
-            stalled=progress ? 0 : stalled+1;
-            seenLookups.add(args);
+            lookup=true;
+            if (!result?.ok) failed=true;
+            else if (result.matches?.length!==0) {
+              const key=JSON.stringify(result);
+              if (seenLookups.has(key)) failed=true;
+              else progress=true;
+              seenLookups.add(key);
+            }
           }
           return {id,result};
         });
+        if (lookup) {
+          stalled=progress ? 0 : stalled+1;
+          // Two empty searches can still fall back to the project. After
+          // repeated errors or pages, close the loop with the receipts.
+          if (stalled>=2 && failed) answerOnly=true;
+        }
         const ready=Promise.withResolvers();
         const resume=input=>{
           const stream=input && listen(input);
@@ -192,6 +212,11 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
           temperature:0.6,reasoning_effort:effort,...(maxTokens>0 ? {max_tokens:maxTokens} : {})}}});
         await operation;
         stop.throwIfAborted();
+        // A provider can emit a historical tool even on a tool-free
+        // request. The SDK drops it. Surface that empty final through
+        // normal call recovery, respecting intentional silence markers.
+        if (workspace.openclaw && output && !adapter.schemas.length && !received)
+          throw Error('Empty final tool response');
         output?.close();
       } catch (error) {
         const status=Number(/^(?:HTTP )?([45]\d\d)\b/u.exec(error.message)?.[1]);

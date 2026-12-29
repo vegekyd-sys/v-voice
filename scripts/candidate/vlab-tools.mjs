@@ -173,8 +173,13 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
     const [t,s]=await Promise.all([tools().catch(()=>null),skills().catch(()=>null)]);
     if (!t && !s) return unavailable;
     const hits=results([...(t??[]),...(s??[])],query,offset);
+    // A short transcribed name can match only the middle of an unrelated
+    // word. Keep those hits, but offer the same names as on a miss.
+    const term=query.trim().toLowerCase();
+    const weak=/^[a-z0-9]+$/.test(term) && !hits.matches.some(m=>
+      (m.tool??m.skill).toLowerCase().includes(term) || m.description.toLowerCase().split(/[^a-z0-9]+/).includes(term));
     return {ok:true,...hits,...(!t||!s?{partial:true}:{}),
-      ...((miss || !hits.total) && s?.length && !offset && {skillNames:alternatives(s)})};
+      ...((miss || weak || !hits.total) && s?.length && !offset && {skillNames:alternatives(s)})};
   }
 
   // A miss may be a display name or a guessed identifier. Return choices

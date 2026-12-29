@@ -92,6 +92,11 @@ test('an empty lookup gives short foreign identifiers, not instructions or extra
   assert.equal((await f.run({query:'另一种语言',args:{callerId:'no'}})).ok,false);
   assert.equal((await f.run({query:'vellum',tool:'no'})).ok,false);
   assert.equal((await f.run({query:'vellum'})).skillNames,undefined);
+  f.skills.push({...guide('typeset'),description:'Printing and copyediting'});
+  const weak=await f.run({query:'copy'});
+  assert.equal(weak.matches[0].skill,'typeset');
+  assert.match(weak.skillNames,/vellum-print/);
+  assert.equal((await f.run({query:'printing'})).skillNames,undefined);
   assert.equal(f.state.runs,0);
 });
 

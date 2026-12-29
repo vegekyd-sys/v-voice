@@ -399,6 +399,72 @@ test('the project status snapshot cannot be polled after a discovery miss and re
   assert(h.requests[3].tools.some(t=>t.function.name==='bash'));
 });
 
+test('a failed lookup after an empty search gets an answer instead of ten more tool calls',async t=>{
+  const box=await sandbox(t);
+  box.library=async input=>input.query?{ok:true,matches:[]}:{ok:false,error:'找不到这份指南。'};
+  const h=await phone(t,box,[tool('a','openclaw',{query:'unknown'}),tool('b','openclaw',{skill:'unknown'}),
+    reply('没找到，能说一下全名吗？'),reply('在。')]);
+  h.say('读一下指南。');
+  await wait(()=>h.spoken.length===1 && !h.workspace.busy);
+  assert.equal(h.requests.length,3);
+  assert.deepEqual(h.requests[2].tools,[]);
+  assert.match(h.requests[2].messages.at(-1).content,/找不到这份指南/);
+  h.say('再看一下。');
+  await wait(()=>h.spoken.length===2);
+  assert(h.requests.at(-1).tools.some(t=>t.function.name==='openclaw'));
+});
+
+test('different spellings of the same returned page cannot keep the search alive',async t=>{
+  const box=await sandbox(t);
+  box.library=async input=>({ok:true,skill:'guide',guide:input.offset===10?'second':'first'});
+  const h=await phone(t,box,[tool('a','openclaw',{skill:'guide'}),tool('b','openclaw',{skill:'guide',offset:10}),
+    tool('c','openclaw',{skill:'guide',offset:0}),tool('d','openclaw',{skill:'guide',offset:10,args:{}}),reply('两页都读到了。')]);
+  h.say('读两页。');
+  await wait(()=>h.spoken.length===1 && !h.workspace.busy);
+  assert.equal(h.requests.length,5);
+  assert(h.requests.slice(0,4).every(r=>r.tools.some(t=>t.function.name==='openclaw')));
+  assert.deepEqual(h.requests.at(-1).tools,[]);
+});
+
+test('an unoffered call after a status read is not executed or repeatedly sent back to the model',async t=>{
+  const box=await sandbox(t),name='openclaw_agent_control', dispatched=[];
+  box.library=async()=>({ok:true,matches:[]});
+  box.tools=[{name,parameters:{type:'object',properties:{mode:{type:'string'}}}}];
+  box.receiver=call=>{dispatched.push(call.name);return {ok:true,status:'none'};};
+  const h=await phone(t,box,[tool('a',name,{mode:'status'}),tool('b',name,{mode:'status'}),reply('没有在运行的任务。')]);
+  h.say('上一件事呢？');
+  await wait(()=>h.spoken.length===1 && !h.workspace.busy);
+  assert.deepEqual(dispatched,[name]);
+  assert.equal(h.requests.length,3);
+  assert.deepEqual(h.requests.at(-1).tools,[]);
+});
+
+test('a provider that invents one more action on the answer-only step cannot strand the phone',async t=>{
+  const box=await sandbox(t), calls=[];
+  box.library=async input=>{calls.push(input.skill);return {ok:false,error:'unavailable'};};
+  const h=await phone(t,box,[tool('a','openclaw',{skill:'one'}),tool('b','openclaw',{skill:'two'}),
+    tool('c','openclaw',{skill:'three'}),reply('你好。')]);
+  h.say('请读指南。');
+  await wait(()=>h.spoken.length===1 && !h.workspace.busy);
+  assert.deepEqual(calls,['one','two']);
+  assert.match(h.spoken[0],/再说一遍/);
+  h.say('还在吗？');
+  await wait(()=>h.spoken.length===2);
+  assert.equal(h.spoken[1],'你好。');
+});
+
+test('a new page and a failed read in one parallel batch still allow a follow-up',async t=>{
+  const box=await sandbox(t);
+  box.library=async input=>input.skill==='manual'?{ok:true,skill:'manual',guide:'part',next:4}:{ok:false};
+  const h=await phone(t,box,[tool('a','openclaw',{skill:'none'}),
+    {type:'tools',calls:[{id:'b',name:'openclaw',args:{skill:'other'}},{id:'c',name:'openclaw',args:{skill:'manual'}}]},reply('第一段。')]);
+  h.say('查一下说明。');
+  await wait(()=>h.spoken.length>0&&!h.workspace.busy);
+  const last=h.requests.at(-1);
+  assert(last.tools.some(t=>t.function.name==='openclaw'));
+  assert(last.messages.some(m=>m.role==='tool' && m.content.includes('part')));
+});
+
 test('a new voice turn keeps results and tool pairs but does not replay guide bodies or listings',async t=>{
   const box=await sandbox(t);
   box.library=async input=>input.skill ? {ok:true,skill:'editor',guide:'internal reference text',next:3600} :
