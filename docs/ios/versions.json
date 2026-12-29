@@ -320,8 +320,9 @@
           "systemMedium",
           "systemLarge"
         ],
-        "physicalWidget": "previousSnapshot",
-        "firstObservation": "The first home screen view was missing Fireworks. The first complete server snapshot was published after installation."
+        "physicalWidget": "fireworksVisible",
+        "firstObservation": "The first home screen view was missing Fireworks. The first complete server snapshot was published after installation.",
+        "followUp": "The owner confirmed Fireworks is now visible on build 73. The earlier small-widget view matched the snapshot before the first collection with Fireworks. No new install or binding change."
       }
     },
     "widgetRefresh": {
@@ -345,7 +346,10 @@
         "foregroundRefresh": true,
         "unavailableThenRecovery": true,
         "testData": "isolated HTTPS with an unmodified widget extension"
-      }
+      },
+      "sourceCommit": "bab3d68009d777067d6d7216d314fb5460999074",
+      "mergePR": 505,
+      "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/52477649992"
     }
   },
   "savedH5Baseline": {
