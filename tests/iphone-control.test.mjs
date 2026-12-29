@@ -299,3 +299,41 @@ test('a new call from the verified owner DM requires the same registered phone a
   assert.equal(registeredPhoneDm({...binding,...diff}),false);
  }
 });
+
+test('the owner call selects one paired node tool before dispatch and pins that name across status and cancel', async () => {
+  const ready = (name, fields={}) => ({connected:true, paired:true, nodePluginTools:[{name}], ...fields});
+  const current = ready('iphone_control'), old = ready('iphone_ask_poki');
+  const directory = nodes => ({async request(method, args) {
+    assert.equal(method, 'node.list');
+    assert.deepEqual(args, {});
+    return {nodes};
+  }});
+  for (const node of [old, current]) {
+    const nodes = [node, ready('v_map'), {...current,connected:false}];
+    const gateway = fakeGateway([() => {nodes.push(node);return working({status:'working',revision:1});}, working({state:'done',text:'OK'})]);
+    const client = iphoneFromEnv({VOICE_IPHONE_TOOL:'1',VOICE_IPHONE_OWNER_SESSION:'agent:makaron:feishu:direct:ou_fixture'}, {directory:directory(nodes),log:{}});
+    const outcome = await client.run({task:'read'},{invoke:invokeFor(gateway)});
+    assert.equal(outcome.status,'done');
+    assert.deepEqual(gateway.calls.map(x=>x.params.name), Array(2).fill(node.nodePluginTools[0].name));
+    const stop = new AbortController();
+    const cancelling = fakeGateway([() => {stop.abort();return working({status:'working'});},working({state:'cancelled'})]);
+    const result = await quick({directory:directory([node])}).run({task:'read'}, {invoke:invokeFor(cancelling),signal:stop.signal});
+    assert.equal(result.status,'cancelled');
+    assert.equal(cancelling.calls.at(-1).params.args.cancel,true);
+    assert.deepEqual(cancelling.calls.map(x=>x.params.name), Array(2).fill(node.nodePluginTools[0].name));
+  }
+  for (const nodes of [[],[current,old],[current,current],[{...old,connected:false}],[{...old,paired:false}],
+    [{...old,pendingRequestId:'changed'}],[ready('iphone_control_other')],undefined]) {
+    const gateway = fakeGateway([]);
+    const result = await quick({directory:directory(nodes)}).run({task:'read'}, {invoke:invokeFor(gateway)});
+    assert.equal(result.status,'unavailable');
+    assert.equal(gateway.calls.length,0);
+  }
+  const gateway = fakeGateway([]);
+  const aborted = new AbortController();
+  const stop = {async request(){aborted.abort();return {nodes:[current]};}};
+  const result = await quick({directory:stop}).run({task:'read'}, {invoke:invokeFor(gateway),signal:aborted.signal});
+  assert.equal(result.status,'cancelled');
+  await assert.rejects(invokeFor(gateway)({task:'read'},'exec'), {code:'refused'});
+  assert.equal(gateway.calls.length,0);
+});

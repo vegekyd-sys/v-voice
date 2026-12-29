@@ -1966,7 +1966,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // models (VOICE_MODEL_TRAITS, capabilities.mjs traitsWith) on top of them; production names neither.
     const traitsFor=traitsWith(process.env.VOICE_MODEL_TRAITS,traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(',')));
     // Only Ultra uses the managed Nexus route. The independent script writer and live board keep their providers.
-    const iphone=iphoneFromEnv();
+    const iphone=iphoneFromEnv(process.env,{directory:gateway});
     const ultraVoice=process.env.VOICE_ULTRA==='1'?await (async()=>{
       const {ultraChatFromNexus,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
       const route=await ultraChatFromNexus();
