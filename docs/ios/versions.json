@@ -35,7 +35,7 @@
     "build": 8,
     "ipaSHA256": "a3393b1a9227f1472d50140b5948e714bd3614a41f70e1a551897387ae3f0bab"
   },
-  "deviceReportedBuild": "72",
+  "deviceReportedBuild": "73",
   "personalPhoneCandidate": {
     "date": "2026-12-27",
     "version": "voice-ios-personal-phone.20261227.1",
@@ -290,7 +290,39 @@
       "ownerDevelopmentOnly": true,
       "publicRelease": false,
       "engineTag": "app-0.5.7-prealpha.3210",
-      "widget": "Relay usage, Fireworks 5-hour and monthly windows"
+      "widget": "Relay usage, Fireworks 5-hour and monthly windows",
+      "sourceCommit": "985ce78c812322b1232b081e8996c43854635126",
+      "mergePR": 503,
+      "engineCommit": "e9660743ba50de1511c16f75dacaf4635847c67b",
+      "installedOnDevice": true,
+      "previousBuild": 72,
+      "originalBindingPreserved": true,
+      "signedOwnerPackageVerified": true,
+      "standbyRequiresOptIn": true,
+      "liveFeishuAcceptance": true,
+      "physicalBackgroundAcceptance": true,
+      "liveCallAcceptance": false,
+      "lockedAvailabilityVerified": false,
+      "physicalTest": {
+        "directMessage": {
+          "signedCompletion": true,
+          "verifiedCalculatorAnswer": true,
+          "phoneElapsedMs": 12832,
+          "firstCardMs": 10402,
+          "messageToLastCardUpdateMs": 59786
+        },
+        "group": "Phone locked by the time the fallback model dispatched. The device refused the action. No unlock or replay."
+      },
+      "usage": {
+        "authenticatedProjectionVerified": true,
+        "nativePreviewFamilies": [
+          "systemSmall",
+          "systemMedium",
+          "systemLarge"
+        ],
+        "physicalWidget": "previousSnapshot",
+        "firstObservation": "The first home screen view was missing Fireworks. The first complete server snapshot was published after installation."
+      }
     }
   },
   "savedH5Baseline": {

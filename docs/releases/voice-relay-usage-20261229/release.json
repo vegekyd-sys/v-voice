@@ -1,0 +1,47 @@
+{
+  "version": "voice-relay-usage.20261229.1",
+  "verifiedAt": "2026-12-29T15:45:46+08:00",
+  "sourceCommit": "985ce78c812322b1232b081e8996c43854635126",
+  "mergePRs": [
+    503
+  ],
+  "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/52470272546",
+  "previousRunningCommit": "86185ba97a0d60904590d765f56731e45e27831e",
+  "filesSha256": "06783a3120a6fdeaf4321220deeb9fba72e074a0e21f5bf0a0d41a4a7b9a251d",
+  "iosShellRevision": "34118481cad70f449af16af94a312750c1f6acd29138cec92493649cea9dfc7e",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Tue 2026-12-29 15:22:11 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Tue 2026-12-29 15:22:27 CST"
+    }
+  },
+  "collector": {
+    "scheduledRefreshVerified": true,
+    "originalTimerPreserved": true,
+    "rollbackRetained": true
+  },
+  "ios": {
+    "build": 73,
+    "previous": 72,
+    "scope": "personal Apple Development",
+    "installed": true,
+    "widgetOnDevice": "previousSnapshot"
+  },
+  "validation": [
+    "双节点已恢复接入，版本及 iOS 界面修订一致。网页服务 393 个文件和公网 10 项资源与发布包一致。桌面和手机宽度均验证首页更新日志。",
+    "独立采集器完成手动及定时采集。本人只读接口返回两个有效窗口，四种不合规请求均被拒绝，禁用响应缓存。",
+    "三种尺寸使用小组件原生视图和加载逻辑在模拟器渲染，覆盖明暗模式、失效授权、未绑定与过期快照。两轮后台任务均唤醒并读回随机值。",
+    "个人版 73 原地升级且保留绑定。普通启动自动接入，首次自动化确认超时后本人重新允许。飞书私聊从后台操作计算器并返回正确结果。"
+  ],
+  "notVerified": [
+    "群测试遇到上游模型超时，任务下发时手机已锁屏并停止执行。没有验证锁屏操作、真实通话或其他终端硬件。个人执行器只随本人开发安装包提供。",
+    "个人版 73 的主屏小号组件仍显示旧读数。以旧快照回放与当时画面一致，暂未验收新读数在真机的展示。"
+  ]
+}
