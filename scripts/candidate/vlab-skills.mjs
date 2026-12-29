@@ -34,7 +34,8 @@ export function skillIndex(report) {
     if (!namePattern.test(folder) || (!managed && s.filePath!==join(sources.get(s.source),folder,'SKILL.md'))) continue;
     // Ambiguous names must never select a different guide by accident.
     byName.set(s.name,byName.has(s.name) ? null : {
-      skill:s.name,description:summary(s.description),folder,source:s.source
+      skill:s.name,description:summary(s.description),folder,source:s.source,
+      bins:[s.requirements?.bins,s.requirements?.anyBins].flatMap(a=>Array.isArray(a)?a:[]).filter(b=>typeof b==='string')
     });
   }
   return [...byName.values()].filter(Boolean);

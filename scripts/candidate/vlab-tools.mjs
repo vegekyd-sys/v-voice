@@ -48,7 +48,8 @@ function toolIndex(effective,catalog) {
     const mode=access(t,catalog);
     const label=hints[mode==='current'?t.id:mode];
     const description=summary([label,label && mode!=='web'?'':t.rawDescription||t.description].filter(Boolean).join(' '));
-    byName.set(t.id,byName.has(t.id) ? null : {tool:t.id,description,mode,entry:t});
+    byName.set(t.id,byName.has(t.id) ? null : {tool:t.id,description,mode,entry:t,
+      core:t.source==='core' && catalog.get(t.id)?.source==='core'});
   }
   return [...byName.values()].filter(Boolean);
 }
@@ -131,7 +132,7 @@ function projected(mode,name,output) {
   if (data) return {text:data.slice(0,3200),truncated:data.length>3200};
 }
 
-export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
+export function createLibrary({client,sessionKey,socket,enter,providers,commands,now=Date.now}) {
   const scope={agentId:'makaron',sessionKey};
   async function catalog() {
     const c=await client.request('tools.catalog',catalogOptions,{timeoutMs:8000});
@@ -155,6 +156,18 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
       }).finally(()=>{ pending=null; });
   }
   void tools().catch(()=>{});
+  // Local providers have no tools.invoke to recheck entitlement. A live
+  // effective + catalog intersection is mandatory at execution, not dial.
+  async function authority() {
+    const [e,c]=await Promise.all([effective(),catalog()]);
+    return toolIndex(e,c);
+  }
+  async function lookup(name,args,signal) {
+    const provider=providers?.get(name);
+    if (!provider || !(await authority()).some(t=>t.tool===name && t.mode==='web'))
+      throw Error('本次电话无此查询权限。');
+    return provider(validateTool(name,args),signal);
+  }
   async function run(item,args,signal) {
     const {mode,tool:name}=item;
     if (!object(args) || JSON.stringify(args).length>4096) return invalid;
@@ -167,6 +180,10 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
           args.mode && !['walking','bicycling','driving','transit'].includes(args.mode)) return invalid;
     } else if (mode==='web') {
       try { args=validateTool(name,args); } catch { return invalid; }
+      if (providers?.has(name)) {
+        const r=await lookup(name,args,signal);
+        return {ok:true,result:projected(mode,name,r.output)};
+      }
     } else if (!publicArgs(args)) return refusal;
     if (mode!==access(item.entry,await catalog())) return refusal;
     signal.throwIfAborted();
@@ -192,10 +209,23 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
     } finally { release(); }
   }
 
+  const executable=ts=>['exec','process'].every(name=>ts?.some(t=>t.tool===name && t.core));
+  function available(tools,skills) {
+    return executable(tools) && skills?.length ? commands?.list(skills) : undefined;
+  }
+  function usage(programs) {
+    return programs?.length ? {exec:{tool:'exec',args:{argv:['程序名','子命令','参数']},programs}} : {};
+  }
   async function search(query,offset,miss=false) {
     const [t,s]=await Promise.all([tools().catch(()=>null),skills().catch(()=>null)]);
     if (!t && !s) return unavailable;
-    const hits=results([...(t??[]),...(s??[])],query,offset);
+    const programs=available(t,s);
+    const rows=programs?.length ? t.map(x=>x.tool==='exec'?{...x,mode:'command',
+      description:'已授权 CLI，传 argv 数组。'+programs.map(p=>p.program+' '+p.usage.slice(0,42)).join(' ')}:x):t;
+    const hits=results([...(rows??[]),...(s??[])],query,offset);
+    const relevant=hits.matches.some(x=>x.tool==='exec')?programs:
+      available(t,s?.filter(x=>hits.matches.some(m=>m.skill===x.skill)));
+    Object.assign(hits,usage(relevant));
     // A short transcribed name can match only the middle of an unrelated
     // word. Keep those hits, but offer the same names as on a miss.
     const term=query.trim().toLowerCase();
@@ -229,7 +259,7 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
       {ok:false,error:'名称未命中，未执行。可选项见下。',matches,skillNames,similarNames} : refusal;
   }
 
-  async function execute(input,signal) {
+  async function execute(input,signal,callId,exec) {
     // Some models serialize unused optional fields. Ignore only empty
     // placeholders, never a second selector or nonempty authority field.
     if (!object(input)) return invalid;
@@ -250,10 +280,17 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
       signal.throwIfAborted();
       const reference=parts.length?parts.join('/'):undefined;
       const {links,reference:confirmed,...page}=await guidePage(socket,{...entry,reference},offset,signal);
-      return {ok:true,skill:name,...(confirmed && {reference:confirmed}),...page,
+      const programs=commands && available(await tools(),[entry]);
+      return {ok:true,skill:name,...usage(programs),...(confirmed && {reference:confirmed}),...page,
         ...(links && {readWithSkill:links.map(path=>name+'/'+path)})};
     }
     if (word(tool) && only(input,['tool','args'])) {
+      if (tool==='exec' && exec) {
+        const [live,eligible]=await Promise.all([authority(),skills()]);
+        if (!executable(live)) return refusal;
+        if (!only(input.args,['argv'])) return {ok:false,...usage(available(live,eligible)),error:'用 args.argv 数组调用已授权 CLI。'};
+        return exec(input.args,eligible,signal,callId);
+      }
       const item=(await tools()).find(x=>x.tool===tool);
       if (!item) return missing(tool);
       return item.mode?run(item,input.args??{},signal):refusal;
@@ -262,26 +299,29 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
   }
 
   return {
+    ...(providers?.size && {lookup}),
     async authorizeMedia(target) {
       if (target!==sessionKey) throw Error('创作权限不可用');
       // The private runner has no tools.invoke to enforce a late revocation.
       // Check the current session as well as the agent, outside the warm index.
-      const [r,c]=await Promise.all([effective(),catalog()]);
-      const allowed=toolIndex(r,c);
-      if (!['exec','process'].every(k=>c.get(k)?.source==='core' &&
-          allowed.some(t=>t.tool===k && t.entry.source==='core'))) throw Error('当前会话创作权限已撤回');
+      if (!executable(await authority())) throw Error('当前会话创作权限已撤回');
     },
-    openLibrary(target,audit) {
+    openLibrary(target,audit,handlers) {
       if (target!==sessionKey) throw Error('Invalid project');
+      if (commands && !handlers) return;
+      const exec=commands?.forCall(handlers);
       const invoke=async (input,signal,callId)=>{
         const start=now();
         signal.throwIfAborted();
-        const result=await execute(input,signal).catch(()=>unavailable);
+        const result=await execute(input,signal,callId,exec).catch(()=>unavailable);
         signal.throwIfAborted();
+        const program=input?.tool==='exec' && input.args?.argv?.[0];
         audit({callId,operation:input?.query?'search':input?.skill?'guide':'invoke',ok:result.ok,
+          ...(program && result.ok && {program}),...(result.status && {status:result.status}),
           ...(result.ok && {name:result.skill??input.tool,matchCount:result.matches?.length}),ms:now()-start});
         return result;
       };
+      invoke.commands=Boolean(exec);
       // Optional no-argument shortcuts, from the same warm catalog. Never
       // wait, repeat native web tools or include guide text in a new turn.
       invoke.quick=(snapshot?.list??[]).filter(t=>['current','counts'].includes(t.mode))

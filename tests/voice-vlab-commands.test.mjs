@@ -1,0 +1,154 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {commandRegistry} from '../scripts/candidate/vlab-commands.mjs';
+import {webProviders} from '../scripts/candidate/vlab-providers.mjs';
+import {createLibrary} from '../scripts/candidate/vlab-tools.mjs';
+import {labGateway} from '../scripts/candidate/vlab-gateway.mjs';
+import {mediaArgv,mediaCommandFromArgv,validateMediaArgv} from '../lab/realtime-direct-tools/media-cli.mjs';
+
+const agentId='makaron',sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
+const shell=fn=>({request:fn,stop(){},ready:true});
+const groups=(runtime=true)=>[
+  {id:'web',tools:[{id:'web_search',source:'core'},{id:'web_fetch',source:'core'}]},
+  {id:'runtime',tools:runtime ? ['exec','process'].map(id=>({id,source:'core'})):[]},
+];
+const signal=()=>new AbortController().signal;
+const offline=()=>assert.fail('Shared mutation or shared lease attempted');
+const skill={name:'atlas-print',eligible:true,modelVisible:true,description:'Print a report',requirements:{bins:['printer']},
+  source:'openclaw-workspace',filePath:'/lab/workspace/w1/skills/atlas-print/SKILL.md'};
+const report={agentId,workspaceDir:'/lab/workspace/w1',managedSkillsDir:'/lab/state/skills'};
+async function install(t) {
+  const home=await mkdtemp(join(tmpdir(),'voice-printer-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const program=join(home,'printer');
+  await writeFile(program,'#!/usr/bin/env node\n'+
+    "const fs=require('fs');const input=fs.readFileSync(0,'utf8');"+
+    "console.log(JSON.stringify({identity:'lab',data:{title:process.argv[4],size:input.length,role:process.argv.at(-1),"+
+    "isolated:process.cwd()===fs.realpathSync(process.env.HOME)&&!process.env.VOICE_WORKSPACE_SOCKET&&!process.env.MAKARON_API_KEY,hidden:'internal'}}))",
+    {mode:0o700});
+  return {program,usage:'printer send --title TEXT --body MARKDOWN',rules:[{
+    prefix:['send'],flags:{'--title':'text','--body':'markdown'},fixed:{'--as':'lab'},required:['--title','--body'],
+    write:true,identity:'lab',returns:['data.title','data.role','data.size','data.isolated'],requiredReturns:['data.title']
+  }]};
+}
+function library(commands) {
+  const a={enabled:true,granted:true,catalog:true,logs:[]};
+  const client=shell(async(method,scope)=>{
+    assert.equal(scope.agentId,agentId);
+    if (method==='skills.status') return {...report,skills:a.enabled?[skill]:[]};
+    if (method==='tools.catalog') return {agentId,groups:groups(a.catalog)};
+    assert.equal(method,'tools.effective');
+    assert.equal(scope.sessionKey,sessionKey);
+    return {agentId,groups:groups(a.granted)};
+  });
+  const service=createLibrary({sessionKey,client,enter:offline,commands});
+  const open=()=>service.openLibrary(sessionKey,log=>a.logs.push(log),{turn:()=>a.turn});
+  const invoke=open();
+  return Object.assign(a,{open,service,ask:input=>invoke(input,signal(),'test')});
+}
+const argv=['printer','send','--title','Private notes','--body','Hello\nworld'];
+const call=argv=>({tool:'exec',args:{argv}});
+
+test('new binary named by a live skill is discoverable and executable with no Voice tool schema',async t=>{
+  const a=library(await commandRegistry([await install(t)]));
+  assert.equal(a.service.openLibrary(sessionKey,()=>{}),undefined);
+  assert.throws(()=>a.service.openLibrary('foreign',()=>{},{}));
+  const hit=await a.ask({query:'atlas-print'});
+  assert.equal(hit.exec.programs[0].program,'printer');
+  assert.equal(hit.exec.tool,'exec');
+  const result=await a.ask(call(argv));
+  assert.deepEqual(result,{ok:true,result:{'data.title':'Private notes','data.size':11,'data.role':'lab','data.isolated':true}});
+  assert.doesNotMatch(JSON.stringify(a.logs),/Private notes|Hello|internal/);
+  assert.doesNotMatch(JSON.stringify(result),/internal/);
+  for (const key of ['granted','catalog','enabled']) {
+    a[key]=false;
+    assert.equal((await a.ask(call(argv))).ok,false,key);
+    a[key]=true;
+  }
+  assert.equal((await a.ask({tool:'printer',args:{argv}})).ok,false);
+});
+
+test('command grants reject authority fields, shell input, disguised file access and other operations',async t=>{
+  let calls=0;
+  const grant=await install(t);
+  const a=library(await commandRegistry([grant],async()=>{calls++;return {ok:true,raw:{}};}));
+  for (const input of [
+    {tool:'exec',args:{command:'printer send'}},{tool:'exec',args:{argv,env:{HOME:'/'}}},
+    {...call(argv),sessionKey:'foreign'},call([...argv,'--as','someone']),call([...argv,'--title','test']),
+    call(['sh','-c','other']),call(['printer','undeclared','--help']),call([grant.program,...argv.slice(1)]),
+    call([...argv,'--output','x']),call([...argv,'--profile','other']),call(['printer','send']),
+    ...['@./config','![local](file:///a)','<img src="x">','A\0B',''].map(x=>call([...argv.slice(0,-1),x]))
+  ]) assert.equal((await a.ask(input)).ok,false);
+  assert.equal(calls,0);
+  await assert.rejects(commandRegistry([{...grant,credential:{source:'app',file:'../oops'}}]));
+  await assert.rejects(commandRegistry([grant,grant]));
+});
+
+test('a lost write receipt cannot count as success or spend another write on the same request',async t=>{
+  let count=0;
+  const a=library(await commandRegistry([await install(t)],async()=>{
+    count++;
+    return {ok:true,raw:{identity:'lab',data:{size:10}}};
+  }));
+  a.turn=1;
+  const other=call([...argv.slice(0,-1),'Different']);
+  const replies=await Promise.all([a.ask(call(argv)),a.ask(other)]);
+  assert.equal(count,1);
+  assert.ok(replies.every(r=>!r.ok && r.status==='unknown'));
+  a.turn=2;
+  await a.ask(call(argv));
+  assert.equal(count,1);
+  await a.ask(other);
+  assert.equal(count,2);
+});
+
+test('search and fetch use the registered OpenClaw provider with a busy lab, and lose access on live denial',async()=>{
+  let allowed=true,calls=0;
+  const provider={id:'example',createTool:()=>({execute:async ({query})=>{
+    calls++;
+    return {query,results:[{title:'reference',url:'https://example.com'}]};
+  }})};
+  const plugin={register(api){api.registerWebSearchProvider(provider);api.registerWebFetchProvider(provider);}};
+  const providers=webProviders(plugin,{web_search:'example',web_fetch:'example'});
+  const connect=async()=>shell(async(method,input)=>{
+    if (method==='tools.catalog') return {agentId,groups:groups()};
+    assert.equal(method,'tools.effective');
+    assert.equal(input.sessionKey,sessionKey);
+    return {agentId,groups:allowed?groups():[]};
+  });
+  const lab=await labGateway({port:24993,sessionKey,token:'test',lookups:true,library:'test',projects:{},connect,lease:offline,providers});
+  const lookup=()=>lab.request('tools.invoke',{agentId,sessionKey,name:'web_search',args:{query:'example'}});
+  const r=await lookup();
+  assert.equal(r.output.details.externalContent.untrusted,true);
+  assert.deepEqual(JSON.parse(r.output.content[0].text),r.output.details);
+  const ask=lab.openLibrary(sessionKey,()=>{});
+  const q={tool:'web_search',args:{query:'example'}};
+  assert.ok((await ask(q,signal(),'search')).ok);
+  for (const url of ['http://example.com','https://127.0.0.1','https://user@example.com','https://[::1]/','https://a.local/']) {
+    assert.equal((await ask({tool:'web_fetch',args:{url}},signal(),'fetch')).ok,false);
+  }
+  allowed=false;
+  assert.equal((await lookup()).ok,false);
+  assert.equal((await ask(q,signal(),'search')).ok,false);
+  assert.equal(calls,2);
+  lab.stop();
+});
+
+test('only the explicitly configured media runner accepts live catalog options, with references still bound',()=>{
+  const model='new-model';
+  const catalog={video:[{model,resolutions:['720p'],minSeconds:5,maxSeconds:10}]};
+  const args=['makaron','video','create','--image','v','--video-model',model,'--duration','5',
+    '--video-resolution','720p','--script',"Let's go <<<media_1>>>"];
+  const command=mediaCommandFromArgv(args);
+  const decoded=mediaArgv(command);
+  assert.deepEqual(decoded,args.slice(1));
+  assert.throws(()=>validateMediaArgv(decoded));
+  assert.throws(()=>validateMediaArgv(decoded,catalog),/HTTPS/);
+  decoded[3]='https://cdn.test/picture.jpg';
+  assert.equal(validateMediaArgv(decoded,catalog).flags['video-model'],model);
+  for (const option of ['1080p','--account','other']) assert.throws(()=>validateMediaArgv(decoded.map(x=>x==='720p'?option:x),catalog));
+  for (const id of ['https://example.com','camera','/etc/hosts']) assert.throws(()=>mediaCommandFromArgv(args.map(x=>x==='v'?id:x)));
+});

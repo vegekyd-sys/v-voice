@@ -6,6 +6,8 @@ import {createMediaAccounts} from '../../lab/realtime-direct-tools/media-account
 import {createVoiceMediaCli} from '../../lab/realtime-direct-tools/media-cli.mjs';
 import {startVoicePhone} from '../../lab/gpt-live-h5/server.mjs';
 import {labGateway} from './vlab-gateway.mjs';
+import {commandRegistry} from './vlab-commands.mjs';
+import {mountedProviders} from './vlab-providers.mjs';
 import {sharedProjects} from './vlab-project.mjs';
 
 const {VOICE_LAB_NAME:name,VOICE_LAB_SESSION:sessionKey,VOICE_WORKSPACE_SOCKET:socket} = process.env;
@@ -17,7 +19,18 @@ if (!process.env.VOICE_LAB_EXPECTED_HOST || hostname()!==process.env.VOICE_LAB_E
     process.env.VOICE_ENTRIES_FILE || process.env.VOICE_FEISHU_LOGIN_FILE || process.env.VOICE_DEVICES_FILE || process.env.VOICE_CLI_SOCKET)
   throw Error('Missing isolated VLab entry');
 const projects=sharedProjects({dir:'/run/'+name+'-web/widgets',project:'projects/'+name});
-let labMedia;
+let labMedia,commands,providers,mediaBinary,catalog;
+if (process.env.VOICE_LAB_PROGRAMS==='1') {
+  const access=JSON.parse(await readFile(join(process.env.CREDENTIALS_DIRECTORY,'programs.json'),'utf8'));
+  if (access.sessionKey!==sessionKey || access.project!==name) throw Error('Incorrect lab account');
+  const binding=access.bindings.find(b=>b.rules.some(r=>r.handler==='media'));
+  if (!binding?.program.endsWith('/makaron') || binding.credential?.source!=='makaron') throw Error('Media account mismatch');
+  commands=await commandRegistry(access.bindings);
+  providers=await mountedProviders(access.web);
+  mediaBinary=binding.program;
+  catalog=await commands.catalog('makaron').catch(()=>undefined);
+  console.info('VLab provider count',providers.size,'media options',catalog?.image?.length??0,catalog?.video?.length??0);
+}
 if (process.env.VOICE_MEDIA_CLI==='1') {
   // systemd credentials can be root:root 0440 plus a per-service ACL.
   // Preserve the regular media account's private-file check. This dynamic
@@ -25,7 +38,7 @@ if (process.env.VOICE_MEDIA_CLI==='1') {
   if (process.env.RUNTIME_DIRECTORY!=='/run/'+name+'-web') throw Error('Missing private runtime directory');
   const file=join(process.env.RUNTIME_DIRECTORY,'makaron');
   await writeFile(file,await readFile(join(process.env.CREDENTIALS_DIRECTORY,'makaron')),{flag:'wx',mode:0o600});
-  labMedia=createVoiceMediaCli({accounts:createMediaAccounts(null,file)});
+  labMedia=createVoiceMediaCli({accounts:createMediaAccounts(null,file),binary:mediaBinary,catalog});
 }
 // The existing slow-start race already sends a second request. In the
 // lab, use our managed route for that second 3D draw so a stalled origin
@@ -44,4 +57,4 @@ async function* modelStandby({messages,signal}) {
   }
 }
 await startVoicePhone({modelStandby,connectCandidate:options=>labGateway({...options,sessionKey,projects,lookups:true,
-  library:'/run/'+name+'-guides/guide.sock',labMedia,leaseSocket:'/run/'+name+'-lease/lease.sock'})});
+  library:'/run/'+name+'-guides/guide.sock',labMedia,commands,providers,leaseSocket:'/run/'+name+'-lease/lease.sock'})});

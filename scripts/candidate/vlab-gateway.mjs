@@ -43,7 +43,7 @@ async function acquire(socketPath) {
   }
 }
 
-export async function labGateway({port,token,sessionKey,projects,leaseSocket,lookups=false,library,labMedia,
+export async function labGateway({port,token,sessionKey,projects,leaseSocket,lookups=false,library,labMedia,providers,commands,
   connect=connectGatewayClient,lease=()=>acquire(leaseSocket)}) {
   if (port !== 24993 || !token || !/^agent:makaron:explicit:vlab-dev-voice-d-[a-z0-9-]{1,60}$/u.test(sessionKey))
     throw Error('Expected isolated VLab Gateway');
@@ -93,9 +93,16 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
     for (const group of catalog.groups??[]) for (const {id} of group.tools??[])
       if (id==='web_search' || id==='web_fetch') reads.add(id);
   }
+  const directory=library && createLibrary({client,sessionKey,socket:library,enter,providers,commands});
   async function lookup({agentId,sessionKey:target,name,args}) {
     if (agentId!=='makaron' || target!==sessionKey || !reads.has(name)) throw Error('Lookup not allowed');
     const checked=validateTool(name,args);
+    // A stateless provider has its own credentials, no shared session
+    // mutation and no dependency on another developer's integration lease.
+    if (providers?.has(name)) {
+      try { return await directory.lookup(name,checked); }
+      catch { return {ok:false,error:{code:'LOOKUP_UNAVAILABLE',message:'本次查询未取得结果。'}}; }
+    }
     const release=await enter();
     try {
       const r=await client.request('tools.invoke',{agentId,sessionKey,name,args:checked},{timeoutMs:25000});
@@ -162,7 +169,7 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
   }
   return {
     labSession:sessionKey, openProject:projects.openProject,
-    ...(library && {...createLibrary({client,sessionKey,socket:library,enter}),labMedia}),
+    ...(library && {openLibrary:directory.openLibrary,authorizeMedia:directory.authorizeMedia,labMedia}),
     projectStatus,
     projectReceipt({voiceSessionId,callId,runId}) {
       const t=tasks.get(runId);

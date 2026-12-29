@@ -60,7 +60,7 @@ const specs={edit:['image-model','aspect','image','ref'],create:['image','title'
 // (As many as the models take: the call's image model as CALL_IMAGE_MODEL says, FAL H3 Max nine images.)
 const repeats={edit:{ref:CALL_IMAGE_MODEL.references},'video create':{image:9}};
 const https=value=>{try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password;}catch{return false;}};
-export function validateMediaArgv(argv) {
+export function validateMediaArgv(argv,catalog) {
   const verb=argv[0]==='video'?argv.slice(0,2).join(' '):argv[0];
   if(!Object.hasOwn(specs,verb))throw Error('仅支持图片生成/保存、视频生成/查询');
   // (A picture's description written as --prompt, as models often write it, is the description.)
@@ -75,11 +75,19 @@ export function validateMediaArgv(argv) {
     }else positionals.push(v);
   }
   if(positionals.length!==(['edit','video status'].includes(verb)?1:0))throw Error('创作参数不完整');
-  if(verb==='edit'&&flags['image-model']!==CALL_IMAGE_MODEL.id||verb==='video create'&&flags['video-model']!=='fal-h3-max')throw Error('必须使用本次指定的创作模型');
+  // Only an account-bound service may supply a live catalog. Existing
+  // calls and the fast creation tool retain their normal model defaults.
+  const video=verb==='video create', image=verb==='edit';
+  const model=flags[video?'video-model':'image-model'];
+  const custom=(video && model!=='fal-h3-max') || (image && model!==CALL_IMAGE_MODEL.id);
+  const option=custom && model && catalog?.[video?'video':'image']?.find(row=>row.model===model);
+  if(custom && !option)throw Error('必须使用本次指定的创作模型');
+  if(option && video && (+flags.duration<option.minSeconds || +flags.duration>option.maxSeconds))
+    throw Error('所选模型不支持这个时长，本次未提交。');
   if(flags.aspect&&!/^\d{1,2}:\d{1,2}$/u.test(flags.aspect))throw Error('无效画幅');
   // (A length it cannot make is said so, so the caller can be told what it can: "三十秒" is asked for often.)
   if(verb==='video create'&&flags.script&&!/^([5-9]|1[0-5])$/u.test(flags.duration??'5'))throw Error('本地校验未提交、未扣费：这里一条视频只能做 5 到 15 的整数秒，最长 15 秒。用户要更长的，用 delegate_to_v 交后台去拼（告诉用户要多等一会儿）；用户同意先看 15 秒的，再按 15 秒重新提交。不到 5 秒的按 5 秒做。');
-  if(verb==='video create'&&(!flags.script||!/^([5-9]|1[0-5])$/u.test(flags.duration??'5')||flags['video-resolution']&&flags['video-resolution']!=='768p'))throw Error('无效视频参数');
+  if(verb==='video create'&&(!flags.script||!/^([5-9]|1[0-5])$/u.test(flags.duration??'5')||flags['video-resolution']&&!(option?option.resolutions:['768p'])?.includes(flags['video-resolution'])))throw Error('无效视频参数');
   if(verb==='video create'){
     const images=lists.image??[],references=[...flags.script.matchAll(/<<<media_(\d+)>>>/gu)].map(m=>Number(m[1]));
     if(references.some(n=>n<1||n>images.length))throw Error('本地校验未提交、未扣费：带 --image 的脚本必须用 <<<media_1>>> 引用图片（第二张用 <<<media_2>>>，依此类推）；无图片时不写媒体标记。请修正参数后提交。');
@@ -99,6 +107,18 @@ export function validateMediaArgv(argv) {
 export const withoutUpdateNotice=text=>String(text).replace(/^\s*Update available: makaron-cli[^\n]*\n(?:\s*(?:Run|Or):[^\n]*\n)*/mu,'').replace(/^\n+/u,'');
 const videoPending=result=>!result.isError&&/\b(?:is rendering|is queued|is processing|is saving)\b/iu.test(result.content[0].text);
 const quote=value=>"'"+String(value).replaceAll("'","'\\''")+"'";
+// Reuse the normal board and its reference resolution for a CLI chosen
+// from a Skill. Only existing picture ids can be lent to this invocation.
+export function mediaCommandFromArgv(argv) {
+  if (argv[0]!=='makaron' || !(argv[1]==='edit' || argv[1]==='video' && ['create','status'].includes(argv[2])) ||
+      argv.some((s,i)=>typeof s!=='string' || /[\0\r\n]/u.test(s) ||
+        ['--image','--ref'].includes(argv[i-1]) && !/^(?:v|[ap]\d{1,5})$/u.test(s)))
+    throw Error('仅支持本电话的素材编号，未提交。');
+  const command=argv.map(s=>/^[\w.:-]+$/u.test(s)?s:quote(s)).join(' ');
+  if (JSON.stringify(mediaArgv(command))!==JSON.stringify(argv.slice(1))) throw Error('无效命令，未提交。');
+  return command;
+}
+
 const mediaUrl=(result,kind)=>{
   if(result?.isError)return null;
   for(const match of String(result?.content?.[0]?.text??'').matchAll(/https:\/\/[^\s<>"']+/gu)){
@@ -107,7 +127,7 @@ const mediaUrl=(result,kind)=>{
     }catch{}
   }return null;
 };
-export function createVoiceMediaCli({environment=process.env,accounts,binary='makaron',baseDirectory=environment.TMPDIR??os.tmpdir(),maxBytes=128*1024,timeoutMs=120000,pollIntervalMs=2000,completeMedia=true}={}) {
+export function createVoiceMediaCli({environment=process.env,accounts,binary='makaron',baseDirectory=environment.TMPDIR??os.tmpdir(),maxBytes=128*1024,timeoutMs=120000,pollIntervalMs=2000,completeMedia=true,catalog}={}) {
   if ((!accounts && !environment.MAKARON_API_KEY) || (environment.MAKARON_URL && environment.MAKARON_URL !== 'https://www.makaron.app')) return null;
   const env=Object.fromEntries(['PATH','LANG','LC_ALL'].filter(k=>environment[k]).map(k=>[k,environment[k]]));
   env.PATH=[path.dirname(process.execPath),env.PATH].filter(Boolean).join(path.delimiter);
@@ -117,7 +137,7 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
     const files=new Map(),tasks=new Map(),requests=new Map(),turnRequests=new Map(),lastPoll=new Map(),active=new Map(),latest=new Map(),savedFiles=new Map();let tail=Promise.resolve();
     const execute=async(command,signal,remainingMs=timeoutMs,onStart)=>{
       let account;
-      signal?.throwIfAborted();const argv=mediaArgv(command),{verb,flags,positionals}=validateMediaArgv(argv);
+      signal?.throwIfAborted();const argv=mediaArgv(command),{verb,flags,positionals}=validateMediaArgv(argv,catalog);
       if(verb==='create'){
         const file=path.resolve(directory,flags.image);
         if(savedFiles.has(file))return savedFiles.get(file);
@@ -184,7 +204,7 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
     // (call of 11/21: the caller's poster came back as the lesson's picture, which was being made).
     return {execute:(command,signal,{reuseExisting=false,requestToken,separate=false,photoJob=false,onStart}={})=>{
       // Serialize requests and reuse even failed/unknown submissions, never spend twice.
-      let argv,parsed;try{argv=mediaArgv(command);parsed=validateMediaArgv(argv);}catch(error){return Promise.reject(Object.assign(error,{code:'invalid_arguments',submission:'not-submitted'}));}
+      let argv,parsed;try{argv=mediaArgv(command);parsed=validateMediaArgv(argv,catalog);}catch(error){return Promise.reject(Object.assign(error,{code:'invalid_arguments',submission:'not-submitted'}));}
       const key=JSON.stringify([parsed.verb,Object.entries(parsed.flags).sort(),parsed.positionals]);
       const creation=parsed.verb==='edit'?'image':parsed.verb==='video create'?'video':null;
       const query=parsed.verb==='video status';

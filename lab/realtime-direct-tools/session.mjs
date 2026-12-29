@@ -7,7 +7,7 @@ import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
 import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,visualImages,SHORT_CALL_EXEC_ROUTE,withShortPrompt,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
 import {SELF_IMAGE,ASSET_POLICY,ASSET_CONTEXT_EMPTY,asksOnlyToFind} from '../gpt-live-h5/board-assets.mjs';
 import {mediaAccountScope} from './media-accounts.mjs';
-import {mediaArgv,cameraEdit} from './media-cli.mjs';
+import {mediaArgv,cameraEdit,mediaCommandFromArgv} from './media-cli.mjs';
 import {scriptOf,withScript} from './media-script.mjs';
 import {createMediaTurnRecovery} from './media-turn-recovery.mjs';
 import {DISCUSSION_NONE,DISCUSSION_NUDGE,OWN_ANSWER_CHARS,THINKING_ACK,THINKING_AGAIN,THINKING_NOTE,THINKING_QUIET,createDiscussionWatch,discussionContext} from './discussion.mjs';
@@ -1076,10 +1076,10 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         },1250).unref?.();
       });
     };
-    const invoke=async(name,args,callId,signal)=>{
+    const invoke=async(name,args,callId,signal,fromLibrary=false)=>{
       if(signal.aborted||!current(s))throw Error('本次任务已取消');
       const mediaCommand=name==='exec'&&/^\s*makaron(?:\s|$)/u.test(args.command??'');
-      const creation=projectMedia && mediaCommand && photoJobs.get(callId)?.trace.upper===CREATE_VISUAL_TOOL.name;
+      const creation=projectMedia && mediaCommand && (fromLibrary===true || photoJobs.get(callId)?.trace.upper===CREATE_VISUAL_TOOL.name);
       if(!allowedTools.has(name)&&!creation)throw Error('OpenClaw 未开放这个工具');
       if(name==='process'&&s.localExecutions?.has(args.sessionId))return s.localExecutions.poll(args.sessionId,{...args,signal});
       if(mediaCommand&&mediaCli?.sessionAccounts&&!s.mediaCliAvailable)throw Error('当前通话未开放前台创作，请使用已确认的会话入口');
@@ -1377,6 +1377,29 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         const reply=taskReply?Promise.resolve(taskReply({request,said,dialogue:s.dialogue?.recent()??'',...(after?{after}:{})})).catch(()=>''):null;
         void onToolCall({callId,name:'delegate_to_v',args:{question,context:followOn?followOnContext(said):HOST_HANDOFF_CONTEXT},hostStarted:followOn?'follow-on':true,...(reply?{hostReply:reply}:{})});
     }
+    async function awaitMedia(result,signal,epoch) {
+      if (result?.status!=='running' || !s.localExecutions?.has(result.sessionId)) return result;
+      const executionId=result.sessionId;
+      do {
+        result=await s.localExecutions.poll(executionId,{timeout:5000,signal});
+      } while (result?.status==='running' && current(s) && epoch===s.epoch);
+      return result;
+    }
+    // Skill-driven and fast creations share the admitted account, the
+    // request's single paid submission, its board and completion receipt.
+    const projectHandlers=projectMedia && s.mediaCliAvailable ? {
+      turn:()=>s.latestUserTurn?.receivedAt,
+      async media(argv,signal,callId) {
+        let command;
+        try {command=mediaCommandFromArgv(argv);}
+        catch {return {ok:false,status:'not-started',error:'请用本次电话的素材编号，未提交。'};}
+        const epoch=s.epoch;
+        const r=await awaitMedia(await invoke('exec',{command},callId,signal,true),signal,epoch);
+        if (r?.isError || !r?.media) return {ok:false,status:r?.status??'unknown',submission:r?.submission,
+          error:r?.accountIssue?.message??(r?.submission==='not-submitted'?'参数未通过校验，未提交。':'没有取得作品，不可重复扣费。')};
+        return {ok:true,media:r.media,presentation:r.presentation};
+      }
+    } : undefined;
     const onToolCall=async call=>{
       if(!current(s))return;
       // The call's goal (a lesson): its own tools. One that ends it puts the call back as it was.
@@ -1905,12 +1928,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
             result && !result.error && !result.isError && !controller.signal.aborted) s.webPageTurn=requestTurn;
         // A structured creation call returns the finished work. Keep the same
         // local job and its cancellation signal while the caller can still talk.
-        if (mediaCommand && call.awaitMediaResult && result?.status==='running' && s.localExecutions?.has(result.sessionId)) {
-          const executionId = result.sessionId;
-          do {
-            result = await s.localExecutions.poll(executionId,{timeout:5000,signal:controller.signal});
-          } while (result?.status==='running' && current(s) && epoch===s.epoch);
-        }
+        if (mediaCommand && call.awaitMediaResult) result=await awaitMedia(result,controller.signal,epoch);
         if(call.name==='delegate_to_v'&&current(s)&&s.epoch===epoch){
           s.resultPending=call.callId;
           s.progress=null;
@@ -2056,7 +2074,10 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       if(execTool)voiceTools[voiceTools.indexOf(execTool)]=withExecutionLines({...execTool,description:execTool.description+' '+(visualCapable&&voiceTools.some(tool=>tool.name==='process')?SHORT_CALL_EXEC_ROUTE:'')+MEDIA_CLI_START_NOTICE});
     }
     s.visualTool=s.mediaCliAvailable&&visualCapable&&(projectMedia||voiceTools.some(tool=>tool.name==='exec')&&voiceTools.some(tool=>tool.name==='process'));
-    if(s.visualTool)voiceTools.push(traitsOf(s).shortToolCalls?withShortPrompt(CREATE_VISUAL_TOOL):CREATE_VISUAL_TOOL);
+    if(s.visualTool){
+      const visual=traitsOf(s).shortToolCalls?withShortPrompt(CREATE_VISUAL_TOOL):CREATE_VISUAL_TOOL;
+      voiceTools.push(projectMedia?{...visual,description:'电话默认快速创作，不选择模型。'+visual.description}:visual);
+    }
     // The call's current picture, for the tools this call already has (live-frame.mjs): creation runs on the call's own media runner.
     s.frameUse=liveFrameUse({traits:traitsOf(s),unidentified:s.unidentified,publicVoice:s.publicVoice,lend:Boolean(frameLender),visualTool:s.visualTool,delegate:voiceTools.some(tool=>tool.name==='delegate_to_v')});
     if(s.frameUse)for(const [i,tool] of voiceTools.entries())voiceTools[i]=tool.name===CREATE_VISUAL_TOOL.name?(s.frameUse.create?withLiveFrameImages(tool):tool):s.frameUse.delegate?withCameraFrame(tool):tool;
@@ -2251,7 +2272,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           s.client.send(JSON.stringify({...event,voiceSessionId:s.id}));
         });
         voiceOptions.workspace=voiceWorkspace(s.workspaceSocket,'/workspace',s.appDisplay,s.gateway.openProject?.(s.id),
-          s.gateway.openLibrary?.(s.sessionKey,info=>audit({type:'tool.library',voiceSessionId:s.id,...info})));
+          s.gateway.openLibrary?.(s.sessionKey,info=>audit({type:'tool.library',voiceSessionId:s.id,...info}),projectHandlers));
         s.focusDocument=voiceOptions.workspace.focusDocument;
       }
       if(!apiKeys.seedrealtime||!s.frameUse)return new UltraVoiceBridge(owned,voiceOptions);

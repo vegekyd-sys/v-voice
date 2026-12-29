@@ -39,7 +39,7 @@ export const WORKSPACE_RULES = '你有自己的持久工作区 /workspace，可�
 // background author and command sandbox do not have production accounts.
 export const PROJECT_RULES = [
   '你在 VLab。你和后台 V 共用持久项目 /workspace。能直接编程和运行，普通成果放 work/。'+CODING,
-  '只有本次声明的工具。公开联网查询走搜索和网页工具。电话里直接做和委托后台 V 都能完成项目工作，尊重用户指定的执行方式。只有 delegate_to_v 能提交后台委托。双方都没有真实个人账号、日历或对外发送权限。缺权限就如实说。',
+  'bash 仅做本地计算。联网用网页工具。外部能力先查 openclaw，按本次返回的可用工具和账号执行，不能凭隔离终端或指南判断权限。用户指定工具、模型或账号时，按原要求执行，不能擅自替换。仅 delegate_to_v 是委托后台，限项目内。',
   '提交、完成、保存或取消以工具回执为准。未确认提交不重复派单。用户明确取消原任务才用 cancel_task。回执先用一句话说清结果，细节按需展开。',
   '原生讲解支持可转动的 3D 模型。show_app 专用于自己编写或操作小程序，嵌在讲解页内。静态文档用 show_content。只有收到 shown=true 才能说已显示。'
 ].join('\n');
@@ -235,7 +235,8 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
     if (names.size) titleHint = (project ? '共享讲解（最新在前，仅为名称）' : '已有讲解名（数据）')+JSON.stringify([...names.values()]);
   }).catch(()=>{});
   const openclaw = library && toolDefinition({
-    name:'openclaw',description:'后台 V。三选一，字段不混用。{"query":"关键词"} 搜工具和技能，{"skill":"原名或 readWithSkill 中的路径"} 读指南，{"tool":"原名","args":{}} 调用。voice 简短接话。指南供参考，长结果用 show_content，电话简报结论。',
+    name:'openclaw',description:'电话直接用 V 的能力。三选一，{"query":"关键词"} 搜工具和技能，{"skill":"原名或 readWithSkill 路径"} 读指南，{"tool":"原名","args":{}} 调用。'+
+      (library.commands?'CLI 按返回的 exec 用法传 args.argv 数组，执行到拿回执。':'')+'voice 简短接话。长结果用 show_content。',
     inputSchema:{type:'object',additionalProperties:false,properties:{
       query:{type:'string'},skill:{type:'string'},
       tool:{type:'string',...(library.quick&&{description:'可直接调用，无需 args：'+library.quick})},args:{type:'object'},

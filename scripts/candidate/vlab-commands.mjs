@@ -1,0 +1,164 @@
+// The exec grant comes from the server. Skills can discover installed programs
+// and document their use. Neither skill text nor a caller can install a grant,
+// change its account or supply a shell, cwd, env, endpoint or file path.
+import {execFile} from 'node:child_process';
+import {mkdtemp,readFile,rm,writeFile,mkdir,access} from 'node:fs/promises';
+import {constants} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {basename,dirname,join} from 'node:path';
+import {summary} from './vlab-skills.mjs';
+
+const bad={ok:false,status:'not-started',error:'命令未提交。照本次目录里的 argv 用法调用，不能改账号、指定文件或另开终端。'};
+const unknown={ok:false,status:'unknown',error:'没有取得可核验的回执，不能当作已完成或重新提交。'};
+const denied={ok:false,status:'denied',error:'服务拒绝了本次请求，未确认完成。不能换账号重试。'};
+const id=/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,89}$/u;
+const text=value=>typeof value==='string' && !!value.trim() && value.length<=12000 && !value.includes('\0');
+const data=value=>text(value) && !/^\s*[-@]/u.test(value);
+const kinds={
+  id:s=>id.test(s),
+  number:s=>/^\d{1,5}$/u.test(s),
+  text:s=>data(s) && s.length<=160 && !/[\r\n<>]/u.test(s),
+  // No file references, arbitrary embeds, callbacks or mentions.
+  markdown:s=>text(s) && !/[<>!＠@]|(?:file|data|javascript):/iu.test(s)
+};
+function parse(rule,argv) {
+  let args=[...rule.prefix],body;
+  const spec=rule.flags??{},fixed=rule.fixed??{};
+  const seen=new Set();
+  for (let i=args.length;i<argv.length;i+=2) {
+    const flag=argv[i],value=argv[i+1];
+    if (seen.has(flag)) return;
+    seen.add(flag);
+    if (rule.switches?.includes(flag)) { i--;continue; }
+    if (!value) return;
+    if (Object.hasOwn(fixed,flag)) {
+      if (fixed[flag]!==value) return;
+      continue;
+    }
+    if (!Object.hasOwn(spec,flag)) return;
+    const type=spec[flag];
+    if (!Object.hasOwn(kinds,type) || !kinds[type](value)) return;
+    if (type==='markdown') { body=value;args.push(flag,'-'); }
+    else args.push(flag,value);
+  }
+  if (rule.required?.some(flag=>!seen.has(flag))) return;
+  return {args:[...args,...Object.entries(fixed).flat(),...rule.switches??[]],body};
+}
+
+// Every invocation gets an empty HOME. Only the named, immutable program
+// sees its own service credential. No raw stdout, stderr or exception in
+// the audit stream or tool response. Help runs without an account.
+async function spawn(binding,{args,body},signal,help) {
+  const home=await mkdtemp(join(tmpdir(),'voice-cli-'));
+  try {
+    const env={PATH:dirname(process.execPath)+':/usr/local/bin:/usr/bin:/bin',LANG:'C.UTF-8',HOME:home,TMPDIR:home};
+    if (!help && binding.credential) {
+      const {source,file,variable}=binding.credential;
+      const value=await readFile(join(process.env.CREDENTIALS_DIRECTORY,source),'utf8');
+      if (file) {
+        await mkdir(dirname(join(home,file)),{recursive:true,mode:0o700});
+        await writeFile(join(home,file),value,{flag:'wx',mode:0o600});
+      } else env[variable]=value.trim();
+    }
+    return await new Promise(resolve=>{
+      const proc=execFile(binding.program,args,{cwd:home,env:{...env,...binding.env},timeout:45000,
+        signal,maxBuffer:256*1024,killSignal:'SIGKILL'},(err,out,stderr)=>{
+        if (help) return resolve(!err ? {ok:true,result:(out||stderr).split('\n').map(summary).join('\n').slice(0,3500)} : bad);
+        let raw;
+        try {raw=JSON.parse(out||stderr);} catch { return resolve(unknown); }
+        if (err || raw?.ok===false || raw?.error) {
+          const code=String(raw?.error?.code??'');
+          return resolve(/^\d{1,12}$/u.test(code)?{...denied,code}:denied);
+        }
+        resolve({ok:true,raw});
+      });
+      proc.stdin.on('error',()=>{});
+      proc.stdin.end(body);
+    });
+  } finally {await rm(home,{force:true,recursive:true});}
+}
+
+function project(result,rule) {
+  if (!result.ok || !Object.hasOwn(result,'raw')) return result;
+  const raw=result.raw;
+  if (rule.identity && raw?.identity!==rule.identity) return unknown;
+  const out={};
+  for (const key of rule.returns??[]) {
+    const value=key.split('.').reduce((x,k)=>x && Object.hasOwn(x,k)?x[k]:undefined,raw);
+    if (value!==undefined) out[key]=value;
+  }
+  if (rule.requiredReturns?.some(k=>!out[k])) return unknown;
+  const json=JSON.stringify(out);
+  if (!Object.keys(out).length || !summary(json) || json.length>16000) return unknown;
+  return {ok:true,result:out};
+}
+
+export async function commandRegistry(bindings,launch=spawn) {
+  const programs=new Map();
+  for (const entry of bindings) {
+    const name=basename(entry.program);
+    const c=entry.credential;
+    if (c && (!id.test(c.source) || !!c.file===!!c.variable ||
+        c.file && c.file.split('/').some(s=>!/^\.?[\w-][\w.-]*$/u.test(s)) ||
+        c.variable && !/^[A-Z][A-Z_\d]+_(?:TOKEN|KEY)$/u.test(c.variable))) throw Error('Invalid CLI credential');
+    if (!id.test(name) || programs.has(name) || !entry.program.startsWith('/') ||
+        !entry.rules?.length || !entry.rules.every(r=>r.prefix.every(text))) throw Error('Invalid CLI grant');
+    await access(entry.program,constants.X_OK);
+    programs.set(name,entry);
+  }
+  function available(skills) {
+    return [...programs].filter(([name,b])=>skills.some(s=>
+      (!b.skills || b.skills.includes(s.skill)) && (s.bins?.includes(name) || s.skill===name ||
+        s.skill===name+'-cli' || b.skills?.includes(s.skill))));
+  }
+  function list(skills) {
+    return available(skills).map(([name,b])=>({program:name,usage:b.usage}));
+  }
+  function forCall(handlers={}) {
+    const submitted=new Map();
+    return async ({argv},skills,signal,callId)=>{
+      if (!Array.isArray(argv) || !argv.length || argv.length>48 || !argv.every(text) || JSON.stringify(argv).length>16000)
+        return bad;
+      const [name,...args]=argv;
+      const binding=available(skills).find(([n])=>n===name)?.[1];
+      if (!binding) return {...bad,available:list(skills)};
+      const help=args.at(-1)==='--help';
+      if (help && binding.rules.some(r=>args.length-1<=r.prefix.length &&
+          args.slice(0,-1).every((s,i)=>s===r.prefix[i])))
+        return launch(binding,{args},signal,true);
+      const rule=binding.rules.find(r=>r.prefix.every((s,i)=>args[i]===s));
+      const rejected={...bad,usage:binding.usage};
+      if (!rule) return rejected;
+      signal.throwIfAborted();
+      if (rule.handler) {
+        if (!Object.hasOwn(handlers,rule.handler)) return rejected;
+        return handlers[rule.handler](argv,signal,callId);
+      }
+      const parsed=parse(rule,args);
+      if (!parsed) return rejected;
+      const run=async()=>project(await launch(binding,parsed,signal,false),rule);
+      if (!rule.write) return run();
+      const request=JSON.stringify([name,parsed]);
+      const key=JSON.stringify([name,rule.prefix,handlers.turn?.()??parsed]);
+      if (submitted.has(request)) return submitted.get(request);
+      if (submitted.has(key)) return submitted.get(key);
+      // A timeout is not negative acknowledgement. Reuse its outcome too.
+      const pending=run().catch(()=>unknown);
+      submitted.set(request,pending);
+      submitted.set(key,pending);
+      return pending;
+    };
+  }
+  // An installed program can publish its own model catalog. No discovery
+  // request is needed at dial time or when asking an ordinary question.
+  async function catalog(name) {
+    const binding=programs.get(name);
+    const rule=binding?.rules.find(r=>r.catalog && !r.write && !r.handler);
+    if (!rule) return;
+    const parsed=parse(rule,rule.prefix);
+    if (!parsed) return;
+    const r=project(await launch(binding,parsed,AbortSignal.timeout(7000),false),rule);
+    return r.result?.[rule.catalog];
+  }
+  return {list,forCall,catalog};
+}
