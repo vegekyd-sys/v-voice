@@ -713,3 +713,13 @@ test('Ultra clause flow admits only bounded timings, counts and codec, never aud
  assert.equal(rows[6].maxBodyGapMs,undefined);
  assert.equal(rows[6].maxJsonlSpanMs,undefined);
 });
+
+test('on-demand catalog records only operation and approved identifier, no queries or results',async t=>{
+ const f=await fixture(t);f.created();
+ for(const [operation,ok,name] of [['search',true,'SECRET'],['guide',true,'project-skill'],['invoke',false,'SECRET']])
+   assert(f.log.audit({type:'tool.library',voiceSessionId:'v1',callId:'demo',operation,ok,name,ms:36,query:'SECRET',args:{key:'SECRET'},result:'SECRET'}));
+ await f.log.close();
+ const rows=(await f.rows()).filter(row=>row.type==='tool.library');
+ assert.deepEqual(rows.map(r=>r.name),[undefined,'project-skill',undefined]);
+ assert(!JSON.stringify(rows).includes('SECRET'));
+});

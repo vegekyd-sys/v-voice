@@ -336,6 +336,14 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     if(event.type==='call.proactive')return enqueue({...owner,type:event.type,on:event.on===true});
     // The call's camera picture lent to a tool (live-frame.mjs): which use, how old the frame was. Never the picture or its address.
     if(event.type==='call.live-frame'&&['create','delegate','lesson'].includes(event.use)&&Number.isFinite(event.ageMs))return enqueue({...owner,type:event.type,use:event.use,ageMs:Math.max(0,Math.round(event.ageMs)),still:event.still===true,sharp:event.sharp===true,...(Number.isInteger(event.bytes)?{bytes:event.bytes}:{})});
+    // VLab catalog diagnostics never contain search text, guide text,
+    // gateway arguments, caller-selected paths or raw results.
+    if(event.type==='tool.library' && ['search','guide','invoke'].includes(event.operation) && typeof event.callId==='string'){
+      return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),operation:event.operation,ok:event.ok===true,
+        ...(Number.isFinite(event.ms)&&{ms:Math.max(0,Math.round(event.ms))}),
+        ...(event.operation==='search'&&Number.isSafeInteger(event.matchCount)&&{matchCount:event.matchCount}),
+        ...(event.operation!=='search'&&event.ok===true&&typeof event.name==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,78}$/u.test(event.name)&&{name:event.name})});
+    }
     // (Refused before submitting: the material check found the thing named missing, or the board found a reference wrong.)
     if(event.type==='tool.media-cli'&&['attempt','spawned','superseded'].includes(event.phase)&&typeof event.callId==='string')
       return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase,trace:mediaTrace(event.trace)});

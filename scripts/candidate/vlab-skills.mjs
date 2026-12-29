@@ -30,7 +30,8 @@ export function skillIndex(report) {
     if (!s.modelVisible || !s.eligible || s.disabled || s.blockedByAllowlist || s.blockedByAgentFilter ||
         !namePattern.test(s.name) || typeof s.filePath!=='string' || !sources.has(s.source)) continue;
     const folder=basename(dirname(s.filePath));
-    if (!namePattern.test(folder) || s.filePath!==join(sources.get(s.source),folder,'SKILL.md')) continue;
+    const managed=s.source==='openclaw-managed' && s.filePath===join(root,'.agents/skills',folder,'SKILL.md');
+    if (!namePattern.test(folder) || (!managed && s.filePath!==join(sources.get(s.source),folder,'SKILL.md'))) continue;
     // Ambiguous names must never select a different guide by accident.
     byName.set(s.name,byName.has(s.name) ? null : {
       skill:s.name,description:summary(s.description),folder,source:s.source

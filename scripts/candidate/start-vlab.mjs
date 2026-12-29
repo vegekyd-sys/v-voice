@@ -1,6 +1,7 @@
 // Invoke only for the independent VLab service. Not part of the production package.
 import {hostname} from 'node:os';
 import {join} from 'node:path';
+import {readFile,writeFile} from 'node:fs/promises';
 import {createMediaAccounts} from '../../lab/realtime-direct-tools/media-accounts.mjs';
 import {createVoiceMediaCli} from '../../lab/realtime-direct-tools/media-cli.mjs';
 import {startVoicePhone} from '../../lab/gpt-live-h5/server.mjs';
@@ -16,8 +17,15 @@ if (!process.env.VOICE_LAB_EXPECTED_HOST || hostname()!==process.env.VOICE_LAB_E
     process.env.VOICE_ENTRIES_FILE || process.env.VOICE_FEISHU_LOGIN_FILE || process.env.VOICE_DEVICES_FILE || process.env.VOICE_CLI_SOCKET)
   throw Error('Missing isolated VLab entry');
 const projects=sharedProjects({dir:'/run/'+name+'-web/widgets',project:'projects/'+name});
-const labMedia=process.env.VOICE_MEDIA_CLI==='1'?createVoiceMediaCli({
-  accounts:createMediaAccounts(null,join(process.env.CREDENTIALS_DIRECTORY,'makaron'))
-}):null;
+let labMedia;
+if (process.env.VOICE_MEDIA_CLI==='1') {
+  // systemd credentials can be root:root 0440 plus a per-service ACL.
+  // Preserve the regular media account's private-file check. This dynamic
+  // user's runtime directory is removed with the service, outside /workspace.
+  if (process.env.RUNTIME_DIRECTORY!=='/run/'+name+'-web') throw Error('Missing private runtime directory');
+  const file=join(process.env.RUNTIME_DIRECTORY,'makaron');
+  await writeFile(file,await readFile(join(process.env.CREDENTIALS_DIRECTORY,'makaron')),{flag:'wx',mode:0o600});
+  labMedia=createVoiceMediaCli({accounts:createMediaAccounts(null,file)});
+}
 await startVoicePhone({connectCandidate:options=>labGateway({...options,sessionKey,projects,lookups:true,
   library:'/run/'+name+'-guides/guide.sock',labMedia,leaseSocket:'/run/'+name+'-lease/lease.sock'})});
