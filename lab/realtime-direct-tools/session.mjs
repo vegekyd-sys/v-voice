@@ -1198,7 +1198,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           };
           const work=mediaRunner().then(runner=>{
             if(cameraLink&&portrait&&(portrait.epoch!==(s.photoEpoch??0)||(portrait.source.albumId&&!s.videoAlbum.get(portrait.source.albumId))))throw Error(LIVE_FRAME_MISSING);
-            return runner.execute(command,executionSignal,{reuseExisting:statusOnly,requestToken,photoJob:Boolean(portrait),onStart});
+            return runner.execute(command,executionSignal,{reuseExisting:statusOnly,requestToken,photoJob:Boolean(portrait),onStart,fromLibrary:fromLibrary===true});
           });
           if(shelved.id)work.catch(error=>void assets.finish(s.id,shelved.id,{isError:true,why:String(error?.message??error)}));
           const cleanup=work.then(()=>{},()=>{});

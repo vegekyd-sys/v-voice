@@ -80,19 +80,21 @@ export function validateMediaArgv(argv,catalog,reference=https) {
   const video=verb==='video create', image=verb==='edit';
   const model=flags[video?'video-model':'image-model'];
   const custom=(video && model!=='fal-h3-max') || (image && model!==CALL_IMAGE_MODEL.id);
-  const option=custom && model && catalog?.[video?'video':'image']?.find(row=>row.model===model);
+  const option=(video || image) && model && catalog?.[video?'video':'image']?.find(row=>row.model===model);
   if(custom && !option)throw Error(catalog?'模型不在当前账户目录。查目录核对准确标识，未提交。':'必须使用本次指定的创作模型');
   if(option && video){
     const seconds=Number(flags.duration??5),quality=flags['video-resolution'];
-    if(seconds<option.minSeconds || seconds>option.maxSeconds)
+    if(!Number.isSafeInteger(option.minSeconds) || !Number.isSafeInteger(option.maxSeconds) || option.minSeconds<1 ||
+        !Array.isArray(option.resolutions)) throw Error('当前选项缺少完整的规格，未提交。');
+    if(!/^[1-9]\d{0,3}$/u.test(flags.duration??'5') || seconds<option.minSeconds || seconds>option.maxSeconds)
       throw Error('当前模型支持 '+option.minSeconds+' 到 '+option.maxSeconds+' 秒，未提交。');
     if(quality && !option.resolutions?.includes(quality))
       throw Error('当前模型可用的 --video-resolution 为 '+(option.resolutions??[]).join('、')+'，未提交。');
   }
   if(flags.aspect&&!/^\d{1,2}:\d{1,2}$/u.test(flags.aspect))throw Error('无效画幅');
   // (A length it cannot make is said so, so the caller can be told what it can: "三十秒" is asked for often.)
-  if(verb==='video create'&&flags.script&&!/^([5-9]|1[0-5])$/u.test(flags.duration??'5'))throw Error('本地校验未提交、未扣费：这里一条视频只能做 5 到 15 的整数秒，最长 15 秒。用户要更长的，用 delegate_to_v 交后台去拼（告诉用户要多等一会儿）；用户同意先看 15 秒的，再按 15 秒重新提交。不到 5 秒的按 5 秒做。');
-  if(verb==='video create'&&(!flags.script||!/^([5-9]|1[0-5])$/u.test(flags.duration??'5')||flags['video-resolution']&&!(option?option.resolutions:['768p'])?.includes(flags['video-resolution'])))throw Error('无效视频参数');
+  if(video&&!option&&flags.script&&!/^([5-9]|1[0-5])$/u.test(flags.duration??'5'))throw Error('本地校验未提交、未扣费：这里一条视频只能做 5 到 15 的整数秒，最长 15 秒。用户要更长的，用 delegate_to_v 交后台去拼（告诉用户要多等一会儿）；用户同意先看 15 秒的，再按 15 秒重新提交。不到 5 秒的按 5 秒做。');
+  if(video&&(!flags.script||!option&&flags['video-resolution']&&flags['video-resolution']!=='768p'))throw Error('无效视频参数');
   if(verb==='video create'){
     const images=lists.image??[],references=[...flags.script.matchAll(/<<<media_(\d+)>>>/gu)].map(m=>Number(m[1]));
     if(references.some(n=>n<1||n>images.length))throw Error('本地校验未提交、未扣费：带 --image 的脚本必须用 <<<media_1>>> 引用图片（第二张用 <<<media_2>>>，依此类推）；无图片时不写媒体标记。请修正参数后提交。');
@@ -136,7 +138,7 @@ const mediaUrl=(result,kind)=>{
     }catch{}
   }return null;
 };
-export function createVoiceMediaCli({environment=process.env,accounts,binary='makaron',baseDirectory=environment.TMPDIR??os.tmpdir(),maxBytes=128*1024,timeoutMs=120000,pollIntervalMs=2000,completeMedia=true,catalog}={}) {
+export function createVoiceMediaCli({environment=process.env,accounts,binary='makaron',baseDirectory=environment.TMPDIR??os.tmpdir(),maxBytes=128*1024,timeoutMs=120000,pollIntervalMs=2000,completeMedia=true,catalog,cliVideoTimeoutMs=timeoutMs}={}) {
   if ((!accounts && !environment.MAKARON_API_KEY) || (environment.MAKARON_URL && environment.MAKARON_URL !== 'https://www.makaron.app')) return null;
   const env=Object.fromEntries(['PATH','LANG','LC_ALL'].filter(k=>environment[k]).map(k=>[k,environment[k]]));
   env.PATH=[path.dirname(process.execPath),env.PATH].filter(Boolean).join(path.delimiter);
@@ -145,7 +147,7 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
     if (accounts && !scope) throw Error('通话没有已确认的 Makaron 会话绑定');
     const directory=await fs.realpath(await fs.mkdtemp(path.join(baseDirectory,'voice-media-')));await fs.chmod(directory,0o700);
     const files=new Map(),tasks=new Map(),requests=new Map(),turnRequests=new Map(),lastPoll=new Map(),active=new Map(),latest=new Map(),savedFiles=new Map();let tail=Promise.resolve();
-    const execute=async(command,signal,remainingMs=timeoutMs,onStart)=>{
+    const execute=async(command,signal,remainingMs=timeoutMs,onStart,wait=false)=>{
       let account;
       signal?.throwIfAborted();const argv=mediaArgv(command),{verb,flags,positionals}=validateMediaArgv(argv,catalog);
       if(verb==='create'){
@@ -157,7 +159,12 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
       }
       if(verb==='video status'&&!tasks.has(positionals[0]))throw Error('只能查询本通话提交的任务');
       if(verb==='video status'){const remaining=pollIntervalMs-(Date.now()-(lastPoll.get(positionals[0])??0));if(remaining>0)await delay(remaining,undefined,{signal});lastPoll.set(positionals[0],Date.now());}
-      if (verb==='video status') account=tasks.get(positionals[0]);
+      if (verb==='video status') {
+        account=tasks.get(positionals[0]);
+        // Only the server may request the CLI's own completion protocol.
+        // It holds the task id and account from this call's original receipt.
+        if(wait) argv.push('--wait');
+      }
       if (!account) {
         account=accounts ? await accounts.resolve(scope,chat=>register(chat,signal)) : {key:environment.MAKARON_API_KEY};
         await authorize?.();
@@ -212,7 +219,7 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
     // `separate`: not the caller's own request (a picture a lesson asked for). It waits its turn like any
     // other, but neither answers nor is answered by a request of the caller's for the same kind of thing
     // (call of 11/21: the caller's poster came back as the lesson's picture, which was being made).
-    return {execute:(command,signal,{reuseExisting=false,requestToken,separate=false,photoJob=false,onStart}={})=>{
+    return {execute:(command,signal,{reuseExisting=false,requestToken,separate=false,photoJob=false,onStart,fromLibrary=false}={})=>{
       // Serialize requests and reuse even failed/unknown submissions, never spend twice.
       let argv,parsed;try{argv=mediaArgv(command);parsed=validateMediaArgv(argv,catalog);}catch(error){return Promise.reject(Object.assign(error,{code:'invalid_arguments',submission:'not-submitted'}));}
       const key=JSON.stringify([parsed.verb,Object.entries(parsed.flags).sort(),parsed.positionals]);
@@ -229,8 +236,9 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
       }
       if(!query&&requests.has(key))return requests.get(key);
       const pending=tail.then(async()=>{
-        const deadline=Date.now()+timeoutMs;
-        let result=await execute(command,signal,timeoutMs,onStart);
+        const wait=Boolean(catalog && fromLibrary && (creation==='video' || query));
+        const deadline=Date.now()+(wait?cliVideoTimeoutMs:timeoutMs);
+        let result=await execute(command,signal,query && wait?cliVideoTimeoutMs:timeoutMs,onStart,wait);
         // How long each step took, for the call's log: making the picture (the generator, and its bytes
         // coming back to V) and storing it so it has an address the phone can fetch.
         const timings=creation==='image'?{generateMs:result.details?.ms,confirmed:result.isError?undefined:receiptModel(result.content?.[0]?.text)}:null;
@@ -251,15 +259,15 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
           taskId=result.content[0].text.match(/Task ID:\s*([\w:-]+)/u)?.[1]??null;
           if(taskId&&!mediaUrl(result,'video')){
             queryCommand=`makaron video status ${quote(taskId)}`;
-            result=await execute(queryCommand,signal,Math.max(1,deadline-Date.now()));
+            result=await execute(queryCommand,signal,Math.max(1,deadline-Date.now()),undefined,wait);
           }
         }
         // A realtime model can end its turn after hearing "rendering". Keep
         // this one read-only CLI query open until the original task resolves.
-        while(taskId&&videoPending(result)&&Date.now()+pollIntervalMs<deadline){
+        while(!wait&&taskId&&videoPending(result)&&Date.now()+pollIntervalMs<deadline){
           result=await execute(queryCommand,signal,Math.max(1,deadline-Date.now()-pollIntervalMs));
         }
-        if(taskId&&videoPending(result)){
+        if(!wait&&taskId&&videoPending(result)){
           result={...result,details:{...result.details,status:'pending'},content:[{type:'text',text:result.content[0].text+'\nTask ID: '+taskId+'\n本次等待已结束，原视频仍未完成；保留任务ID，不重新提交生成。'}]};
         }
         const kind=creation??(query?'video':parsed.verb==='create'?'image':null),url=kind&&mediaUrl(result,kind);

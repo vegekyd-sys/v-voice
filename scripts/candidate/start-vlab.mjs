@@ -1,7 +1,8 @@
 // Invoke only for the independent VLab service. Not part of the production package.
 import {hostname} from 'node:os';
 import {join} from 'node:path';
-import {readFile,readdir,writeFile} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
+import {accessSync,constants,realpathSync} from 'node:fs';
 import {createMediaAccounts} from '../../lab/realtime-direct-tools/media-accounts.mjs';
 import {createVoiceMediaCli} from '../../lab/realtime-direct-tools/media-cli.mjs';
 import {startVoicePhone} from '../../lab/gpt-live-h5/server.mjs';
@@ -27,8 +28,15 @@ if (process.env.VOICE_LAB_PROGRAMS==='1') {
   if (!binding?.program.endsWith('/makaron') || binding.credential?.source!=='makaron') throw Error('Media account mismatch');
   // The workspace unit mounts /usr/bin read-only, plus its own Node.
   // Its shell cannot see service credentials or /usr/local/bin.
-  const bins=new Set(['node',...(await readdir('/usr/bin',{withFileTypes:true}))
-    .filter(f=>f.isFile()).map(f=>f.name)]);
+  const bins={has(name){
+    if (name==='node') return true;
+    try {
+      const path=realpathSync('/usr/bin/'+name);
+      if (!path.startsWith('/usr/bin/')) return false;
+      accessSync(path,constants.X_OK);
+      return true;
+    } catch { return false; }
+  }};
   commands=await commandRegistry(access.bindings,undefined,bins);
   providers=await mountedProviders(access.web);
   mediaBinary=binding.program;
@@ -42,7 +50,7 @@ if (process.env.VOICE_MEDIA_CLI==='1') {
   if (process.env.RUNTIME_DIRECTORY!=='/run/'+name+'-web') throw Error('Missing private runtime directory');
   const file=join(process.env.RUNTIME_DIRECTORY,'makaron');
   await writeFile(file,await readFile(join(process.env.CREDENTIALS_DIRECTORY,'makaron')),{flag:'wx',mode:0o600});
-  labMedia=createVoiceMediaCli({accounts:createMediaAccounts(null,file),binary:mediaBinary,catalog});
+  labMedia=createVoiceMediaCli({accounts:createMediaAccounts(null,file),binary:mediaBinary,catalog,cliVideoTimeoutMs:635000});
 }
 // The existing slow-start race already sends a second request. In the
 // lab, use our managed route for that second 3D draw so a stalled origin

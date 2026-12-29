@@ -706,6 +706,21 @@ test('regular web pages carry the subject as caption, even when the board reques
     const picture=await finder.find(query,{completePrefetch:true,subject,
       search:async term=>{calls.push(term);return {results:[{url:'https://birds.example/page'}]};}});
     assert.equal(Boolean(picture),expected,query);
-    assert.deepEqual(calls,[expected?subject:query]);
+    assert.deepEqual(calls,[subject==='候鸟展馆'?query.slice(0,query.lastIndexOf(' ')):query]);
+  }
+});
+
+test('a reference page must match the board subject in its title before using a shorter image caption',async()=>{
+  for(const title of ['云雀','其他鸟类']){
+    const asked=[];
+    const finder=createPhotoFinder({lookup,languages:[],fetchImpl:async url=>{
+      if(url==='https://www.britannica.com/lark')return html('<title>'+title+'</title><img alt="云雀" src="/lark.jpg">');
+      if(url.endsWith('lark.jpg'))return image(distinct());
+      throw Error('Unexpected');
+    }});
+    const r=await finder.find('云雀 鸣禽 照片',{subject:'云雀',completePrefetch:true,
+      search:async q=>{asked.push(q);return {results:[{url:'https://www.britannica.com/lark'}]};}});
+    assert.equal(Boolean(r),title==='云雀');
+    assert.deepEqual(asked,['云雀 鸣禽']);
   }
 });

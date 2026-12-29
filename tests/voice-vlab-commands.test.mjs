@@ -227,3 +227,12 @@ test('a newly discovered local dependency runs only through the isolated termina
   a.enabled=false;
   assert.equal((await a.ask({query:'printer'})).bash,undefined);
 });
+
+test('a valid option uses the catalog limits, including a duration outside the fast preset',()=>{
+  const argv=['video','create','--script','draft','--video-model','new-provider','--duration','3'];
+  const row={model:'new-provider',minSeconds:3,maxSeconds:20,resolutions:['720p']};
+  for (const seconds of ['3','20']) assert.equal(validateMediaArgv([...argv.slice(0,-1),seconds],{video:[row]}).flags.duration,seconds);
+  for (const seconds of ['2','21','3.5','NaN','1e1']) assert.throws(()=>validateMediaArgv([...argv.slice(0,-1),seconds],{video:[row]}));
+  assert.throws(()=>validateMediaArgv(argv,{video:[{model:row.model}]}));
+  assert.throws(()=>validateMediaArgv(argv.map(x=>x===row.model?'fal-h3-max':x)));
+});

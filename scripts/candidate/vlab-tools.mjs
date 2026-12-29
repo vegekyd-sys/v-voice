@@ -229,11 +229,14 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
       description:'已授权 CLI，传 argv 数组。'+programs.map(p=>p.program+' '+p.usage.slice(0,42)).join(' ')}:x):t;
     const hits=results([...(rows??[]),...(s??[])],query,offset);
     const related=executable(t) && s?.filter(x=>hits.matches.some(m=>m.skill===x.skill));
-    const relevant=hits.matches.some(x=>x.tool==='exec')?programs:available(t,related);
+    const term=query.trim().toLowerCase();
+    const relatedPrograms=available(t,related);
+    const exact=programs?.filter(p=>p.program===term || p.usage.toLowerCase().includes(term));
+    const relevant=exact?.length ? exact : relatedPrograms?.length ? relatedPrograms :
+      hits.matches.some(x=>x.tool==='exec') ? programs : undefined;
     Object.assign(hits,usage(relevant,related));
     // A short transcribed name can match only the middle of an unrelated
     // word. Keep those hits, but offer the same names as on a miss.
-    const term=query.trim().toLowerCase();
     const weak=/^[a-z0-9]+$/.test(term) && !hits.matches.some(m=>
       (m.tool??m.skill).toLowerCase().includes(term) || m.description.toLowerCase().split(/[^a-z0-9]+/).includes(term));
     const mixed=/[a-z]/.test(term)&&/\p{Script=Han}/u.test(term);

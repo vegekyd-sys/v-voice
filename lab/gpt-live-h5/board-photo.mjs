@@ -417,13 +417,12 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   }
   async function web(query, signal, searchNow, subject) {
     if (!searchNow) return null;
-    // With no image-search service, a regular web page labels the subject,
-    // not the kind of picture. Keep every identifying word and use the
-    // shorter name only if the page itself supplied that exact caption.
-    const words = subject && query.startsWith(subject+' ') && subject.length>=2 &&
-      plainerSearches(query)[0]===subject &&
-      query.slice(subject.length).trim().split(/\s+/u).every(w=>KIND_WORDS.has(w.toLowerCase()) || !w.replace(KIND,'')) ?
-      subject : query;
+    // A web page labels the subject. Keep the full identifying context
+    // for search. Drop only stand-alone picture-type words after a verified
+    // caption, never descriptive words from the caption itself.
+    const named = subject && subject.length>=2 && query.startsWith(subject+' ');
+    const words = named ? [subject,...query.slice(subject.length).trim().split(/\s+/u)
+      .filter(w=>!KIND_WORDS.has(w.toLowerCase()) && w.replace(KIND,''))].join(' ') : query;
     const pages = urlsIn(await searchNow(words)).slice(0, 5);
     // Every page is tried at once; the best-ranked one that has a usable picture wins.
     // Each attempt settles to a picture or null: one that fails after another
@@ -434,11 +433,18 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       if (!address) return null;
       const response = await get(address.href, signal, 'text/html');
       if (!/html/iu.test(response.headers.get('content-type') ?? '')) return null;
-      const found = pagePicture((await response.text()).slice(0, 600000), address.href, words);
+      const html = (await response.text()).slice(0, 600000);
+      // A reference article may name its subject without repeating the
+      // category used to look it up. Require both the page's own title
+      // and the board's exact subject before trying the shorter caption.
+      const article = named && REFERENCE.test(address.hostname) &&
+        squeeze(/<title[^>]*>([^<]*)<\/title>/iu.exec(html)?.[1]).includes(squeeze(subject));
+      const found = pagePicture(html,address.href,words) || (article && pagePicture(html,address.href,subject));
       const image = found && await publicHttps(found, {lookup});
       const result = image ? await picture(image.href, signal, address.hostname, query) : null;
-      return result && !refused(query, result) && own(result, query) ? {...result, host: address.hostname} : null;
+      return result && !refused(query, result) && own(result, article?subject:query) ? {...result, host: address.hostname} : null;
     })().catch(() => null));
+    if (named) return firstPicture(tried,250);
     for (const attempt of tried) { const found = await attempt; if (found) return found; }
     return null;
   }
