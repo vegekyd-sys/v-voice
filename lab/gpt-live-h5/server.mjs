@@ -1473,19 +1473,26 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (!boardPhotos || !pages.some(page => page && scenePictures(page).has(query))) return refused(404, 'not-on-board');
         // V's own web search, in this call's session, for things Wikipedia has no picture of.
         const active = context.active;
-        const search = text => (active.gateway??gateway).request('tools.invoke',{agentId:binding.agentId??'makaron',sessionKey:active.sessionKey,name:'web_search',args:{query:text,count:5}},{timeoutMs:12000});
+        const scoped=(active.gateway??gateway)?.labTools?.has('web_search');
+        const search = text => {
+          if (scoped && context.active!==active) throw Error('原通话已结束');
+          return (active.gateway??gateway).request('tools.invoke',{agentId:binding.agentId??'makaron',sessionKey:active.sessionKey,name:'web_search',args:{query:text,count:5}},{timeoutMs:12000});
+        };
         // A lesson can contain precise diagrams: never replace a saved illustration with a web search.
         const classroom = lessonRoutes && teach?.get?.(params.voiceSessionId)?.lesson;
         const found = classroom && Object.hasOwn(classroom.images ?? {},query)
           ? await lessonRoutes.picture(classroom,query) : await boardPhotos.find(query,{search,
-              ...((active.gateway??gateway)?.labTools?.has('web_search') &&
-                {completePrefetch:true,subject:pictureName(pages,query)})});
+              ...(scoped && {completePrefetch:true,subject:pictureName(pages,query)})});
         // 404: there is no such picture. 503: it could not be looked for just now (the image
         // search refused or timed out), so the page may ask again (11/20: a "show me more"
         // gallery lost pictures that were found the second time).
         if (!found) return boardPhotos.settled?.(query) === false ? refused(503, 'unavailable') : refused(404, 'not-found');
         // On the caller's screen from now on: V can name it as the picture to work from (board-assets.mjs).
-        if (boardAssets) { const state = board.state?.(params.voiceSessionId); boardAssets.found(params.voiceSessionId, {query, name: pictureName([state?.scene, ...(state?.canvas?.zones ?? [])], query)}); }
+        if (boardAssets) {
+          const state = board.state?.(params.voiceSessionId);
+          boardAssets.found(params.voiceSessionId, {query, name: pictureName([state?.scene, ...(state?.canvas?.zones ?? [])], query),
+            ...(scoped && !classroom && {search})});
+        }
         return image(found);
       }
       // The classroom's live state (the teaching edition): what the lesson service has for this call, pushed as it changes.

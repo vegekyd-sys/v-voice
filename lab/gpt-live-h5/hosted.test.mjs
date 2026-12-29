@@ -15,7 +15,7 @@ async function fixture(t, options = {}) {
   const calls = [];
   let id = 0;
   const bridge = createLiveH5Server({ basePath: "/voice", publicOrigin: origin, accessToken: token,
-    ...options, gateway: { request: async (method, params) => {
+    ...options, gateway: { labTools:options.labTools, request: async (method, params) => {
       calls.push({ method, params });
       if (options.request) return options.request(method, params);
       return method === "talk.client.create" ? { voiceSessionId: `voice-${++id}`, model: "gpt-live-1-codex", transport: "webrtc", offerUrl: "/plugins/openai/realtime/calls", clientSecret: "server-only" } : { ok: true };
@@ -661,4 +661,22 @@ test('an authenticated call can fetch each of 24 album photos but not another ca
   for (const {query} of items) assert.equal(await (await ask(cookie,query)).text(),query);
   assert.equal((await ask(other,'花1')).status,409);
   assert.equal((await ask(cookie,'花99')).status,404);
+});
+
+test('only the active VLab call can re-use image search for a board correction',async t=>{
+  const {createBoardDirector}=await import('./board-director.mjs');
+  const board=createBoardDirector({complete:async function*(){yield '{"op":"put","block":{"id":"p","t":"photo","query":"云雀 照片","caption":"云雀"}}\n';}});
+  let capability;
+  const boardPhotos={find:async()=>({bytes:Buffer.from([255,216,255]),type:'image/jpeg'})};
+  const boardAssets={found:(_,item)=>{capability=item.search;}};
+  const f=await fixture(t,{board,boardAssets,boardPhotos,labTools:new Set(['web_search'])});
+  const cookie=await f.visitor();
+  const call=await (await f.request('/voice/api/session?entry=tianyi',cookie,{})).json();
+  await (await f.request('/voice/api/board?entry=tianyi',cookie,{voiceSessionId:call.voiceSessionId,trigger:'user',rev:0,
+    turns:[{role:'user',text:'看云雀'}]})).text();
+  const resp=await f.request('/voice/api/board-image?entry=tianyi',cookie,{voiceSessionId:call.voiceSessionId,query:'云雀 照片'});
+  assert.equal(resp.status,200);
+  await capability('云雀');
+  assert.equal((await f.request('/voice/api/close?entry=tianyi',cookie,call)).status,200);
+  assert.throws(()=>capability('云雀'),/通话已结束/);
 });

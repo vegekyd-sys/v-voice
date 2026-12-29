@@ -73,13 +73,13 @@ export function pagePicture(html, base, query) {
 const SMALL_PICTURE = 400 * 1024;
 // A result none of whose files arrived (timed out, the network or their server failed).
 const UNREACHABLE = Symbol('unreachable');
-const firstPicture = (ways, graceMs = 1200) => new Promise(resolve => {
+const firstPicture = (ways, graceMs = 1200, preferred = null) => new Promise(resolve => {
   let left = ways.length, best = null, timer = null;
   if (!left) return resolve(null);
   const done = value => { clearTimeout(timer); resolve(value); };
   const settle = () => { if (--left === 0) done(best); };
   for (const way of ways) way.then(found => {
-    if (found && found.bytes.length <= SMALL_PICTURE) return done(found);
+    if (found && (preferred ? preferred(found) : found.bytes.length <= SMALL_PICTURE)) return done(found);
     if (found && (!best || found.bytes.length < best.bytes.length)) { best = found; timer ??= setTimeout(() => done(best), graceMs); }
     settle();
   }, settle);
@@ -419,6 +419,24 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   // only a complete, delimited name, not part of another subject's name.
   const namedIn=(query,subject)=>subject?.length>=2 && query!==subject &&
     (' '+query+' ').includes(' '+subject+' ');
+  // In a numbered reference catalogue the social preview can be the
+  // site's background. Only accept an unlabelled figure when the article
+  // URL, its own title and the file all agree on the item number.
+  function figure(html,address,title) {
+    const id=/\/(\d{1,12})\/?$/u.exec(address.pathname)?.[1];
+    if (!id || !title.match(/\d+/gu)?.some(n=>Number(n)===Number(id))) return '';
+    for (const tag of html.match(/<img\b[^>]*>/giu)??[]) {
+      if (attribute(tag,'alt') || attribute(tag,'title')) continue;
+      const src=attribute(tag,'data-src') || attribute(tag,'src');
+      if (!src) continue;
+      try {
+        const img=new URL(src,address);
+        const file=/\/(\d{1,12})\.(?:png|webp|jpe?g|avif)$/iu.exec(img.pathname)?.[1];
+        if (file && Number(file)===Number(id)) return img.href;
+      } catch {}
+    }
+    return '';
+  }
   async function web(query, signal, searchNow, subject) {
     if (!searchNow) return null;
     // A web page labels the subject. Keep the full identifying context
@@ -441,14 +459,16 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       // A reference article may name its subject without repeating the
       // category used to look it up. Require both the page's own title
       // and the board's exact subject before trying the shorter caption.
-      const article = named && REFERENCE.test(address.hostname) &&
-        squeeze(/<title[^>]*>([^<]*)<\/title>/iu.exec(html)?.[1]).includes(squeeze(subject));
-      const found = pagePicture(html,address.href,words) || (article && pagePicture(html,address.href,subject));
+      const title = /<title[^>]*>([^<]*)<\/title>/iu.exec(html)?.[1]??'';
+      const article = named && REFERENCE.test(address.hostname) && squeeze(title).includes(squeeze(subject));
+      let found = pagePicture(html,address.href,words) || (article && pagePicture(html,address.href,subject));
+      if (article && (!found || /(?:^|[\/_.-])(?:bg|background)(?:[_.-]|$)/iu.test(new URL(found).pathname)))
+        found = figure(html,address,title);
       const image = found && await publicHttps(found, {lookup});
       const result = image ? await picture(image.href, signal, address.hostname, query) : null;
       return result && !refused(query, result) && own(result, article?subject:query) ? {...result, host: address.hostname} : null;
     })().catch(() => null));
-    if (named) return firstPicture(tried,250);
+    if (named) return firstPicture(tried,650,p=>REFERENCE.test(p.host));
     for (const attempt of tried) { const found = await attempt; if (found) return found; }
     return null;
   }
@@ -522,7 +542,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
      * (then "none" is the answer for this name for a while, and the page takes the picture away).
      * `why`: 'check' or 'asked', for the record. `look: false`: only dropped, nothing more is looked for.
      */
-    async again(query, {signal, search: searchNow = search, why = 'check', look = true} = {}) {
+    async again(query, {signal, search: searchNow = search, subject, why = 'check', look = true} = {}) {
       const key = clean(query);
       if (!key) return null;
       const value = await held(key);
@@ -535,7 +555,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       }
       cache.delete(key); unkeep(key);
       observe({type: 'board.photo-judged', query: key, fits: false, why, host: value?.host || null, held: Boolean(value)});
-      const next = look ? await api.find(key, {signal, search: searchNow}) : null;
+      const next = look ? await api.find(key, {signal, search: searchNow, subject, completePrefetch:Boolean(subject)}) : null;
       // (Nothing else could be found, or not just now: either way this name has no picture for a while.)
       if (!next) { cache.delete(key); cache.set(key, {at: now(), value: null}); }
       return next;

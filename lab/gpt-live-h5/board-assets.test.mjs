@@ -714,3 +714,18 @@ test('album references follow the visible page, not the last page fetched', () =
   shelf.visible('a',Array.from({length:8},(_,i)=>'p'+(i+1)));
   assert.doesNotMatch(shelf.context('a'),/之前页上的/u);
 });
+
+test('replacement searches are carried by one call only, never the public photo facts',async()=>{
+  const audit=[],lookups=[];
+  const shelf=shelfOn(director(),{audit:e=>audit.push(e),see:async()=>({see:'wrong',fits:false})});
+  const search=()=>{throw Error('only the authorized finder may search');};
+  shelf.picture=async()=>({bytes:Buffer.from('other'),type:'image/png'});
+  shelf.again=async(q,s)=>{lookups.push(s);return null;};
+  shelf.found('A',{query:'鸟 云雀 图',name:'云雀',search});
+  shelf.found('B',{query:'鸟 云雀 图',name:'云雀'});
+  for(let i=0;i<50 && lookups.length<2;i++)await new Promise(resolve=>setTimeout(resolve,2));
+  assert.equal(lookups.length,2);
+  assert.equal(lookups.filter(x=>x.search===search && x.subject==='云雀').length,1);
+  assert.equal(lookups.filter(x=>!x.search && !x.subject).length,1);
+  assert.equal(Object.hasOwn(shelf.page('A').photos[0],'search'),false);
+});

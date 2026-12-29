@@ -208,6 +208,9 @@ function nameFit(wanted, name) {
  */
 export function createAssetShelf({director = null, see = null, now = Date.now, audit = () => {}, maxOwners = 64, lookWaitMs = 0, makeLimit = 3, setTimer = setTimeout, standing = []} = {}) {
   const owners = new Map();
+  // Never cache a call's search capability on the shared photo finder or
+  // include it in the board, a saved lesson or a lent picture.
+  const searches = new WeakMap();
   // A call whose connection was lost goes on under another session (`adopt`): what was begun under the
   // first finishes on the shelf where the call is now.
   const heirs = new Map(), heirOf = id => { let at = id; for (let step = 0; step < 8 && heirs.has(at); step++) at = heirs.get(at); return at; };
@@ -363,7 +366,8 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       try {
         while (tries < MAX_TRIES) {
           tries++;
-          const next = await api.again(key, {why: reason});
+          const search = searches.get(photo);
+          const next = await api.again(key, {why: reason, ...(search && {search,subject:photo.name})});
           holdingWrong = false;
           if (!next?.bytes?.length) break;
           const told = see ? await see({bytes: next.bytes, type: next.type, check: {query: key, name: photo.name}}).catch(() => null) : null;
@@ -421,10 +425,11 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       return (value?.photos ?? []).filter(photo => wanted.has(photo.query)).slice(-8).map(photo => ({img: photo.query, ...(photo.see ? {see: bounded(photo.see, 40)} : {}), ...(photo.fits === false ? {wrong: true} : {}), ...(photo.swapped ? {swapped: true} : {})}));
     },
     /** The page has been given a photograph the board asked for: it is something V can now work from. */
-    found(owner, {query, name = ''} = {}) {
+    found(owner, {query, name = '', search} = {}) {
       const value = row(owner), key = bounded(query, 60);
       if (!key || value.photos.some(photo => photo.query === key)) return;
       const photo = {id: `p${++value.shots}`, kind: 'image', state: 'ready', query: key, name: bounded(name || key, 24), url: '', source: 'search'};
+      if (typeof search==='function') searches.set(photo,search);
       value.photos.push(photo);
       while (value.photos.length > MAX_PHOTOS) value.photos.shift();
       changed(owner, value);

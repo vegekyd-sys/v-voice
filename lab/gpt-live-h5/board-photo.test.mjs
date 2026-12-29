@@ -739,3 +739,33 @@ test('the exact caption may follow its category, but never match within a longer
     assert.equal(Boolean(r),ok);
   }
 });
+
+test('a numbered reference article can supply the matching figure but never its site background',async()=>{
+  for(const [id,title,file,yes]of [['178','0178 云雀','0178',true],['178','0187 云雀','0178',false],
+    ['178','0178 云雀','0179',false],['178','0178 夜莺','0178',false],['other','0178 云雀','0178',false]]){
+    const page='https://www.britannica.com/bird/'+id;
+    const requests=[];
+    const finder=createPhotoFinder({lookup,languages:[],fetchImpl:async url=>{
+      if(url===page)return html('<title>'+title+'</title><meta property="og:image" content="/site_bg.png"><img src="/photos/'+file+'.png">');
+      requests.push(url);
+      return image(distinct(),'image/png');
+    }});
+    const r=await finder.find('云雀 官方 图片',{subject:'云雀',completePrefetch:true,search:async()=>({results:[{url:page}]})});
+    assert.equal(Boolean(r),yes,title);
+    assert.deepEqual(requests,yes?['https://www.britannica.com/photos/0178.png']:[]);
+  }
+});
+
+test('a refused result can use the same authorized public search without reusing the wrong image',async()=>{
+  const calls=[];
+  const finder=createPhotoFinder({lookup,languages:[],fetchImpl:async url=>{
+    if(url.includes('/bird-'))return html('<title>云雀</title><img alt="云雀" src="'+url.slice(-1)+'.png">');
+    return image(distinct(),'image/png');
+  }});
+  const search=async q=>{calls.push(q);return {results:[{url:'https://www.britannica.com/bird-'+calls.length}]};};
+  const key='鸣禽 云雀 图片',subject='云雀';
+  const first=await finder.find(key,{search,subject,completePrefetch:true});
+  const next=await finder.again(key,{why:'check',search,subject});
+  assert.deepEqual(calls,['云雀 鸣禽','云雀 鸣禽']);
+  assert.notDeepEqual(first.from,next.from);
+});
