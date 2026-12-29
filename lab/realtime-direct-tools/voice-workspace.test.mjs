@@ -34,10 +34,10 @@ async function phone(t, box, steps, withWorkspace = true, display) {
     yield await steps.shift() ?? reply('完成。');
   });
   const b = new UltraVoiceBridge({
-    instructions:'单元测试', tools:[{name:'current_time'}],inputSampleRate:16000,
+    instructions:'单元测试', tools:box.tools??[{name:'current_time'}],inputSampleRate:16000,
     onEvent(){},onAudio(){},onTranscript(){},onClearAudio(){},onResponseDone(){},
     onDiagnostic:e=>diagnostics.push(e),isPlaybackEcho:()=>false,scriptedPlaying:()=>false,
-    onToolCall(){assert.fail('workspace must never dispatch via Gateway');},
+    onToolCall(call){if(box.receiver)return b.submitToolResult(call.callId,box.receiver(call));assert.fail('workspace must never dispatch via Gateway');},
   },{workspace, chat, speculateMs:0,toolWaitMs:10,createAsr:o=>{asr=o;return {connect:async()=>{},close(){},append(){}};},
     speak:async(text,{onPcm,signal})=>{
       await box.beforeAudio?.(text,signal);
@@ -381,6 +381,43 @@ test('empty discoveries cannot spin for a full run and the next question gets th
   await wait(()=>h.spoken.length===2);
   assert.deepEqual(h.requests.map(r=>r.tools.some(t=>t.function.name==='openclaw')),[true,true,false,true]);
   assert(h.requests[2].tools.some(t=>t.function.name==='bash'));
+});
+
+test('the project status snapshot cannot be polled after a discovery miss and returns next turn',async t=>{
+  const box=await sandbox(t), control='openclaw_agent_control', dispatched=[];
+  box.library=async()=>({ok:true,matches:[]});
+  box.tools=[{name:control,parameters:{type:'object',properties:{mode:{type:'string'}}}}];
+  box.receiver=call=>{dispatched.push(call.name);return {ok:true,active:false,status:'none'};};
+  const h=await phone(t,box,[tool('a','openclaw',{query:'one'}),tool('b','openclaw',{query:'two'}),
+    tool('s',control,{mode:'status'}),reply('没有找到。'),tool('t',control,{mode:'status'}),reply('没有任务。')]);
+  h.say('帮我查一下。');
+  await wait(()=>h.spoken.length===1 && !h.workspace.busy);
+  h.say('上个任务做完了吗？');
+  await wait(()=>h.spoken.length===2 && !h.workspace.busy);
+  assert.deepEqual(dispatched,[control,control]);
+  assert.deepEqual(h.requests.map(r=>r.tools.some(t=>t.function.name===control)),[true,true,true,false,true,false]);
+  assert(h.requests[3].tools.some(t=>t.function.name==='bash'));
+});
+
+test('a new voice turn keeps results and tool pairs but does not replay guide bodies or listings',async t=>{
+  const box=await sandbox(t);
+  box.library=async input=>input.skill ? {ok:true,skill:'editor',guide:'internal reference text',next:3600} :
+    input.tool ? {ok:true,result:{total:15}} : {ok:true,matches:[{skill:'editor',description:'a long catalogue entry'}]};
+  const h=await phone(t,box,[tool('a','openclaw',{query:'edit'}),tool('b','openclaw',{skill:'editor'}),
+    tool('c','openclaw',{tool:'counter'}),reply('十五。'),reply('用了编辑指南。')]);
+  h.say('先看指南再查总数。');
+  await wait(()=>h.spoken.length===1 && !h.workspace.busy);
+  const prompt=i=>JSON.stringify(h.requests[i].messages);
+  assert.match(prompt(3),/a long catalogue entry/);
+  assert.match(prompt(3),/internal reference text/);
+  h.say('你用了哪个指南？');
+  await wait(()=>h.spoken.length===2);
+  assert.doesNotMatch(prompt(4),/internal reference text|a long catalogue entry/);
+  const rows=h.requests[4].messages.filter(m=>m.role==='tool');
+  assert.deepEqual(rows.map(r=>r.tool_call_id),['a','b','c']);
+  assert.deepEqual(rows.map(r=>JSON.parse(r.content)),[
+    {ok:true,matches:[{skill:'editor'}]},{ok:true,skill:'editor',next:3600},{ok:true,result:{total:15}}]);
+  assert.match(JSON.stringify(h.b.history),/internal reference text/);
 });
 
 test('only the owner can discover guides on demand and continue with the harness',async t=>{

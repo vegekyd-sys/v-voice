@@ -205,6 +205,10 @@ test('live Markdown reuses the current sheet without executing markup or acknowl
   receive('document','bad','   ');
   assert.equal(results.at(-1).shown,false);
   assert.equal(v.get().boardApp.serial,'doc');
+  receive('document','revision','## 周二对照表\n\n本周比上周少一次');
+  assert.equal(v.get().boardApp.title,'周二对照表');
+  receive('document','untitled','第二版正文');
+  assert.equal(v.get().boardApp.title,page.title);
   receive('open','next');
   assert.equal(v.get().boardApp.renderDocument,undefined);
   assert.deepEqual(page,{serial:8,title:'眼镜',blocks:[]});

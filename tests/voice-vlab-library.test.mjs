@@ -71,7 +71,12 @@ test('a guessed name suggests bounded matches without granting access or running
   const miss=await f.run({tool:'workboard'});
   assert.equal(miss.ok,false);
   assert.equal(miss.matches[0].tool,'workboard_stats');
-  assert.equal((await f.run({skill:'weekly'})).matches[0].skill,'weekly-review');
+  const partial=await f.run({skill:'weekly'});
+  assert.equal(partial.matches[0].skill,'weekly-review');
+  assert.match(partial.skillNames,/weekly-review/);
+  const mixed=await f.run({query:'weekly',skill:'weekly-review'});
+  assert.equal(mixed.ok,false);
+  assert.match(mixed.error,/"skill":"原名"/);
   assert.equal((await f.run({query:'后台会话状态'})).matches[0].tool,'session_status');
   assert.equal(f.service.openLibrary(sessionKey).quick,'session_status, workboard_stats');
   assert.equal(f.state.runs,0);

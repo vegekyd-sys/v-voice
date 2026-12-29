@@ -84,7 +84,14 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
     // Count progress within this TanStack run only. Two empty or repeated
     // library receipts retire this tool for the run, not for the next turn.
     const seenLookups=new Set();
-    let stalled=0;
+    let stalled=0, statusRead=false;
+    function offered(tool) {
+      if (tool.name==='openclaw') return stalled<2;
+      // Project status is a snapshot. Progress is pushed to the phone. A
+      // new turn can ask again but a directory miss cannot start polling.
+      if (workspace.openclaw && tool.name==='openclaw_agent_control') return !statusRead;
+      return true;
+    }
     function cancel() {
       gate?.resolve();
       void operation?.cancel().catch(()=>{});
@@ -102,7 +109,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
     const voice = {
       onConfig: (ctx,config) => ({providerMessages:messages,
         tools:ctx.iteration>=STEPS-1 ? [] : config.tools
-          .filter(t=>stalled<2 || t.name!=='openclaw').map(workspace.adapt)}),
+          .filter(offered).map(workspace.adapt)}),
       onChunk(_,event) {
         if (event.type==='TOOL_CALL_END' && (!event.input || Array.isArray(event.input))) malformed=true;
         if (event.type==='TEXT_MESSAGE_CONTENT') output.enqueue({type:'text',text:event.delta});
@@ -147,6 +154,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
         const receipts=actions.map(({id,name,arguments:args})=>{
           const r=results?.find(item=>item.toolCallId===id);
           const result=!r || r.state==='output-error' ? unavailable : r.result ?? null;
+          if (name==='openclaw_agent_control') statusRead=true;
           if (name==='openclaw') {
             const progress=result?.ok && result.matches?.length!==0 && !seenLookups.has(args);
             stalled=progress ? 0 : stalled+1;

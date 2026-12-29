@@ -264,7 +264,7 @@ export function createCallView(initial = {}) {
         receipt({shown:false, text:'closed'});
       } else if (action === 'document' && typeof renderMarkdown === 'function' &&
                  typeof value.markdown === 'string' && value.markdown.trim()) {
-        const title=value.markdown.trim().match(/^#\s+([^\n]+)/u)?.[1].trim().slice(0,48) || '讲解资料';
+        const title=value.markdown.trim().match(/^#{1,3}[ \t]+([^\n]+)/u)?.[1].trim().slice(0,48) || board?.title || '讲解资料';
         set({boardApp:{id,serial:id,page:board,fromBlank:!board,title,receipt,
           renderDocument:node=>renderMarkdown(node,value.markdown)}});
       } else if (action === 'open' && typeof value.html === 'string') {

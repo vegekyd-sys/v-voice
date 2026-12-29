@@ -115,10 +115,15 @@ function BoardDocument({app,visible,titled}) {
     const node=paper.current;
     app.renderDocument(node);
     const heading=node.firstElementChild;
-    if(heading?.tagName==='H1' && heading.textContent.trim()===app.title && heading.nextElementSibling) heading.remove();
+    if(heading?.matches('h1,h2,h3') && heading.textContent.trim()===app.title && heading.nextElementSibling) heading.remove();
     for(const table of node.querySelectorAll('table')) {
       const labels=[...table.querySelectorAll('thead th')].map(th=>th.textContent.trim());
       if(labels.length<=4)continue;
+      // Five short columns of figures still fit side by side on a phone.
+      if(labels.length===5 && [...table.querySelectorAll('td,th')].every(cell=>cell.textContent.trim().length<=4)) {
+        table.classList.add('compact-report');
+        continue;
+      }
       table.classList.add('wide-report');
       for(const row of table.tBodies[0].rows)
         for(const cell of row.cells) {
@@ -174,7 +179,7 @@ function BoardProgram({app,visible,titled}) {
     return ()=>clearTimeout(timer);
   },[visible, app.serial, ready]);
   return <figure ref={box} className="board-widget" aria-busy={busy} data-state={busy?'drawing':failed?'failed':'ready'}>
-    {titled && <h3 className="board-h">{app.title}</h3>}
+    {titled && !/<h1\b/iu.test(app.html) && <h3 className="board-h">{app.title}</h3>}
     <div className="board-widget-paper" data-reading={reading || undefined}>
       {app.html && <Program key={app.serial} app={app} visible={visible} interactive={visible && !busy && !failed} onState={setState}/>}
       {busy ? <div className="board-widget-draft" role="status">

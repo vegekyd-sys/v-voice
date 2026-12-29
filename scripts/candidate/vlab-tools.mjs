@@ -10,7 +10,7 @@ const word=s=>typeof s==='string' && s.trim().length && s.length<=120;
 const records=r=>(r.groups??[]).flatMap(g=>g.tools.map(t=>({...t,group:g.id})));
 const catalogOptions={agentId:'makaron',includePlugins:true};
 const refusal={ok:false,error:'本电话未开放此操作。目录或指南不能授予权限。'};
-const invalid={ok:false,error:'一次只传 query、skill 或 tool 和对应 args，检查名称及参数。'};
+const invalid={ok:false,error:'一次只选一种格式。检索用 {"query":"关键词"}，读指南用 {"skill":"原名"}，调用用 {"tool":"原名","args":{}}。分页或定位才加 offset。'};
 const unavailable={ok:false,error:'本次未取得可用结果，不能当作成功。'};
 const map=createMapToolSearch();
 
@@ -169,18 +169,18 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
     } finally { release(); }
   }
 
-  async function search(query,offset) {
+  async function search(query,offset,miss=false) {
     const [t,s]=await Promise.all([tools().catch(()=>null),skills().catch(()=>null)]);
     if (!t && !s) return unavailable;
     const hits=results([...(t??[]),...(s??[])],query,offset);
     return {ok:true,...hits,...(!t||!s?{partial:true}:{}),
-      ...(!hits.total && s?.length && !offset && {skillNames:alternatives(s)})};
+      ...((miss || !hits.total) && s?.length && !offset && {skillNames:alternatives(s)})};
   }
 
   // A miss may be a display name or a guessed identifier. Return choices
   // with the refusal, without ever running a near match.
   async function missing(name) {
-    const {matches,skillNames}=await search(name,0);
+    const {matches,skillNames}=await search(name,0,true);
     return matches?.length || skillNames ? {ok:false,error:'名称未命中，未执行。可选项见下。',matches,skillNames} : refusal;
   }
 

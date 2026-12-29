@@ -2504,6 +2504,31 @@ test('D keeps a third playback read for the settled revision without acting on o
   }
 });
 
+test('D counts time already queued behind two reads when a revision settles',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const b=Object.create(UltraVoiceBridge.prototype), gates=[], held=[];
+  let now=0;
+  Object.assign(b,{workspace:{},enableAgentFloor:true,clientPlaying:true,history:[],finalEnd:0,playingSince:10,
+    asrClock:{mic:t=>t},now:()=>now,evidence:{at:()=>2200,between:()=>({voice:true})},
+    request:{agentYield:true,spokenSoFar:()=>({responseId:'r'}),previewYield:id=>held.push(id)},
+    chat:async function*(req){const gate=Promise.withResolvers();gates.push({...gate,req});yield {type:'text',text:await gate.promise};}});
+  b.playbackDraft('a',500,1400);
+  b.playbackDraft('ab',500,1500);
+  b.playbackDraft('abc',500,1600);
+  now=330;
+  b.playbackDraft('abc',500,1600);
+  gates[0].resolve('L');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(held,[]);
+  assert.equal(gates.length,3);
+  assert.match(gates[2].req.messages.at(-1).content,/abc/);
+  gates[1].resolve('K');
+  gates[2].resolve('L');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(held,['r']);
+  b.cancelRead();
+});
+
 test('playback hints: only a current voiced, non-echo, unequivocal decision can affect its own reply',async()=>{
   for(const mode of ['L','K','U','malformed','retired','revised','echo','ambiguous','unvoiced','cancelled','disabled','old']){
     const b=Object.create(UltraVoiceBridge.prototype), gate=Promise.withResolvers(), held=[], probes=[];

@@ -98,6 +98,20 @@ const unmark = text => text.replace(/[*#`_>|~]+/gu, '').replace(/\[([^\]]*)\]\([
 // The words alone: the final text of an utterance adds punctuation its partials lack.
 const words = text => String(text ?? '').replace(/[\s\p{P}\p{S}]/gu, '');
 const count = text => Array.from(words(text)).length;
+// Keep the lookup and its identifiers for follow-ups, without sending
+// a prior tool index or a whole guide back on every new question.
+// Actual tool results (e.g. a route or counts) are still conversation data.
+function priorLookup(content) {
+  try {
+    const r=JSON.parse(content);
+    if (r.guide || r.matches || r.skillNames) return JSON.stringify({
+      ok:r.ok,skill:r.skill,reference:r.reference,next:r.next,
+      matches:r.matches?.map(({tool,skill,callable})=>({tool,skill,callable})),
+    });
+  } catch {}
+  return content;
+}
+
 const joinedText = (first,text) => first ? `${first}${/[\p{P}]$/u.test(first) ? '' : '，'}${text}` : text;
 
 /**
@@ -768,7 +782,7 @@ export class UltraVoiceBridge {
     this.reading=null;
   }
 
-  playbackDraft(text,from,to,settled=false) {
+  playbackDraft(text,from,to,settleAt) {
     if (!this.request.agentYield || this.closed || this.held || !this.agentFloor || !this.clientPlaying || !this.evidence || !this.asrClock) return;
     const start=this.asrClock.mic(from), end=this.asrClock.mic(to), at=this.evidence.at();
     const key=words(text);
@@ -785,22 +799,27 @@ export class UltraVoiceBridge {
     job.latest=key;
     // Do not queue a correction behind an unfinished syllable. At most
     // two simultaneous reads; only the newest draft may cause a hold.
-    if (job.pending>=2){job.next=[text,from,to,settled];return;}
+    // Time spent behind running reads already counts towards settling.
+    if (this.workspace && job.count===2) settleAt ??= this.now()+300;
+    if (job.pending>=2){
+      job.next=[text,from,to,job.next?.[0]===text ? job.next[3] : settleAt];
+      return;
+    }
     job.next=null;
     if (job.last===key || job.count>=3 ||
         !this.evidence.between(start,end).voice) return;
     // Keep two immediate reads. In D, reserve the last one for a pause
     // between revisions. Otherwise all three can be stale before even the
     // first clause ends. No additional inference, no hold on a stale vote.
-    if (this.workspace && job.count===2 && !settled) {
+    if (settleAt && settleAt>this.now()) {
       if (job.queued===key) return;
       clearTimeout(job.timer);
       job.queued=key;
       job.timer=setTimeout(()=>{
         job.queued=null;
         if (this.reading===job && job.latest===key && this.request.spokenSoFar?.()?.responseId===id)
-          this.playbackDraft(text,from,to,true);
-      },300);
+          this.playbackDraft(text,from,to,0);
+      },settleAt-this.now());
       job.timer.unref?.();
       return;
     }
@@ -1866,7 +1885,9 @@ export class UltraVoiceBridge {
     const aside=this.agentFloor && !extra && !receiptId && !this.goal && !position &&
       roomPrompt==='turn' && this.room.openingAside?.(this.history);
     const history=aside ? [...this.history.slice(0,this.history.indexOf(aside)),this.history.at(-1)] : this.history;
+    let prior=Boolean(question);
     for (const message of history) {
+      if (message===question) prior=false;
       const {role, boardReminder} = message;
       if (message.playoutId && position?.responseId === message.playoutId && typeof position.playedText === 'string')
         playing.set(message, position.playedText);
@@ -1889,6 +1910,8 @@ export class UltraVoiceBridge {
       listened=role==='user' && this.room?.listened(message);
       for (const call of tool_calls ?? []) {
         let content = results.get(call.id) ?? PENDING_TOOL;
+        if (prior && this.workspace?.openclaw && call.function.name==='openclaw' &&
+            call.id!==receiptId && results.has(call.id)) content=priorLookup(content);
         if (this.workspace && call.function.name === 'bash' && !results.has(call.id)) {
           content = JSON.stringify({status:'running', result:null, delivery:'本次命令还没结束，结果会另行送达。本轮只响应用户最新发言。'});
         }
