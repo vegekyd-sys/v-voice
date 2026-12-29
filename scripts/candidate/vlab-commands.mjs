@@ -230,6 +230,7 @@ export async function commandRegistry(bindings,launch=spawn,terminal=new Set(),s
       const key=JSON.stringify([name,rule.prefix,handlers.turn?.()??parsed]);
       if (submitted.has(request)) return submitted.get(request);
       if (submitted.has(key)) return submitted.get(key);
+      handlers.progress?.(callId,parsed.body ? 'document' : 'save');
       // A timeout is not negative acknowledgement. Reuse its outcome too.
       const pending=run().catch(()=>unknown);
       submitted.set(request,pending);

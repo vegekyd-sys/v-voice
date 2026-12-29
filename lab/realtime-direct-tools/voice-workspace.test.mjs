@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdir, mkdtemp, readFile, rm, stat, symlink, realpath, writeFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
-import {voiceWorkspace,workspaceDisplay} from './voice-workspace.mjs';
+import {voiceWorkspace,workspaceActivity,workspaceDisplay} from './voice-workspace.mjs';
 import {serveWorkspace} from './workspace-worker.mjs';
 import {UltraVoiceBridge, createUltraChat} from './ultra-voice-provider.mjs';
 import {scriptedUltra} from '../../scripts/candidate/scripted-ultra.mjs';
@@ -28,7 +28,7 @@ const reply = text => ({type:'text',text});
 async function phone(t, box, steps, withWorkspace = true, display) {
   const requests=[], spoken=[], diagnostics=[];
   let asr;
-  const workspace = withWorkspace ? voiceWorkspace(box.socket,box.folder,display,undefined,box.library) : undefined;
+  const workspace = withWorkspace ? voiceWorkspace(box.socket,box.folder,display,undefined,box.library,box.activity) : undefined;
   const chat = scriptedUltra(createUltraChat, async function* (req) {
     requests.push(req);
     yield await steps.shift() ?? reply('完成。');
@@ -339,6 +339,31 @@ test('a failed or superseded draft clears only its own cue and never executes a 
   assert.equal((await h.workspace.app.execute({action:'open',html:'大'.repeat(22000)})).shown,false);
 });
 
+test('a long lookup can share one finding on the next step, without an extra request or persistent prompt',async t=>{
+  const box=await sandbox(t), progress=[], last=Promise.withResolvers();
+  let now=100;
+  box.activity=workspaceActivity(event=>progress.push(event));
+  box.library=async input=>{
+    now+=9000;
+    return input.skill ? {ok:true,guide:'private detail'} : {ok:true,matches:['one']};
+  };
+  const h=await phone(t,box,[
+    tool('lookup','openclaw',{query:'private subject'}),
+    tool('manual','openclaw',{skill:'private guide',voice:'找到一份说明。'}),
+    tool('more','openclaw',{skill:'private guide',offset:3,voice:'再等等。'}),last.promise]);
+  h.b.now=()=>now;
+  h.say('帮忙看下使用说明。');
+  await wait(()=>h.requests.length===4 && h.spoken.length);
+  assert.deepEqual(h.spoken,['找到一份说明。']);
+  last.resolve(reply('可以直接用。'));
+  await wait(()=>h.spoken.length===2 && progress.at(-1)?.stage==='end');
+  assert.deepEqual(h.spoken,['找到一份说明。','可以直接用。']);
+  assert.deepEqual(h.requests.map(r=>r.messages.some(m=>m.role==='system' && m.content.includes('刚确认的'))),[false,true,false,false]);
+  assert.deepEqual(progress.map(e=>e.stage),['catalog','guide','end']);
+  assert.equal(new Set(progress.map(e=>e.callId)).size,1);
+  assert.doesNotMatch(JSON.stringify(progress),/private|lookup|manual/);
+});
+
 test('a quick catalogue receipt cannot silence the opening while the agent reads a guide',async t=>{
   const box=await sandbox(t), lead=Promise.withResolvers(), answer=Promise.withResolvers();
   const heard=[];
@@ -354,6 +379,23 @@ test('a quick catalogue receipt cannot silence the opening while the agent reads
   answer.resolve(reply('找到了。'));
   await wait(()=>heard.length===2);
   assert.deepEqual(heard,['我看看。','找到了。']);
+});
+
+test('playback resuming during a long typed follow-up withdraws the aside, not the answer',async t=>{
+  const box=await sandbox(t), next=Promise.withResolvers();
+  let now=100;
+  box.library=async()=>{now+=9000;return {ok:true,guide:'note'};};
+  const h=await phone(t,box,[tool('first','openclaw',{skill:'guide'}),next.promise,reply('一共两页。')]);
+  h.b.now=()=>now;
+  h.b.sendUserMessage('查一下说明。',{typed:true});
+  await wait(()=>h.requests.length===2);
+  assert.match(h.requests[1].messages.at(-1).content,/刚确认的/);
+  h.b.playbackState(true);
+  now+=1000;
+  h.b.playbackState(false);
+  next.resolve(tool('second','openclaw',{skill:'guide',offset:4,voice:'查到第一页了。'}));
+  await wait(()=>h.spoken.includes('一共两页。'));
+  assert.deepEqual(h.spoken,['一共两页。']);
 });
 
 test('a fast file or command result cannot cancel the only greeting while more project work is running',async t=>{

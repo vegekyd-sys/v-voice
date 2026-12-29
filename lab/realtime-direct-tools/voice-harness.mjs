@@ -78,6 +78,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
   // overlapping an active tool gets a short-lived, independent session.
   return function chat({messages, signal}) {
     const slot = workspace.busy ? {} : workspace;
+    let work;
     const adapter = slot.adapter ??= createAdapter();
     const host = slot.host ??= createHarnessHost({persistence:memoryPersistence(),logger:silent});
     let operation, stop, output, gate, approved, malformed, results, discardDraft;
@@ -100,7 +101,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
     function listen(input) {
       gate = approved = results = null;
       malformed = received = false;
-      messages = input.messages;
+      messages = input.workNote ? [...input.messages,{role:'system',content:input.workNote}] : input.messages;
       // Each inference gets its own deadline. The time spent in a script or
       // an external tool doesn't count against the spoken answer.
       stop = AbortSignal.any([input.signal,AbortSignal.timeout(timeoutMs)]);
@@ -120,7 +121,10 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
       onChunk(_,event) {
         if (event.type==='TOOL_CALL_END' && (!event.input || Array.isArray(event.input))) malformed=true;
         if (event.type==='TEXT_MESSAGE_CONTENT') {
-          if (event.delta?.trim()) received=true;
+          if (!received && event.delta?.trim()) {
+            received=true;
+            work?.close();
+          }
           output.enqueue({type:'text',text:event.delta});
         }
         if (event.type==='REASONING_START') output.enqueue({type:'reasoning'});
@@ -152,8 +156,12 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
         // Only confirmed invocations, without the optional spoken preface.
         const action=approved?.actions.find(c=>c.id===toolCallId && c.name===toolName);
         if (!action || workspace.signal.aborted) return {type:'skip', result:{ignored:true}};
-        return {type:'transformArgs',args:JSON.parse(action.arguments || '{}')};
+        const args=JSON.parse(action.arguments || '{}');
+        if (workspace.openclaw) work ??= workspace.activity?.open();
+        work?.begin(toolCallId,toolName,args);
+        return {type:'transformArgs',args};
       },
+      onAfterToolCall(_, {toolCallId}) { work?.settled(toolCallId); },
       onToolPhaseComplete(_,phase) { results=phase.results; },
       async onShouldContinue(_,state) {
         if (!approved || !state.lastTurnToolCallCount) return false;
@@ -238,6 +246,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
         output?.error(stop.aborted ? stop.reason : failure);
         if (approved) approved.complete(approved.actions.map(({id})=>({id,result:unavailable})));
       } finally {
+        work?.close();
         stop.removeEventListener('abort',cancel);
         discardDraft?.();
         slot.busy=false;

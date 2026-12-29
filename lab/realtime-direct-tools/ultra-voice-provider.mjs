@@ -93,6 +93,8 @@ export const ULTRA_BOARD_HINT_FRAME = `# 画面提示
 const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 // What makes a piece of text worth saying: a letter, a digit or a Han character.
 const SPEAKABLE = /[\p{L}\p{N}]/u;
+const WORK_QUIET_MS = 8000;
+const WORK_NOTE = '对方等了一会儿。如果还要用工具，这一次可以在首个调用的 voice 里顺口说一句刚确认的、有用的新发现。没新进展就留空，不报步骤、不催等。能直接回答就回答。';
 // Markup a reply may still carry: never read out.
 const unmark = text => text.replace(/[*#`_>|~]+/gu, '').replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1');
 // The words alone: the final text of an utterance adds punctuation its partials lack.
@@ -1671,6 +1673,7 @@ export class UltraVoiceBridge {
     // Over a script the floor judge weighs these words: V's reading goes on until it says they were for V.
     const floor = this.floor; this.floor = null;
     this.lastFinalAt = this.now();
+    if (this.workspace?.openclaw) this.workExchange = {at:this.lastFinalAt};
     const turn = this.turnSeq = (this.turnSeq ?? 0) + 1;
     clearTimeout(this.afterTools?.timer);
     this.afterTools = null;
@@ -2414,6 +2417,14 @@ export class UltraVoiceBridge {
     if (acknowledgement) response.acknowledgement=receiptId;
     response.turn = true;
     const thought = createThoughtFilter(), started = this.now();
+    // Offer one aside on an existing continuation only. A new caller turn
+    // or live playback takes precedence, also if it starts during inference.
+    const exchange = this.workExchange;
+    const shareProgress = exchange && receipt?.resume && receipt.progressTurn === exchange &&
+      !exchange.offered && !receipt.followedUp && !receipt.waiting &&
+      !floor && !jointRead && !speculation && !note && !this.input && !this.clientPlaying &&
+      started - Math.max(exchange.at,this.stoppedAt) >= WORK_QUIET_MS;
+    if (shareProgress) exchange.offered = true;
     const ask = result?.question || (receiptId && origin ? origin.combined ?? origin.text : this.lastUserText());
     const parser=()=>replyReader(Boolean(openSpeech),response.speech.prepare,initialLanguage);
     let {hints,read}=parser(), noted=false;
@@ -2440,7 +2451,8 @@ export class UltraVoiceBridge {
         {type:'text', text:prepared.text},
         {type:'tools', calls:[{id:randomUUID(), name:prepared.after, arguments:'{}'}]},
       ] : speculation?.stream ?? (receipt?.resume ?? this.chat)({messages: result ? this.reportMessages(result) : this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null, origin, receipt?.presentation),
-        tools: leadIn || result || tentative ? [] : this.tools, signal: (draft ?? response).controller.signal});
+        tools: leadIn || result || tentative ? [] : this.tools, signal: (draft ?? response).controller.signal,
+        ...(shareProgress && {workNote:WORK_NOTE})});
       if (draft) {
         const {signal} = response.controller;
         signal.addEventListener('abort', () => draft.controller.abort(), {once:true});
@@ -2637,7 +2649,9 @@ export class UltraVoiceBridge {
     if (calls?.length) {
       const {actions, opening} = splitVoice(calls, schemas ?? this.tools);
       calls = actions;
-      if (opening && !failure && !receiptId && firstText == null && SPEAKABLE.test(opening)) {
+      const aside = shareProgress && this.workExchange === exchange && !this.input && !this.clientPlaying &&
+        this.stoppedAt <= started && opening.length <= 80;
+      if (opening && !failure && (!receiptId || aside) && firstText == null && SPEAKABLE.test(opening)) {
         response.toolOpening = true;
         firstText = this.now();
         const split = read(thought.push(opening).text);
@@ -2752,10 +2766,12 @@ export class UltraVoiceBridge {
       if (confirm) {
         const accepted=confirm(calls,(receipts,resume)=>{
           if (this.closed) return false;
+          const progressTurn = exchange && receipts.some(({result:r})=>
+            r && !r.error && !r.isError && r.ok!==false && !r.cancelled && !r.ignored && r.matches?.length!==0) ? exchange : null;
           let continued=false;
           for (const {id,result} of receipts) {
             if (!this.calls.get(id)) continue;
-            continued=this.toolDone(id,result,typeof result==='string' ? result : undefined,resume);
+            continued=this.toolDone(id,result,typeof result==='string' ? result : undefined,resume,progressTurn);
           }
           // Keep the version, never replay a full program on every turn.
           response.message.tool_calls=response.message.tool_calls.map(call=>{
@@ -2858,7 +2874,7 @@ export class UltraVoiceBridge {
     this.toolDone(id, result, output);
   }
 
-  toolDone(id, result, output = JSON.stringify(result), resume) {
+  toolDone(id, result, output = JSON.stringify(result), resume, progressTurn) {
     const batch = this.calls.finish(id, result);
     this.history.push({role: 'tool', tool_call_id: id, content: output,
       ...(this.goal?.preparedSlides && (result?.error || result?.isError) ? {lookupError:true} : {})});
@@ -2892,7 +2908,7 @@ export class UltraVoiceBridge {
         void this.runTurn({receiptId:id,origin,acknowledgement:true,pass:true});
       return;
     }
-    this.receiveResult({spoke, followedUp, waiting, receiptId:id, terminalIds:batch.terminalIds, origin, resume});
+    this.receiveResult({spoke, followedUp, waiting, receiptId:id, terminalIds:batch.terminalIds, origin, resume, progressTurn});
     return Boolean(resume);
   }
 
@@ -3140,6 +3156,7 @@ export class UltraVoiceBridge {
   /** A message for V that is not speech: what the caller typed, or the host's word on the call. */
   sendUserMessage(text, {typed = false, position = null} = {}) {
     if (!clean(text) || this.closed) return false;
+    if (this.workspace?.openclaw) this.workExchange = typed ? {at:this.now()} : null;
     if (typed && this.goal?.preparedSlides) {
       // A deliberate keyboard question is not an ASR backchannel. Release
       // pending slide tools and cut the audio at the actual playout prefix.

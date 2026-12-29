@@ -86,7 +86,60 @@ export function workspaceDisplay(send, timeoutMs = 4500) {
   };
 }
 
-export function voiceWorkspace(socketPath, root = '/workspace', screen, project, library) {
+// A run can span many tools and model continuations. Its presence on the
+// screen is neither a cancellable task nor a message in the conversation.
+// Only an opaque run id and a closed set of stages leave the service.
+export function workspaceActivity(send) {
+  const running = new Map();
+  const stages = new Map([
+    ['list_files','files'], ['glob','files'], ['grep','files'], ['read_file','read'],
+    ['write_file','write'], ['edit_file','write'], ['bash','run'], ['show_app','app'],
+    ['web_search','search'], ['web_fetch','page'],
+  ]);
+  return {
+    // The admitted command, not the model's requested command, knows what ran.
+    refine(id, stage) {
+      if (['document','save','video','image'].includes(stage)) running.get(id)?.(stage);
+    },
+    open() {
+      const batch = new Map();
+      let callId, last;
+      function show(stage) {
+        if (last === stage) return;
+        last = stage;
+        try { send({type:'work.activity', callId:callId ??= randomUUID(), stage}); } catch {}
+      }
+      function update(id,stage) {
+        if (stage) batch.set(id,stage);
+        else batch.delete(id);
+        const active = [...batch.values()];
+        const next = active.find(s=>s==='video' || s==='image') ?? active[0];
+        if (next) show(next);
+        else if (['video','image','document','save','use','run','write','app'].includes(last)) show('review');
+      }
+      return {
+        begin(id, name, args) {
+          const stage = name === 'openclaw' ? (args?.query ? 'catalog' : args?.skill ? 'guide' : 'use') : stages.get(name);
+          if (!stage) return;
+          running.set(id, value=>update(id,value));
+          update(id,stage);
+        },
+        settled(id) {
+          if (!batch.has(id)) return;
+          running.delete(id);
+          update(id);
+        },
+        close() {
+          for (const id of batch.keys()) running.delete(id);
+          batch.clear();
+          if (callId) show('end');
+        },
+      };
+    },
+  };
+}
+
+export function voiceWorkspace(socketPath, root = '/workspace', screen, project, library, activity) {
   const lifetime = new AbortController();
   const active = new Map();
   let titleHint, currentFile;
@@ -245,7 +298,7 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
     }},
   }).server((input,{toolCallId})=>library(input,lifetime.signal,toolCallId));
   return {
-    signal:lifetime.signal, ready:Promise.all([skills,titles]), cancel, adapt, app, openclaw, preparing:screen?.preparing,
+    signal:lifetime.signal, ready:Promise.all([skills,titles]), cancel, adapt, app, openclaw, activity, preparing:screen?.preparing,
     focusDocument:project && screen ? ()=>{ currentFile=null; project.focus(null); } : undefined,
     readingCurrent(calls) {
       return currentFile && calls.some(c=>{

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {callCaption, conversationItems, createCallView, phonePresentation, messageDisplay, resolveStatus, roomSpeaker, speakerDisplay, splitTurns, TRANSIENT_MS, voiceChoice, VOICE_SLOTS} from './call-view.mjs';
+import {callCaption, conversationItems, createCallView, phonePresentation, messageDisplay, resolveStatus, roomSpeaker, speakerDisplay, splitTurns, TRANSIENT_MS, voiceChoice, VOICE_SLOTS, workLine} from './call-view.mjs';
 import {createAvatarTasks} from './avatar-state.mjs';
 
 const connected = (patch = {}) => {
@@ -9,6 +9,30 @@ const connected = (patch = {}) => {
   return view;
 };
 const task = (patch = {}) => ({callId: 'c1', activity: 'web', stage: null, step: 0, startedAt: 0, ...patch});
+
+test('one ephemeral work line follows concurrent runs and never invents tasks, speech or completion',()=>{
+  const tasks=createAvatarTasks(), view=connected();
+  const step=(callId,stage)=>{
+    tasks.consume({type:'work.activity',callId,stage},100);
+    view.set({work:tasks.work,tasks:tasks.list()});
+  };
+  step('a','guide');
+  assert.equal(workLine(view.get(),200).text,'在看使用说明');
+  step('a','video'); step('b','page');
+  assert.equal(workLine(view.get(),10500).text,'视频正在生成');
+  assert.equal(workLine(view.get(),10500).canTalk,true);
+  assert.equal(tasks.size,0);
+  step('b','end');
+  tasks.consume({type:'tool.call',callId:'native',activity:'web'});
+  step('a','end');
+  assert.equal(workLine(view.get()).text,'在网上查资料');
+  assert.equal(tasks.completion,null);
+  tasks.reset(); step('bad','raw secret');
+  assert.equal(workLine(view.get()),null);
+  assert.deepEqual(view.get().transcript,{current:[],history:[]});
+  step('c','run'); view.set({call:'ending'});
+  assert.equal(workLine(view.get()),null);
+});
 
 test('direct media work keeps its actual stage and never presents itself as a backend task',()=>{
  const tasks=createAvatarTasks();

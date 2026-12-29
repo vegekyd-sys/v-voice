@@ -9,6 +9,28 @@ export const THINKING_MS = 12000;
 const NORMAL = new Set(['拨号后，直接说话。', 'V 正在听，直接说话就好', '正在连接 V…']);
 export const TASK_LABELS = Object.freeze({memory: '查记忆', web: '查询网页', calendar: '查日程', background: '后台处理'});
 
+const WORK_LABELS = Object.freeze({
+  catalog:'在找合适的工具', guide:'在看使用说明', files:'在翻项目文件', read:'在读文件',
+  write:'在修改文件', run:'在运行程序', app:'在准备互动页面', use:'在调用工具',
+  search:'在网上查资料', page:'在读网页原文', review:'在核对结果',
+  document:'在写文档', save:'在保存内容', video:'视频正在生成', image:'图片正在生成',
+});
+
+// Keep a long creation visible when the caller asks a second question.
+// Native tasks retain their own controls in the status line above the chat.
+export function workLine(state, now = Date.now()) {
+  if (state.call !== 'connected' || (!state.work?.length && !state.tasks.length)) return null;
+  const runs = (state.work ?? []).filter(run => Object.hasOwn(WORK_LABELS,run.stage));
+  const run = runs.find(r => r.stage === 'video' || r.stage === 'image') ?? runs.at(-1);
+  const task = state.tasks.at(-1);
+  if (!run && !task) return null;
+  const phone = task && phonePresentation(task);
+  const text = run ? WORK_LABELS[run.stage] : phone?.text ??
+    (task.stage ? '正在' + task.stage : {web:'在网上查资料', memory:'在翻之前的记录', calendar:'在看日程'}[task.activity] ?? '在后台处理');
+  const elapsed = now - (run ?? task).startedAt;
+  return {text, canTalk:elapsed >= 10000 && !phone?.needsApproval && !state.muted};
+}
+
 /** A page status sentence, reduced to a few words for the one status line. */
 export function messageDisplay(text, tone = 'info') {
   if (typeof text !== 'string' || !text || NORMAL.has(text)) return null;
@@ -203,7 +225,7 @@ export const INITIAL_VIEW = Object.freeze({
   dial: {disabled: true, label: '拨号'}, stopLabel: '结束通话', badge: '连接中',
   statusText: '拨号后，直接说话。', statusTone: 'info', message: null, entry: null, homeNote: null, homeNoteTone: 'info',
   speaker: {multi: false, people: [], lastSpeakerId: null, listenOnly: false, status: null},
-  tasks: [], cancelEnabled: false,
+  tasks: [], work: [], cancelEnabled: false,
   transcript: {history: [], current: []},
   callerCaption: '', listening:null,
   composer: {enabled: false, open: false}, muted: false, outputMuted: false,

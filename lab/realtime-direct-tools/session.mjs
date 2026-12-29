@@ -113,7 +113,7 @@ import {SeedRealtimeBridge, SEED_REALTIME_MODEL, SEED_REALTIME_VOICE, SEED_REALT
 import {handoffFacts} from './call-handoff.mjs';
 import {createCallContext,keepsLookup,lookupQuery} from './call-context.mjs';
 import {GeminiLiveBridge, GEMINI_LIVE_MODEL, GEMINI_LIVE_VOICE, GEMINI_LIVE_VOICES, geminiLiveVoice} from './gemini-live-provider.mjs';
-import {PROJECT_RULES,WORKSPACE_RULES,voiceWorkspace,workspaceDisplay} from './voice-workspace.mjs';
+import {PROJECT_RULES,WORKSPACE_RULES,voiceWorkspace,workspaceActivity,workspaceDisplay} from './voice-workspace.mjs';
 import {UltraVoiceBridge, ULTRA_MODEL} from './ultra-voice-provider.mjs';
 
 const isGptLive=id=>modelTraits(id).transport==='gpt-live';
@@ -384,11 +384,14 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   const emit=(s,value)=>{
     if(!current(s))return;
     const message={...value,voiceSessionId:s.id};
-    if(value.type==='backend.result'||value.type.startsWith('tool.')){
+    if(value.type==='backend.result'||value.type.startsWith('tool.')||value.type==='work.activity'){
       message.revision=++s.presentation.revision;
       if(value.type==='backend.result'){
         s.presentation.documents.set(value.callId,message);
         if(s.presentation.documents.size>16)s.presentation.documents.delete(s.presentation.documents.keys().next().value);
+      }else if(value.type==='work.activity'){
+        if(value.stage==='end')s.presentation.pending.delete(value.callId);
+        else s.presentation.pending.set(value.callId,message);
       }else if(value.type==='tool.call')s.presentation.pending.set(value.callId,message);
       else if(['tool.result','tool.error'].includes(value.type))s.presentation.pending.delete(value.callId);
     }
@@ -984,6 +987,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const mediaIdentity=mediaCli?.sessionAccounts ? s.mediaScope : !s.sessionBound&&!s.actorScoped;
     // An isolated project can have an owner-only creation runner without
     // granting Gateway exec/process or putting its key in the terminal.
+    const projectActivity=s.workspaceSocket && s.gateway.openLibrary ? workspaceActivity(event=>emit(s,event)) : undefined;
     const projectMedia=Boolean(s.workspaceSocket && s.mediaScope?.owner && mediaCli?.sessionAccounts &&
       s.gateway.labSession===s.sessionKey && s.gateway.authorizeMedia);
     s.mediaCliAvailable=Boolean(mediaCli&&mediaIdentity&&!s.unidentified&&!s.speakerRouting&&
@@ -1179,6 +1183,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           const began=Date.now();
           const onStart=({verb,argv})=>{
             started=true;
+            if(fromLibrary)projectActivity?.refine(callId,verb.startsWith('video')?'video':'image');
             const refs=[];
             for(let i=1;i<argv.length;i++){
               if(!['--ref','--image'].includes(argv[i]))continue;
@@ -1389,6 +1394,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     // request's single paid submission, its board and completion receipt.
     const visualOptions={videoAspect:Boolean(projectMedia && mediaCli?.prepare)};
     const projectHandlers=projectMedia && s.mediaCliAvailable ? {
+      progress:projectActivity?.refine,
       turn:()=>s.latestUserTurn?.receivedAt,
       async media(argv,signal,callId) {
         let command;
@@ -2279,7 +2285,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           s.client.send(JSON.stringify({...event,voiceSessionId:s.id}));
         });
         voiceOptions.workspace=voiceWorkspace(s.workspaceSocket,'/workspace',s.appDisplay,s.gateway.openProject?.(s.id),
-          s.gateway.openLibrary?.(s.sessionKey,info=>audit({type:'tool.library',voiceSessionId:s.id,...info}),projectHandlers));
+          s.gateway.openLibrary?.(s.sessionKey,info=>audit({type:'tool.library',voiceSessionId:s.id,...info}),projectHandlers),projectActivity);
         s.focusDocument=voiceOptions.workspace.focusDocument;
       }
       if(!apiKeys.seedrealtime||!s.frameUse)return new UltraVoiceBridge(owned,voiceOptions);

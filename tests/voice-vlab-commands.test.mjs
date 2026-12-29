@@ -45,7 +45,8 @@ function library(commands) {
     return {agentId,groups:groups(a.granted)};
   });
   const service=createLibrary({sessionKey,client,enter:offline,commands});
-  const open=()=>service.openLibrary(sessionKey,log=>a.logs.push(log),{turn:()=>a.turn});
+  a.steps=[];
+  const open=()=>service.openLibrary(sessionKey,log=>a.logs.push(log),{turn:()=>a.turn,progress:(id,stage)=>a.steps.push([id,stage])});
   const invoke=open();
   return Object.assign(a,{open,service,ask:input=>invoke(input,signal(),'test')});
 }
@@ -69,6 +70,7 @@ test('new binary named by a live skill is discoverable and executable with no Vo
     a[key]=true;
   }
   assert.equal((await a.ask({tool:'printer',args:{argv}})).ok,false);
+  assert.deepEqual(a.steps,[['test','document']]);
 });
 
 test('command grants reject authority fields, shell input, disguised file access and other operations',async t=>{

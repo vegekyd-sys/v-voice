@@ -1,5 +1,6 @@
 import {scriptedUltra} from '../../scripts/candidate/scripted-ultra.mjs';
 import {createUltraChat} from './ultra-voice-provider.mjs';
+import {mediaArgv} from './media-cli.mjs';
 import {VOICE_OPERATION_CONSENT_POLICY,VOICE_CALENDAR_SERVICE_POLICY} from '../../lib/voice-operation-policy.mjs';
 import {conversationReplyText} from '../../lib/conversation-replies.mjs';
 import {test} from 'node:test';
@@ -5629,7 +5630,10 @@ for (const state of ['image','video','cli','revoked','foreign']) test('D owner c
  const f=await fixture(undefined,'ultra',{gateway,sessionKey,workspaceOwner:true,ownerMedia:true,assets,
   mediaCli:{sessionAccounts:true,forCall:async({scope})=>{
    assert.equal(scope.owner,true);
-   return {execute:async command=>{commands.push(command);return {isError:false,media:{kind:state,url:'https://example.test/art'}};}};
+   return {execute:async (command,signal,options)=>{
+     if(state==='cli')options.onStart({verb:'video create',argv:mediaArgv(command)});
+     commands.push(command);return {isError:false,media:{kind:state,url:'https://example.test/art'}};
+   }};
   }},
   ultra:{workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,
    createAsr(){return {connect:async()=>{},append(){},close(){}};},
@@ -5658,6 +5662,14 @@ for (const state of ['image','video','cli','revoked','foreign']) test('D owner c
  assert.ok(visual.description.length<120);
  assert.deepEqual(checks,[sessionKey]);
  const answer=requests[1].messages.find(m=>m.tool_call_id==='art').content;
+ if(state==='cli'){
+  const activity=()=>f.client.sent.filter(e=>e.type==='work.activity');
+  await until(()=>activity().at(-1)?.stage==='end');
+  assert.deepEqual(activity().map(e=>e.stage),['use','video','review','end']);
+  assert.equal(new Set(activity().map(e=>e.callId)).size,1);
+  assert.doesNotMatch(JSON.stringify(activity()),/catalog-choice|狐狸|example\.test/);
+  assert.equal(f.service.presentation(f.reservation.voiceSessionId).pending.length,0);
+ }
  if(state==='revoked'){
   assert.match(answer,/已撤回/);
   assert.deepEqual(commands,[]);

@@ -440,6 +440,37 @@ p, h1, h2, h3 { margin: 0; }
 }
 .turns::-webkit-scrollbar { display: none; }
 .turns.all { padding-top: 34px; }
+.work-line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: none;
+  color: #705687;
+  font-size: 14px;
+  line-height: 22px;
+  letter-spacing: .02em;
+}
+.work-line svg {
+  width: 29px; height: 18px; flex: none;
+  fill: none; stroke: var(--accent); stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.work-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-hint {
+  white-space: nowrap; font-size: .92em; color: #816c92;
+  line-height: 1; border-left: 1px solid #dacde3; padding-left: 9px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .work-line svg path:last-child { animation: work-ink 2.1s ease-in-out infinite; }
+  .work-words, .work-hint { animation: work-in .24s ease-out both; }
+}
+@keyframes work-ink {
+  0% { stroke-dasharray: .04 1; stroke-dashoffset: 0; }
+  48% { stroke-dasharray: .62 1; stroke-dashoffset: -.21; }
+  90%, 100% { stroke-dasharray: .04 1; stroke-dashoffset: -.96; }
+}
+@keyframes work-in { from { opacity: 0; transform: translateY(2px); } }
 .turn {
   --tone-accent: #756e80;
   --tone-fill: var(--lav);
@@ -2353,6 +2384,11 @@ button.board-work-this:focus-visible { outline: 3px solid #ae4774; outline-offse
     width: 100%; height: 66px; padding: 6px 20px; margin: 0 0 calc(var(--controls-height, 76px) + 4px);
     border: 0; background: none; font: inherit; cursor: pointer;
   }
+  .board-now[data-working] { flex-direction: column; gap: 2px; }
+  .call-page[data-board="true"] .board-now[data-working] { padding-block: 0; }
+  .board-now[data-working] .spoken-caption { line-height: 1.35; }
+  .board-now .work-line { max-width: 100%; font-size: 13px; line-height: 20px; }
+  .board-now .work-line svg { width: 24px; }
   .call-page[data-board="true"] .stage { min-height: 60px; flex-shrink: 0; }
   .call-page[data-board="true"] .stage .avatar { --avatar-size: 46px; }
 }

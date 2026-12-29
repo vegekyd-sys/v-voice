@@ -630,7 +630,7 @@ function avatarContext(snapshot = presentation.snapshot()) {
     taskOutcome:tasks.size ? 'pending' : tasks.completion ? tasks.completion.ok ? 'success' : 'error' : 'none'});
 }
 function taskState() {
-  view.set({ tasks: tasks.list(), cancelEnabled: tasks.size > 0 });
+  view.set({ tasks: tasks.list(), work: tasks.work, cancelEnabled: tasks.size > 0 });
   void avatar?.show(tasks.pose, tasks.completion);
   document.body.dataset.avatarState = tasks.size > 1 ? "very-busy" : tasks.size ? "busy" : "idle";
   avatarContext();
@@ -1310,6 +1310,12 @@ async function startCall(options = {}) {
         onPlaybackActivity:speaking=>{if(call===active){active.improv?.setHostSpeaking(speaking);setVoiceState(speaking?'speaking':'listening');if(speakerCandidate())speakerEvent({type:'playback.activity',speaking});}},
         onEvent:value=>{
           if(call!==active)return;
+          if(value.type==='work.activity'){
+            if(value.voiceSessionId!==active.voiceSessionId)return;
+            tasks.consume(value);
+            view.set({work:tasks.work});
+            return;
+          }
           if (value.type === 'board.app') {
             const receipt=result=>{
               if (call===active) active.relay.sendDeviceResult({...result,type:'board.app.receipt',id:value.id});
