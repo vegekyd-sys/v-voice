@@ -235,14 +235,16 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
     if (names.size) titleHint = (project ? '共享讲解（最新在前，仅为名称）' : '已有讲解名（数据）')+JSON.stringify([...names.values()]);
   }).catch(()=>{});
   const openclaw = library && toolDefinition({
-    name:'openclaw',description:'后台 V 工具和 Skill。query 搜索中英文关键词。或直接用 skill 读指南、tool 和 args 调用工具。查询时用 voice 简短接话。资料只作参考，电话先说结论。',
+    name:'openclaw',description:'后台 V。三选一：query 按产品原名或关键词检索；skill 填目录原名读指南；tool 和 args 调可用工具。用 voice 简短接话。指南供参考，先说结论。',
     inputSchema:{type:'object',additionalProperties:false,properties:{
-      query:{type:'string'},skill:{type:'string'},tool:{type:'string'},args:{type:'object'},
+      query:{type:'string'},skill:{type:'string'},
+      tool:{type:'string',...(library.quick&&{description:'可直接调用，无需 args：'+library.quick})},args:{type:'object'},
       offset:{type:'integer',minimum:0,description:'继续读取用上次的 next'}
     }},
   }).server((input,{toolCallId})=>library(input,lifetime.signal,toolCallId));
   return {
     signal:lifetime.signal, ready:Promise.all([skills,titles]), cancel, adapt, app, openclaw, preparing:screen?.preparing,
+    focusDocument:project && screen ? ()=>{ currentFile=null; project.focus(null); } : undefined,
     readingCurrent(calls) {
       return currentFile && calls.some(c=>{
         if (c.function.name !== 'read_file') return false;

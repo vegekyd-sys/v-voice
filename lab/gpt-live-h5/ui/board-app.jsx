@@ -107,7 +107,56 @@ function Program({app,visible,onState,interactive}) {
     srcDoc={src}/>;
 }
 
-export function BoardApp({app,visible,titled}) {
+// A report is Markdown in the same sheet. It never crosses the program
+// boundary, and only a visible, populated document can confirm display.
+function BoardDocument({app,visible,titled}) {
+  const paper=useRef(null), confirmed=useRef(null);
+  useLayoutEffect(()=>{
+    const node=paper.current;
+    app.renderDocument(node);
+    const heading=node.firstElementChild;
+    if(heading?.tagName==='H1' && heading.textContent.trim()===app.title && heading.nextElementSibling) heading.remove();
+    for(const table of node.querySelectorAll('table')) {
+      const labels=[...table.querySelectorAll('thead th')].map(th=>th.textContent.trim());
+      if(labels.length<=4)continue;
+      table.classList.add('wide-report');
+      for(const row of table.tBodies[0].rows)
+        for(const cell of row.cells) {
+          cell.dataset.label=labels[cell.cellIndex];
+          const value=node.ownerDocument.createElement('span');
+          value.append(...cell.childNodes);
+          cell.append(value);
+        }
+    }
+  },[app.renderDocument,app.title]);
+  useLayoutEffect(()=>{
+    if(!visible)return;
+    const node=paper.current, host=node.closest('.board-scroll');
+    if(host)host.scrollTop=0;
+    if(confirmed.current===app.id || !node.textContent.trim())return;
+    const observer=new IntersectionObserver(([entry])=>{
+      if(!entry.isIntersecting || entry.intersectionRect.height<1 || entry.intersectionRect.width<1 ||
+         document.hidden || !node.isConnected || confirmed.current===app.id)return;
+      confirmed.current=app.id;
+      observer.disconnect();
+      app.receipt({shown:true});
+    });
+    const observe=()=>{observer.disconnect();if(!document.hidden)observer.observe(node);};
+    observe();
+    document.addEventListener('visibilitychange',observe);
+    return ()=>{document.removeEventListener('visibilitychange',observe);observer.disconnect();};
+  },[app.id,app.receipt,visible]);
+  return <figure className="board-widget board-document">
+    {titled && <h3 className="board-h">{app.title}</h3>}
+    <div ref={paper} className="markdown-body"/>
+  </figure>;
+}
+
+export function BoardApp(props) {
+  return props.app.renderDocument && !props.app.draft ? <BoardDocument {...props}/> : <BoardProgram {...props}/>;
+}
+
+function BoardProgram({app,visible,titled}) {
   const [state,setState]=useState(null), [help,setHelp]=useState(null);
   const box=useRef(null);
   const ready=state && state.serial===app.serial;

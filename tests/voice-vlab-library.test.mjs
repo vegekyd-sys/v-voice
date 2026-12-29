@@ -55,12 +55,39 @@ test('a new Gateway public read needs no Voice definition, is scoped and is rech
     const b=await f.run({...input,[key]:true});
     assert.equal(b.ok,false);
   }
-  for(const args of [{confirm:true},{sessionKey:'new'},{nested:{token:'test'}},{command:'read'},{constructor:'x'}])
+  for(const args of [{confirm:true},{approval:true},{role:'admin'},{elevated:true},{sessionKey:'new'},{nested:{token:'test'}},{command:'read'},{constructor:'x'}])
     assert.equal((await f.run({...input,args})).ok,false);
   f.tools[0].risk='high';
   assert.equal((await f.run(input)).ok,false);
   assert.equal(f.state.runs,1);
   assert.equal(f.state.leases,f.state.released);
+});
+
+test('a guessed name suggests bounded matches without granting access or running them',async()=>{
+  const f=setup();
+  f.tools.push({id:'workboard_stats',source:'plugin',pluginId:'workboard'},
+    {id:'session_status',source:'core'},fresh('public_read'));
+  f.skills.push(guide('weekly-review'));
+  const miss=await f.run({tool:'workboard'});
+  assert.equal(miss.ok,false);
+  assert.equal(miss.matches[0].tool,'workboard_stats');
+  assert.equal((await f.run({skill:'weekly'})).matches[0].skill,'weekly-review');
+  assert.equal((await f.run({query:'后台会话状态'})).matches[0].tool,'session_status');
+  assert.equal(f.service.openLibrary(sessionKey).quick,'session_status, workboard_stats');
+  assert.equal(f.state.runs,0);
+  assert.equal(f.state.leases,0);
+});
+
+test('an empty lookup gives short foreign identifiers, not instructions or extra rights',async()=>{
+  const f=setup();
+  f.skills.push(guide('vellum-print'),guide('vellum-print-production'),{...guide('hidden'),disabled:true});
+  const miss=await f.run({query:'另一种语言',skill:'',tool:'',args:{},offset:0});
+  assert.equal(miss.skillNames,'vellum-print');
+  assert.deepEqual(miss.matches,[]);
+  assert.equal((await f.run({query:'另一种语言',args:{callerId:'no'}})).ok,false);
+  assert.equal((await f.run({query:'vellum',tool:'no'})).ok,false);
+  assert.equal((await f.run({query:'vellum'})).skillNames,undefined);
+  assert.equal(f.state.runs,0);
 });
 
 test('coalesced cold load never runs a tool, and search results are limited',async()=>{

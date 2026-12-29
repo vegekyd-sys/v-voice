@@ -395,11 +395,15 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     if(s.client?.readyState===1)s.client.send(JSON.stringify(s.nativeRuntime&&!['ready','error'].includes(value.type)?s.nativeRuntime.project(message):message));
     try{onSessionEvent(s.id,message);}catch{}
   };
-  const publishContent=async(s,callId,text)=>{
+  const publishContent=async(s,callId,text,board=false)=>{
     if(!s.display)return {published:false,shown:false,callId,display:'unavailable'};
-    emit(s,{type:'backend.result',callId,text});
+    // Send a single document. Only an explicit show_content on the
+    // shared project opens a live sheet. Media and history keep their viewer.
+    if (board) s.focusDocument();
+    emit(s,{type:'backend.result',callId,text,...(board && {boardDocument:true})});
     return new Promise(resolve=>{
-      const finish=shown=>{clearTimeout(timer);s.contentWaiters.delete(callId);resolve({published:true,shown,callId});};
+      const finish=shown=>{clearTimeout(timer);s.contentWaiters.delete(callId);resolve({published:true,shown,callId,
+        ...(board && !shown && {note:'已提交，暂未确认可见，无需重新提交。'})});};
       const timer=setTimeout(()=>finish(false),contentAckTimeoutMs);
       s.contentWaiters.set(callId,finish);
     });
@@ -1284,7 +1288,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       return work.then(result=>{audit({type:'tool.local-result',voiceSessionId:s.id,callId,name,result});return result;});
     });
     const admittedUserTurns=new Map();const callExcerpts=new Map();// the call's words as they stood when V took the task (call-handoff.mjs)
-    const execute=createToolExecutor({invoke,calendar:localRead('feishu_calendar',s.sessionBound?s.actorReader?.calendar:calendar),larkRead:localRead('lark_read',s.sessionBound?s.actorReader?.read:larkRead),showContent:({markdown},callId)=>publishContent(s,callId,markdown),speakerVolume:s.speaker?.setVolume,look:s.speaker?.look,delegate:async args=>{await s.ensureBackendDeviceBundle();if(shelfFor(s))await assets.lend(s.id);const handoff=Boolean(traitsOf(s).callHandoff);return s.backend.run({...args,handoff,context:(args.context??'')+(handoff?callExcerpts.get(args.callId)??'':'')+s.backendDeviceContext()+(shelfFor(s)?assets.backendContext(s.id):'')+(args.use_current_location?s.location.context():'')+await frameContext(s,args),callerTurn:admittedUserTurns.get(args.callId)});}});
+    const execute=createToolExecutor({invoke,calendar:localRead('feishu_calendar',s.sessionBound?s.actorReader?.calendar:calendar),larkRead:localRead('lark_read',s.sessionBound?s.actorReader?.read:larkRead),showContent:({markdown},callId)=>publishContent(s,callId,markdown,Boolean(s.focusDocument)),speakerVolume:s.speaker?.setVolume,look:s.speaker?.look,delegate:async args=>{await s.ensureBackendDeviceBundle();if(shelfFor(s))await assets.lend(s.id);const handoff=Boolean(traitsOf(s).callHandoff);return s.backend.run({...args,handoff,context:(args.context??'')+(handoff?callExcerpts.get(args.callId)??'':'')+s.backendDeviceContext()+(shelfFor(s)?assets.backendContext(s.id):'')+(args.use_current_location?s.location.context():'')+await frameContext(s,args),callerTurn:admittedUserTurns.get(args.callId)});}});
     s.progressTimer=setInterval(()=>{idleTick(s);deferred(s);},200);s.progressTimer.unref?.();
     // A lesson may ask for one picture to be drawn (board-assets.mjs): made by this call's own
     // creation executor, under the same live permission as a picture the caller asks for.
@@ -2248,6 +2252,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         });
         voiceOptions.workspace=voiceWorkspace(s.workspaceSocket,'/workspace',s.appDisplay,s.gateway.openProject?.(s.id),
           s.gateway.openLibrary?.(s.sessionKey,info=>audit({type:'tool.library',voiceSessionId:s.id,...info})));
+        s.focusDocument=voiceOptions.workspace.focusDocument;
       }
       if(!apiKeys.seedrealtime||!s.frameUse)return new UltraVoiceBridge(owned,voiceOptions);
       let handover=null;

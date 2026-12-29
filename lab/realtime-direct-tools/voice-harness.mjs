@@ -81,6 +81,10 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
     const adapter = slot.adapter ??= createAdapter();
     const host = slot.host ??= createHarnessHost({persistence:memoryPersistence(),logger:silent});
     let operation, stop, output, gate, approved, malformed, results, discardDraft;
+    // Count progress within this TanStack run only. Two empty or repeated
+    // library receipts retire this tool for the run, not for the next turn.
+    const seenLookups=new Set();
+    let stalled=0;
     function cancel() {
       gate?.resolve();
       void operation?.cancel().catch(()=>{});
@@ -97,7 +101,8 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
     }
     const voice = {
       onConfig: (ctx,config) => ({providerMessages:messages,
-        tools:ctx.iteration>=STEPS-1 ? [] : config.tools.map(workspace.adapt)}),
+        tools:ctx.iteration>=STEPS-1 ? [] : config.tools
+          .filter(t=>stalled<2 || t.name!=='openclaw').map(workspace.adapt)}),
       onChunk(_,event) {
         if (event.type==='TOOL_CALL_END' && (!event.input || Array.isArray(event.input))) malformed=true;
         if (event.type==='TEXT_MESSAGE_CONTENT') output.enqueue({type:'text',text:event.delta});
@@ -139,9 +144,15 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
         approved=null;
         // A validation failure may contain source code. Only deliver a
         // bounded refusal. Pair parallel results even when completion races.
-        const receipts=actions.map(({id})=>{
+        const receipts=actions.map(({id,name,arguments:args})=>{
           const r=results?.find(item=>item.toolCallId===id);
-          return {id,result:!r || r.state==='output-error' ? unavailable : r.result ?? null};
+          const result=!r || r.state==='output-error' ? unavailable : r.result ?? null;
+          if (name==='openclaw') {
+            const progress=result?.ok && result.matches?.length!==0 && !seenLookups.has(args);
+            stalled=progress ? 0 : stalled+1;
+            seenLookups.add(args);
+          }
+          return {id,result};
         });
         const ready=Promise.withResolvers();
         const resume=input=>{

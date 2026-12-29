@@ -1369,7 +1369,14 @@ async function startCall(options = {}) {
           if(speakerCandidate()&&(value.type.startsWith('speaker.')||value.type.startsWith('end.')||value.type==='transcript'&&value.final||['audio.done','audio.clear','error','upload.backpressure'].includes(value.type)))speakerEvent(value);
           if (value.type === 'avatar.expression') { avatar?.expression(value.expression); return; }
       tasks.consume(value);
-          if(value.type==='backend.result')receiveDocument(active,value);
+          if(value.type==='backend.result'){
+            receiveDocument(active,value);
+            if(value.boardDocument && value.voiceSessionId===active.voiceSessionId){
+              view.boardEvent({action:'document',id:value.callId,markdown:value.text},result=>{
+                if(result.shown && call===active)documentShown(value.callId);
+              },performance.now(),renderMarkdown);
+            }
+          }
           if(value.type.startsWith('tool.'))taskState();
           if(value.type==='tool.result')active.board?.evidence();
           if(value.type.startsWith('tool.')||value.type==='backend.result')active.boardAssets?.poke();

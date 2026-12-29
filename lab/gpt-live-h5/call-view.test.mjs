@@ -170,6 +170,30 @@ test('a backend task whose result goes to the call\'s Feishu chat says it takes 
  assert.equal(resolveStatus(connected({tasks:tasks.list(4000)}).get(),4000).hint,'挂断也会继续');
 });
 
+test('live Markdown reuses the current sheet without executing markup or acknowledging hidden text',()=>{
+  const page={serial:8,title:'眼镜',blocks:[]}, v=connected({board:page}), results=[];
+  const receive=(action,id,markdown)=>v.boardEvent({action,id,markdown,html:'bad'},r=>results.push(r),100,
+    (node,text)=>{node.text=text;});
+  const markdown='# 分镜稿\n\n<script>no()</script>';
+  receive('document','doc',markdown);
+  const app=v.get().boardApp, node={};
+  assert.equal(app.page,page);
+  assert.equal(app.title,'分镜稿');
+  assert.equal(app.html,undefined);
+  app.renderDocument(node);
+  assert.equal(node.text,markdown);
+  assert.equal(results.length,0);
+  receive('preparing','draft');
+  receive('discard','draft');
+  assert.equal(v.get().boardApp.renderDocument,app.renderDocument);
+  receive('document','bad','   ');
+  assert.equal(results.at(-1).shown,false);
+  assert.equal(v.get().boardApp.serial,'doc');
+  receive('open','next');
+  assert.equal(v.get().boardApp.renderDocument,undefined);
+  assert.deepEqual(page,{serial:8,title:'眼镜',blocks:[]});
+});
+
 test('an interactive drawing stays on its sheet and outside the recorded scene through edits and commands',()=>{
   const v=connected(), results=[];
   const receive=(action,id,extra)=>v.boardEvent({action,id,...extra},r=>results.push(r),100);

@@ -5566,6 +5566,42 @@ test('camera shutter is a one-shot live edit cue, never a frame tick, still uplo
  assert.equal(commands.length,4);
 });
 
+test('the D project sends a single static sheet, retaining history and waiting for the live display',async t=>{
+ const requests=[], focused=[];
+ const gateway={
+  openProject:()=>({attach(){},list:async()=>[],close(){},focus:v=>focused.push(v)}),
+  async request(method){
+   if(method==='tools.catalog')return {groups:[]};
+   if(method==='chat.history')return {messages:[]};
+   throw Error('unexpected RPC '+method);
+  }
+ };
+ const markdown='# 产量报告\n\n|日期|产量|\n|---|---|\n|周二|8|';
+ const f=await fixture(undefined,'ultra',{gateway,workspaceOwner:true,ownerMedia:true,autoContentAck:false,
+  ultra:{workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,
+   createAsr(){return {connect:async()=>{},append(){},close(){}};},
+   chat:scriptedUltra(createUltraChat,async function*(r){
+    requests.push(r);
+    if(requests.length===1)yield {type:'tools',calls:[{id:'doc',name:'show_content',args:{voice:'',markdown}}]};
+    else yield {type:'text',text:'已显示。'};
+   }),async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}}
+ });
+ t.after(()=>f.service.dispose());
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'请展示产量。'})),false);
+ const documents=()=>f.client.sent.filter(e=>e.type==='backend.result');
+ await until(()=>documents().length);
+ const [doc]=documents();
+ assert.equal(doc.boardDocument,true);
+ assert.equal(doc.text,markdown);
+ assert.deepEqual(focused,[null]);
+ assert.equal(f.service.contentShown('foreign',doc.callId),false);
+ assert.equal(requests.length,1);
+ assert.equal(f.service.contentShown(doc.voiceSessionId,doc.callId),true);
+ await until(()=>requests.length===2);
+ assert.equal(documents().length,1);
+ assert.match(requests[1].messages.find(m=>m.tool_call_id==='doc').content,/"shown":true/u);
+});
+
 for (const state of ['image','video','revoked','foreign']) test('D owner creation keeps the structured fast path without shell access: '+state, async t=>{
  const requests=[],commands=[],checks=[];
  const sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';

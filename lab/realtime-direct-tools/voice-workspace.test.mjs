@@ -31,7 +31,7 @@ async function phone(t, box, steps, withWorkspace = true, display) {
   const workspace = withWorkspace ? voiceWorkspace(box.socket,box.folder,display,undefined,box.library) : undefined;
   const chat = scriptedUltra(createUltraChat, async function* (req) {
     requests.push(req);
-    yield steps.shift() ?? reply('完成。');
+    yield await steps.shift() ?? reply('完成。');
   });
   const b = new UltraVoiceBridge({
     instructions:'单元测试', tools:[{name:'current_time'}],inputSampleRate:16000,
@@ -39,7 +39,10 @@ async function phone(t, box, steps, withWorkspace = true, display) {
     onDiagnostic:e=>diagnostics.push(e),isPlaybackEcho:()=>false,scriptedPlaying:()=>false,
     onToolCall(){assert.fail('workspace must never dispatch via Gateway');},
   },{workspace, chat, speculateMs:0,toolWaitMs:10,createAsr:o=>{asr=o;return {connect:async()=>{},close(){},append(){}};},
-    speak:async(text,{onPcm})=>{spoken.push(text);onPcm(Buffer.alloc(2400,1));}});
+    speak:async(text,{onPcm,signal})=>{
+      await box.beforeAudio?.(text,signal);
+      if (!signal.aborted) { spoken.push(text); onPcm(Buffer.alloc(2400,1)); }
+    }});
   t.after(()=>b.close());
   await b.connect();
   await workspace?.ready;
@@ -334,6 +337,50 @@ test('a failed or superseded draft clears only its own cue and never executes a 
   assert.deepEqual(sent.slice(3).map(f=>f.action),['preparing','discard']);
   assert.equal(sent[3].id,sent[4].id);
   assert.equal((await h.workspace.app.execute({action:'open',html:'大'.repeat(22000)})).shown,false);
+});
+
+test('a quick catalogue receipt cannot silence the opening while the agent reads a guide',async t=>{
+  const box=await sandbox(t), lead=Promise.withResolvers(), answer=Promise.withResolvers();
+  const heard=[];
+  box.library=async()=>({ok:true});
+  box.beforeAudio=text=>text.includes('看看')?lead.promise:undefined;
+  const h=await phone(t,box,[tool('index','openclaw',{query:'例子',voice:'我看看。'}),
+    tool('guide','openclaw',{skill:'example',voice:'再等等。'}),answer.promise]);
+  h.b.request.onTranscript=(role,text,final)=>{if(role==='assistant'&&!final)heard.push(text);};
+  h.say('找一下使用说明。');
+  await wait(()=>h.requests.length===3);
+  lead.resolve();
+  await wait(()=>heard.length===1);
+  answer.resolve(reply('找到了。'));
+  await wait(()=>heard.length===2);
+  assert.deepEqual(heard,['我看看。','找到了。']);
+});
+
+test('a ready answer overtakes only the still unheard directory preface',async t=>{
+  const box=await sandbox(t);
+  box.library=async()=>({ok:true});
+  box.beforeAudio=(text,signal)=>text.includes('看看')?
+    new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true})):undefined;
+  const h=await phone(t,box,[tool('index','openclaw',{query:'例子',voice:'我看看。'}),reply('有五个。')]);
+  const heard=[];
+  h.b.request.onTranscript=(role,text,final)=>{if(role==='assistant'&&!final)heard.push(text);};
+  h.say('数一下例子。');
+  await wait(()=>heard.length);
+  assert.deepEqual(heard,['有五个。']);
+  assert.equal(h.b.history.find(m=>m.tool_calls).content,'');
+});
+
+test('empty discoveries cannot spin for a full run and the next question gets the catalogue back',async t=>{
+  const box=await sandbox(t);
+  box.library=async()=>({ok:true,matches:[]});
+  const h=await phone(t,box,[tool('miss1','openclaw',{query:'first'}),tool('miss2','openclaw',{query:'second'}),
+    reply('没有找到。'),reply('好的。')]);
+  h.say('去目录看看。');
+  await wait(()=>h.spoken.length===1&&!h.workspace.busy);
+  h.say('看看新工具。');
+  await wait(()=>h.spoken.length===2);
+  assert.deepEqual(h.requests.map(r=>r.tools.some(t=>t.function.name==='openclaw')),[true,true,false,true]);
+  assert(h.requests[2].tools.some(t=>t.function.name==='bash'));
 });
 
 test('only the owner can discover guides on demand and continue with the harness',async t=>{

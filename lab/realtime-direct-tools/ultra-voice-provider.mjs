@@ -2078,11 +2078,13 @@ export class UltraVoiceBridge {
    * A new reply. A caller's new turn replaces what V is saying (`replace`); a tool round or a host line follows it
    * instead; one over a script the floor judge is weighing (`floor`) runs beside it until the judge has spoken.
    */
-  beginResponse({source, opening, openSpeech, leadIn = false, audioGate = null, replace = false, floor = false, holdMs = 0, waitForTail = false} = {}) {
+  beginResponse({source, opening, openSpeech, receiptId, leadIn = false, audioGate = null, replace = false, floor = false, holdMs = 0, waitForTail = false} = {}) {
     const previous = this.response?.live ? this.response : null;
     if (replace && !floor && !waitForTail && (previous || this.clientPlaying)) this.clearResponse('response-replaced');
     const response = {id: randomUUID(), controller: new AbortController(), said: [], source, live: true, floor, streamingVoice:Boolean(openSpeech)};
     if (this.agentFloor && !source) response.parts=[];
+    const libraryLead = receiptId && !replace && !floor && this.workspace?.openclaw &&
+      [...this.responses].find(r=>r.pendingLibraryLead && r.live && r.firstAudioAt==null);
     let after = !replace && !floor && previous ? previous.speech.done : audioGate;
     if (floor) response.behind = previous;
     this.responses.add(response);
@@ -2121,7 +2123,14 @@ export class UltraVoiceBridge {
     const speechRate = source || leadIn ? 0 : this.goal?.speechRate?.() ?? 0;
     response.speech = createOrderedSpeech({speak:this.speak, opening, openSpeech, speaker:this.speaker, speechRate, after, now:this.now,
       submitted:()=>{response.synthesisAt??=this.now();},
-      received:()=>{response.pcmAt??=this.now();},
+      received:()=>{
+        if (response.pcmAt!=null) return;
+        response.pcmAt=this.now();
+        // An intermediate catalogue hit is not an audible answer. Only
+        // retire an unheard lead-in if the next line is ready to play.
+        if (response.live && libraryLead?.live && libraryLead.firstAudioAt==null)
+          this.stop(libraryLead,'response-replaced',{queued:true,clearedResponseId:libraryLead.id});
+      },
       canContinue:()=>!speechRate && replace && !floor && !previous && this.responses.size===1 &&
         !this.closed && !this.held && response.live && !response.cancelled && !response.synthesisFailed,
       beforeFirst: () => response.inputWait,
@@ -2314,7 +2323,7 @@ export class UltraVoiceBridge {
       return (...args) => (selected ??= draft.speak?.(fallback) ?? fallback)(...args);
     } : speculation?.speak;
     const openSpeech=prepared ? undefined : this.openSpeech;
-    const response = this.beginResponse({leadIn, opening, openSpeech, replace: speechEnd !== null, floor, holdMs, waitForTail});
+    const response = this.beginResponse({leadIn, opening, openSpeech, receiptId, replace: speechEnd !== null, floor, holdMs, waitForTail});
     const toolId=receiptId ?? result?.id;
     const voiceQuestion=openSpeech && this.voiceQuestion(toolId);
     const initialLanguage=toolId ? this.toolLanguage(toolId) ?? 'auto' : this.nextPronunciation();
@@ -2818,8 +2827,11 @@ export class UltraVoiceBridge {
     // Background acceptance is not an answer. Never cut a first PCM.
     if (!batch.accepting || batch.ignored) {
       const opening = [...this.responses].find(r => r.toolOpening && r.message === batch.message);
-      if (opening?.live && opening.firstAudioAt == null)
-        this.stop(opening, 'response-replaced', {queued:true});
+      if (opening?.live && opening.firstAudioAt == null) {
+        if (!batch.ignored && this.workspace?.openclaw && batch.message.tool_calls?.some(c=>c.function.name==='openclaw'))
+          opening.pendingLibraryLead=true;
+        else this.stop(opening, 'response-replaced', {queued:true});
+      }
       if (opening) batch.spoke = opening.firstAudioAt != null;
     }
     batch.arrived?.resolve();

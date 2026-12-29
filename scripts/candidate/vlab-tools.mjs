@@ -1,5 +1,5 @@
 // This is a read-only projection of the authenticated Gateway, not a new
-// RPC endpoint. No tool names, paths or skills enter the dial-time prompt.
+// RPC endpoint. No directory dump, paths or guides in the dial-time prompt.
 import {validateTool} from '../../lab/realtime-direct-tools/tools.mjs';
 import {createMapToolSearch} from '../../lab/realtime-direct-tools/place-lookup.mjs';
 import {guidePage,skillIndex,summary} from './vlab-skills.mjs';
@@ -28,7 +28,8 @@ function access(t,catalog) {
 }
 
 const hints={
-  current:'当前后台会话的目标或运行状态、模型、用量。无参数',
+  session_status:'后台会话状态、模型、上下文与用量。无参数',
+  get_goal:'查询当前会话的目标状态。无参数',
   counts:'VLab 工作看板任务统计、数量和状态分布。无参数',
   map:'地图。找地点 {action:"find",query,near}，路线 {action:"route",from,to,mode}。地名含城市，模式 walking/driving/transit/bicycling',
   web:'公开网络搜索、网页资料'
@@ -39,7 +40,8 @@ function toolIndex(effective,catalog) {
   for (const t of records(effective)) {
     if (!/^[a-zA-Z][\w.-]{0,78}$/u.test(t.id)) continue;
     const mode=access(t,catalog);
-    const description=summary([hints[mode],t.rawDescription||t.description].filter(Boolean).join(' '));
+    const label=hints[mode==='current'?t.id:mode];
+    const description=summary([label,label && mode!=='web'?'':t.rawDescription||t.description].filter(Boolean).join(' '));
     byName.set(t.id,byName.has(t.id) ? null : {tool:t.id,description,mode,entry:t});
   }
   return [...byName.values()].filter(Boolean);
@@ -56,7 +58,7 @@ function results(items,query,offset) {
     const name=(x.tool??x.skill).toLowerCase(),body=x.description.toLowerCase();
     if (q==='*') return 1;
     if (name===q) return 10000;
-    let n=0;
+    let n=body.includes(q)?12:0;
     for (const w of words) n+=name.includes(w)?10:body.includes(w)?2:0;
     return n ? n+(x.mode?3:0)+(name.includes(q)?50:0) : 0;
   }
@@ -67,10 +69,25 @@ function results(items,query,offset) {
   return {matches:rows,total:all.length,...(offset+rows.length<all.length && {next:offset+rows.length})};
 }
 
+// A voice transcript may be in a different language than a plugin's
+// description. Offer a small sample of its registered names only on a miss.
+// Prefer one short, complete identifier per family. Never infer an action.
+function alternatives(skills) {
+  const seen=new Set(), names=[];
+  for (const {skill} of [...skills].sort((a,b)=>a.skill.length-b.skill.length)) {
+    const [family]=skill.toLowerCase().split(/[-_. ]/u);
+    if (seen.has(family) || skill.length>32) continue;
+    seen.add(family);
+    names.push(skill);
+    if (names.length===80) break;
+  }
+  return names.join(', ');
+}
+
 function publicArgs(args) {
   // Flat public parameters only. Never forward tools.invoke envelope fields.
   return Object.entries(args).every(([k,v])=>/^[a-z][a-z0-9_]{0,39}$/iu.test(k) &&
-    !/agent|actor|user|session|confirm|credential|scope|token|auth|secret|account|cookie|operator|origin|caller|path|command|header|constructor|prototype/i.test(k) &&
+    !/agent|actor|user|session|confirm|approval|elevat|privilege|role|admin|credential|scope|token|auth|secret|account|cookie|operator|origin|caller|path|command|header|method|permission|constructor|prototype/i.test(k) &&
     (typeof v==='string' && v.length<=1000 || typeof v==='boolean' || Number.isFinite(v)));
 }
 function projected(mode,name,output) {
@@ -145,24 +162,44 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
     } finally { release(); }
   }
 
+  async function search(query,offset) {
+    const [t,s]=await Promise.all([tools().catch(()=>null),skills().catch(()=>null)]);
+    if (!t && !s) return unavailable;
+    const hits=results([...(t??[]),...(s??[])],query,offset);
+    return {ok:true,...hits,...(!t||!s?{partial:true}:{}),
+      ...(!hits.total && s?.length && !offset && {skillNames:alternatives(s)})};
+  }
+
+  // A miss may be a display name or a guessed identifier. Return choices
+  // with the refusal, without ever running a near match.
+  async function missing(name) {
+    const {matches,skillNames}=await search(name,0);
+    return matches?.length || skillNames ? {ok:false,error:'名称未命中，未执行。可选项见下。',matches,skillNames} : refusal;
+  }
+
   async function execute(input,signal) {
-    if (!object(input) || ['query','skill','tool'].filter(k=>Object.hasOwn(input,k)).length!==1) return invalid;
+    // Some models serialize unused optional fields. Ignore only empty
+    // placeholders, never a second selector or nonempty authority field.
+    if (!object(input)) return invalid;
+    input={...input};
+    const selectors=['query','skill','tool'];
+    for (const k of selectors) if (input[k]==='') delete input[k];
+    if (selectors.filter(k=>Object.hasOwn(input,k)).length!==1) return invalid;
+    if (only(input.args,[])) delete input.args;
+    if (input.offset===0) delete input.offset;
     const {query,skill,tool,offset=0}=input;
     if (!Number.isSafeInteger(offset)||offset<0) return invalid;
-    if (word(query) && only(input,['query','offset'])) {
-      const [t,s]=await Promise.all([tools().catch(()=>null),skills().catch(()=>null)]);
-      if (!t && !s) return unavailable;
-      return {ok:true,...results([...(t??[]),...(s??[])],query,offset),...(!t||!s?{partial:true}:{})};
-    }
+    if (word(query) && only(input,['query','offset'])) return search(query,offset);
     if (word(skill) && only(input,['skill','offset'])) {
       const entry=(await skills()).find(s=>s.skill===skill);
-      if (!entry) return refusal;
+      if (!entry) return missing(skill);
       signal.throwIfAborted();
       return {ok:true,skill,...await guidePage(socket,entry,offset,signal)};
     }
     if (word(tool) && only(input,['tool','args'])) {
       const item=(await tools()).find(x=>x.tool===tool);
-      return item?.mode?run(item,input.args??{},signal):refusal;
+      if (!item) return missing(tool);
+      return item.mode?run(item,input.args??{},signal):refusal;
     }
     return invalid;
   }
@@ -175,7 +212,7 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
     },
     openLibrary(target,audit) {
       if (target!==sessionKey) throw Error('Invalid project');
-      return async (input,signal,callId)=>{
+      const invoke=async (input,signal,callId)=>{
         const start=now();
         signal.throwIfAborted();
         const result=await execute(input,signal).catch(()=>unavailable);
@@ -184,6 +221,14 @@ export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
           ...(result.ok && {name:result.skill??input.tool,matchCount:result.matches?.length}),ms:now()-start});
         return result;
       };
+      // Optional no-argument shortcuts, from the same warm catalog. Never
+      // wait, repeat native web tools or include guide text in a new turn.
+      invoke.quick=(snapshot?.list??[]).filter(t=>['current','counts'].includes(t.mode))
+        .map(t=>t.tool).sort().slice(0,4).reduce((s,name)=>{
+          const next=s?s+', '+name:name;
+          return next.length<=80?next:s;
+        },'');
+      return invoke;
     }
   };
 }

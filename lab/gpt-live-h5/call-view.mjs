@@ -243,7 +243,7 @@ export function createCallView(initial = {}) {
     get: () => state,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     set,
-    boardEvent(value, receipt, now) {
+    boardEvent(value, receipt, now, renderMarkdown) {
       const {boardApp:old} = state;
       const board = state.board?.title || state.board?.blocks?.length ? state.board : null;
       const {action, id} = value;
@@ -251,10 +251,15 @@ export function createCallView(initial = {}) {
         const base = old ?? {id, title:'一起试试', page:board, fromBlank:!board};
         set({boardApp:{...base, draft:id, reading:value.reading}});
       } else if (action === 'discard') {
-        if (old?.draft === id) set({boardApp:old.html ? {...old, draft:null, reading:false} : null});
+        if (old?.draft === id) set({boardApp:old.html || old.renderDocument ? {...old, draft:null, reading:false} : null});
       } else if (action === 'close') {
         set({boardApp:null});
         receipt({shown:false, text:'closed'});
+      } else if (action === 'document' && typeof renderMarkdown === 'function' &&
+                 typeof value.markdown === 'string' && value.markdown.trim()) {
+        const title=value.markdown.trim().match(/^#\s+([^\n]+)/u)?.[1].trim().slice(0,48) || '讲解资料';
+        set({boardApp:{id,serial:id,page:board,fromBlank:!board,title,receipt,
+          renderDocument:node=>renderMarkdown(node,value.markdown)}});
       } else if (action === 'open' && typeof value.html === 'string') {
         // A second open may only refine the caption. Acknowledge it with
         // the live state, without remounting the program or replaying a tap.
