@@ -2026,7 +2026,7 @@ export async function startVoicePhone({connectCandidate} = {}) {
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',
-      mediaCli:process.env.VOICE_MEDIA_CLI==='1'?createVoiceMediaCli({accounts:createMediaAccounts(
+      mediaCli:connectCandidate?gateway.labMedia:process.env.VOICE_MEDIA_CLI==='1'?createVoiceMediaCli({accounts:createMediaAccounts(
         join(homedir(),'.makaron','chat-keys.json'),join(homedir(),'.openclaw','secrets','store','MAKARON_API_KEY'))}):null,
       calendar:personalLark.calendar,larkRead:personalLark.read,larkForActor:lark.forActor,
       gptLive:gptLiveFromEnv(process.env,{gatewayRequest:(method,params,options)=>gateway.request(method,params,options)}),

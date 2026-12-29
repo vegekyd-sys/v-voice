@@ -5565,3 +5565,48 @@ test('camera shutter is a one-shot live edit cue, never a frame tick, still uplo
  assert.equal(cues().length,2);
  assert.equal(commands.length,4);
 });
+
+for (const state of ['image','video','revoked','foreign']) test('D owner creation keeps the structured fast path without shell access: '+state, async t=>{
+ const requests=[],commands=[],checks=[];
+ const sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
+ const gateway={
+  labSession:state==='foreign'?'other':sessionKey,
+  async authorizeMedia(key){checks.push(key);if(state==='revoked') throw Error('已撤回');},
+  async request(method){
+   if(method==='tools.catalog')return {groups:[]};
+   if(method==='chat.history')return {messages:[]};
+   throw Error('unexpected RPC '+method);
+  }
+ };
+ const f=await fixture(undefined,'ultra',{gateway,sessionKey,workspaceOwner:true,ownerMedia:true,
+  mediaCli:{sessionAccounts:true,forCall:async({scope})=>{
+   assert.equal(scope.owner,true);
+   return {execute:async command=>{commands.push(command);return {isError:false,media:{kind:state,url:'https://example.test/art'}};}};
+  }},
+  ultra:{workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,
+   createAsr(){return {connect:async()=>{},append(){},close(){}};},
+   chat:scriptedUltra(createUltraChat,async function*(r){
+    requests.push(r);
+    if(requests.length===1 && state!=='foreign'){
+     yield {type:'tools',calls:[{id:'art',name:'create_visual',args:{voice:'',kind:state==='video'?'video':'image',prompt:'纸雕红狐狸'}}]};
+    }else yield {type:'text',text:'收到。'};
+   }),async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}}
+ });
+ t.after(()=>f.service.dispose());
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'请给我做一个纸雕狐狸。'})),false);
+ await until(()=>requests.length>(state==='foreign'?0:1));
+ const names=requests[0].tools.map(tool=>tool.function.name);
+ assert.equal(names.includes('create_visual'),state!=='foreign');
+ assert(!names.includes('exec') && !names.includes('process'));
+ if(state==='foreign')return assert.deepEqual(checks,[]);
+ assert.deepEqual(checks,[sessionKey]);
+ const answer=requests[1].messages.find(m=>m.tool_call_id==='art').content;
+ if(state==='revoked'){
+  assert.match(answer,/已撤回/);
+  assert.deepEqual(commands,[]);
+ }else{
+  assert.equal(commands.length,1);
+  assert.match(commands[0],state==='video'?/fal-h3-max/:/gpt-image-2\.6-flare/);
+  assert.match(answer,/example\.test/);
+ }
+});

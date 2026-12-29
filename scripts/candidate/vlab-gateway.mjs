@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {createConnection} from 'node:net';
 import {once} from 'node:events';
 import {connectGatewayClient} from '../../lib/gateway-client.mjs';
+import {createLibrary} from './vlab-tools.mjs';
 import {visibleText} from '../../lab/realtime-direct-tools/backend.mjs';
 import {validateTool} from '../../lab/realtime-direct-tools/tools.mjs';
 
@@ -42,7 +43,7 @@ async function acquire(socketPath) {
   }
 }
 
-export async function labGateway({port,token,sessionKey,projects,leaseSocket,lookups=false,
+export async function labGateway({port,token,sessionKey,projects,leaseSocket,lookups=false,library,labMedia,
   connect=connectGatewayClient,lease=()=>acquire(leaseSocket)}) {
   if (port !== 24993 || !token || !/^agent:makaron:explicit:vlab-dev-voice-d-[a-z0-9-]{1,60}$/u.test(sessionKey))
     throw Error('Expected isolated VLab Gateway');
@@ -161,6 +162,7 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
   }
   return {
     labSession:sessionKey, openProject:projects.openProject,
+    ...(library && {...createLibrary({client,sessionKey,socket:library,enter}),labMedia}),
     projectStatus,
     projectReceipt({voiceSessionId,callId,runId}) {
       const t=tasks.get(runId);

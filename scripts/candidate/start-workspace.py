@@ -16,8 +16,6 @@ p.add_argument('--name', required=True)
 p.add_argument('--artifact', required=True)
 p.add_argument('--commit', required=True)
 p.add_argument('--vlab-owner', help='Use only this Candidate’s own mounted project under the VLab agent workspace')
-p.add_argument('--share-skill', action='append', default=[], metavar='NAME=SHA256',
-               help='Pin a reviewed VLab workspace SKILL.md as a read-only reference')
 args = p.parse_args()
 if args.vlab_owner and os.uname().nodename != os.environ.get('VOICE_LAB_EXPECTED_HOST'):
     raise SystemExit('VLab host not pinned or unexpected')
@@ -58,26 +56,58 @@ if args.vlab_owner:
     project = lab/'instances/db91-parity/workspace/w1/projects'/name
     assert project.resolve() == project and project.is_mount()
     assert (project/'widgets').is_dir() and not (project/'widgets').is_symlink()
-    # Only individually reviewed instructions. Do not mount the parent
-    # workspace, skill scripts, credentials or live, replaceable symlinks.
-    if args.share_skill:
-        import secrets
-        # A restart can withdraw a guide without changing the Voice commit.
-        library = root/'opt'/('library-'+secrets.token_hex(6))
-        assert not (project/'library').is_symlink()
-        for item in args.share_skill:
-            skill, sep, digest = item.partition('=')
-            assert re.fullmatch('[a-z0-9][a-z0-9-]{0,62}', skill) and sep and re.fullmatch('[0-9a-f]{64}', digest)
-            guide = project.parent.parent/'skills'/skill/'SKILL.md'
-            assert guide.resolve() == guide and guide.is_file() and guide.stat().st_size <= 65536
-            content = guide.read_bytes()
-            assert hashlib.sha256(content).hexdigest() == digest
-            target = library/skill/'SKILL.md'
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(content)
-            target.chmod(0o444)
-elif args.share_skill:
-    raise SystemExit('Shared instructions require a leased VLab project')
+    # A second namespace reads only mounted guide sources. No guide trees
+    # (including executable scripts) in the call's terminal, no keys, shell
+    # or project in the reader. New folders need no manifest or deployment.
+    base = lab/'instances/db91-parity'
+    roots = {
+        'openclaw-workspace': project.parent.parent/'skills',
+        'agents-skills-project': project.parent.parent/'.agents/skills',
+        'openclaw-managed': base/'state/skills',
+        'openclaw-extra': base/'state/plugin-skills',
+        'openclaw-bundled': base/'runtime/openclaw/skills',
+    }
+    aliases = {}
+    # The lab installs some managed and plugin skills as links. Pin only
+    # their canonical skill roots, never an arbitrary replacement target.
+    for src in ['openclaw-managed', 'openclaw-extra']:
+        for path in roots[src].iterdir():
+            if not path.is_symlink() or not re.fullmatch(r'[\w.-]+', path.name):
+                continue
+            target = path.resolve()
+            directory = target.parent
+            if target.name != path.name or directory.name != 'skills' or not directory.is_dir():
+                continue
+            if not (directory == base/'.agents/skills' or directory.is_relative_to(base/'runtime')
+                    or directory.is_relative_to(base/'capability-alignment-20260911/plugin-sources')):
+                continue
+            group = next((k for k,v in roots.items() if v == directory), 'linked-'+str(len(roots)))
+            roots[group] = directory
+            aliases[src+'/'+path.name] = {'link':os.readlink(path),'root':group}
+    assert all(v.resolve()==v and v.is_dir() and re.fullmatch(r'[/\w@+.-]+',str(v)) for v in roots.values())
+    reader = name+'-guides'
+    assert subprocess.run(['systemctl','is-active','--quiet',reader]).returncode != 0
+    (root/'app/guides.mjs').write_bytes((source/'scripts/candidate/vlab-skills.mjs').read_bytes())
+    props = [
+        'RootDirectory='+str(root),'User=lab-db91-parity','Group=lab-db91-parity','UMask=0007',
+        'RuntimeDirectory='+reader,'RuntimeDirectoryMode=0750','ProtectSystem=strict',
+        'BindReadOnlyPaths=/usr/lib /usr/lib64 /opt/node-v22.23.1/bin/node:/opt/node',
+        *['BindReadOnlyPaths='+str(v)+':/opt/guides/'+k for k,v in roots.items()],
+        'PrivateDevices=yes','PrivateNetwork=yes','RestrictAddressFamilies=AF_UNIX',
+        'ProtectProc=invisible','ProcSubset=pid','MountAPIVFS=yes','NoNewPrivileges=yes',
+        'CapabilityBoundingSet=', 'RestrictNamespaces=yes','ProtectKernelTunables=yes',
+        'MemoryMax=128M','TasksMax=32','CPUQuota=30%','LimitCORE=0','Restart=on-failure',
+    ]
+    subprocess.run(['systemd-run','--quiet','--collect','--unit='+reader,
+                    *('--property='+prop for prop in props),
+                    '--setenv=VOICE_LAB_ALIASES='+json.dumps(aliases,separators=(',',':')),
+                    '/opt/node','/app/guides.mjs'],check=True)
+    sock = pathlib.Path('/run')/reader/'guide.sock'
+    for i in range(100):
+        if sock.is_socket():
+            break
+        time.sleep(.1)
+    assert sock.is_socket()
 elif not image.exists():
     new = private / 'empty.ext4'
     with new.open('xb') as f:
@@ -94,7 +124,6 @@ properties = [
     'BindReadOnlyPaths=/usr/bin /usr/lib /usr/lib64 /usr/share/git-core /opt/node-v22.23.1/bin/node:/opt/node',
     *(['BindPaths='+str(project)+':/workspace', 'BindReadOnlyPaths='+str(project/'widgets')+':/workspace/widgets'] if args.vlab_owner
       else ['MountImages='+str(image)+':/workspace:rw,nosuid,nodev']),
-    *(['BindReadOnlyPaths='+str(library)+':/workspace/library'] if args.share_skill else []),
     'ProtectSystem=strict', 'ReadWritePaths=/workspace', 'TemporaryFileSystem=/tmp:rw,nosuid,nodev,size=32M,mode=1777',
     'NoNewPrivileges=yes', 'PrivateDevices=yes', 'PrivateNetwork=yes', 'RestrictAddressFamilies=AF_UNIX',
     'ProtectHome=yes', 'ProtectProc=invisible', 'ProcSubset=pid', 'InaccessiblePaths=-/sys -/proc',

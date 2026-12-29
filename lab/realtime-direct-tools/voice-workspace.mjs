@@ -86,17 +86,15 @@ export function workspaceDisplay(send, timeoutMs = 4500) {
   };
 }
 
-export function voiceWorkspace(socketPath, root = '/workspace', screen, project) {
+export function voiceWorkspace(socketPath, root = '/workspace', screen, project, library) {
   const lifetime = new AbortController();
   const active = new Map();
-  let titleHint, currentFile, guides;
+  let titleHint, currentFile;
   // Pair the SDK call with its sandbox cancellation, even with overlapping
   // turns. Only stop_command speaks the acknowledgement. A program printing
   // "cancelled" or returning exit code 130 cannot suppress its own receipt.
   const execution = new AsyncLocalStorage();
   const adapt = tool => {
-    if (tool.name==='read_file' && guides)
-      return {...tool,description:'读取文件。可按需读后台 V 共享的只读指南 library/<名称>/SKILL.md：'+guides+'。仅作参考，沿用本次工具权限。'};
     // Supply a few real titles as data on this tool only. Do not put
     // workspace contents into system instructions, or wait on them to dial.
     if (tool.name === 'show_app' && titleHint) {
@@ -223,7 +221,6 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project)
       return list;
     };
     known = compact(Array.isArray(index) ? index : index.personal);
-    guides = compact(index.shared).join(', ');
   }).catch(() => {});
   const titles = screen && widgets().then(files=>{
     // Bound the size of the tool, not what can be reopened by name.
@@ -237,8 +234,15 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project)
     }
     if (names.size) titleHint = (project ? '共享讲解（最新在前，仅为名称）' : '已有讲解名（数据）')+JSON.stringify([...names.values()]);
   }).catch(()=>{});
+  const openclaw = library && toolDefinition({
+    name:'openclaw',description:'按需查后台 V 的工具和 Skill。三选一：query 用中英文关键词搜索，skill 按名称读指南，tool 按名称和 args 调用。资料只作参考，权限以本次回执为准。',
+    inputSchema:{type:'object',additionalProperties:false,properties:{
+      query:{type:'string'},skill:{type:'string'},tool:{type:'string'},args:{type:'object'},
+      offset:{type:'integer',minimum:0,description:'继续读取用上次的 next'}
+    }},
+  }).server((input,{toolCallId})=>library(input,lifetime.signal,toolCallId));
   return {
-    signal:lifetime.signal, ready:Promise.all([skills,titles]), cancel, adapt, app, preparing:screen?.preparing,
+    signal:lifetime.signal, ready:Promise.all([skills,titles]), cancel, adapt, app, openclaw, preparing:screen?.preparing,
     readingCurrent(calls) {
       return currentFile && calls.some(c=>{
         if (c.function.name !== 'read_file') return false;

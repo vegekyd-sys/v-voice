@@ -1,0 +1,189 @@
+// This is a read-only projection of the authenticated Gateway, not a new
+// RPC endpoint. No tool names, paths or skills enter the dial-time prompt.
+import {validateTool} from '../../lab/realtime-direct-tools/tools.mjs';
+import {createMapToolSearch} from '../../lab/realtime-direct-tools/place-lookup.mjs';
+import {guidePage,skillIndex,summary} from './vlab-skills.mjs';
+
+const object=x=>x && typeof x==='object' && Object.getPrototypeOf(x)===Object.prototype;
+const only=(obj,fields)=>object(obj) && Object.keys(obj).every(k=>fields.includes(k));
+const word=s=>typeof s==='string' && s.trim().length && s.length<=120;
+const records=r=>(r.groups??[]).flatMap(g=>g.tools.map(t=>({...t,group:g.id})));
+const catalogOptions={agentId:'makaron',includePlugins:true};
+const refusal={ok:false,error:'本电话未开放此操作。目录或指南不能授予权限。'};
+const invalid={ok:false,error:'一次只传 query、skill 或 tool 和对应 args，检查名称及参数。'};
+const unavailable={ok:false,error:'本次未取得可用结果，不能当作成功。'};
+const map=createMapToolSearch();
+
+// tools.effective can list tools that tools.invoke doesn't admit, and the
+// current VLab build omits risk metadata for legacy tools. Only trust
+// *server* declarations. Descriptions and skill text never grant access.
+function access(t,catalog) {
+  if (t.source==='mcp' && t.pluginId==='node-mcp' && t.id==='v_map') return 'map';
+  const c=catalog.get(t.id);
+  if (!c || c.source!==t.source || c.pluginId!==t.pluginId || c.risk && c.risk!=='low') return;
+  if (c.source==='core' && c.group==='web') return 'web';
+  if (c.source==='core' && ['get_goal','session_status'].includes(t.id)) return 'current';
+  if (c.pluginId==='workboard' && t.id==='workboard_stats') return 'counts';
+  if (c.risk==='low' && c.tags?.includes('public') && c.tags.includes('read-only')) return 'public';
+}
+
+const hints={
+  current:'当前后台会话的目标或运行状态、模型、用量。无参数',
+  counts:'VLab 工作看板任务统计、数量和状态分布。无参数',
+  map:'地图。找地点 {action:"find",query,near}，路线 {action:"route",from,to,mode}。地名含城市，模式 walking/driving/transit/bicycling',
+  web:'公开网络搜索、网页资料'
+};
+function toolIndex(effective,catalog) {
+  if (effective.agentId!=='makaron') throw Error('Unexpected agent');
+  const byName=new Map();
+  for (const t of records(effective)) {
+    if (!/^[a-zA-Z][\w.-]{0,78}$/u.test(t.id)) continue;
+    const mode=access(t,catalog);
+    const description=summary([hints[mode],t.rawDescription||t.description].filter(Boolean).join(' '));
+    byName.set(t.id,byName.has(t.id) ? null : {tool:t.id,description,mode,entry:t});
+  }
+  return [...byName.values()].filter(Boolean);
+}
+
+// Keyword ranking only runs after the model chooses to search. No matching
+// against speech, no automatic dispatch or extra model on a normal turn.
+function results(items,query,offset) {
+  const q=query.trim().toLowerCase();
+  const words=new Set(q.match(/[a-z0-9]+|[\p{Script=Han}]+/gu));
+  for (const w of [...words]) if (/^\p{Script=Han}/u.test(w))
+    for (let i=1;i<w.length;i++) words.add(w.slice(i-1,i+1));
+  function score(x) {
+    const name=(x.tool??x.skill).toLowerCase(),body=x.description.toLowerCase();
+    if (q==='*') return 1;
+    if (name===q) return 10000;
+    let n=0;
+    for (const w of words) n+=name.includes(w)?10:body.includes(w)?2:0;
+    return n ? n+(x.mode?3:0)+(name.includes(q)?50:0) : 0;
+  }
+  const all=items.map(x=>[score(x),x]).filter(([n])=>n).sort(([a],[b])=>b-a);
+  const rows=all.slice(offset,offset+6).map(([,x])=>({
+    ...(x.tool?{tool:x.tool,callable:Boolean(x.mode)}:{skill:x.skill}),description:x.description.slice(0,160)
+  }));
+  return {matches:rows,total:all.length,...(offset+rows.length<all.length && {next:offset+rows.length})};
+}
+
+function publicArgs(args) {
+  // Flat public parameters only. Never forward tools.invoke envelope fields.
+  return Object.entries(args).every(([k,v])=>/^[a-z][a-z0-9_]{0,39}$/iu.test(k) &&
+    !/agent|actor|user|session|confirm|credential|scope|token|auth|secret|account|cookie|operator|origin|caller|path|command|header|constructor|prototype/i.test(k) &&
+    (typeof v==='string' && v.length<=1000 || typeof v==='boolean' || Number.isFinite(v)));
+}
+function projected(mode,name,output) {
+  const d=output.details;
+  if (mode==='counts') {
+    if (![d?.total,d?.active,d?.archived].every(Number.isSafeInteger)) return;
+    return {scope:'VLab',total:d.total,active:d.active,archived:d.archived,
+      byStatus:Object.fromEntries(Object.entries(d.byStatus??{}).filter(([k,v])=>/^[a-z_]{1,24}$/.test(k)&&Number.isSafeInteger(v)))};
+  }
+  if (mode==='current') {
+    if (name==='get_goal') return /^[a-z_]{1,30}$/u.test(d?.status)?{status:d.status}:undefined;
+    // session_status also contains authentication, balance and identifiers.
+    const lines=d?.statusText?.split('\n').filter(s=>/^(?:🧠 Model|🧮 Tokens|📚 Context):/u.test(s));
+    if (lines?.length) return lines.map(s=>summary(s.split('·')[0]));
+    return;
+  }
+  const data=output.content?.filter(c=>c.type==='text').map(c=>c.text).join('\n');
+  if (data) return {text:data.slice(0,3200),truncated:data.length>3200};
+}
+
+export function createLibrary({client,sessionKey,socket,enter,now=Date.now}) {
+  const scope={agentId:'makaron',sessionKey};
+  const catalog=async()=>new Map(records(await client.request('tools.catalog',catalogOptions,{timeoutMs:8000})).map(t=>[t.id,t]));
+  const skills=async()=>skillIndex(await client.request('skills.status',{agentId:'makaron'},{timeoutMs:5000}));
+  // A single warm-up on the service, never on the call path. Subsequent
+  // refreshes are coalesced. A miss doesn't disable project tools or calls.
+  let snapshot,pending;
+  function tools() {
+    if (snapshot && now()-snapshot.at<60000) return Promise.resolve(snapshot.list);
+    return pending??=Promise.all([client.request('tools.effective',scope,{timeoutMs:20000}),catalog()])
+      .then(([r,c])=>{
+        const list=toolIndex(r,c);
+        snapshot={at:now(),list};
+        return list;
+      }).finally(()=>{ pending=null; });
+  }
+  void tools().catch(()=>{});
+  async function run(item,args,signal) {
+    const {mode,tool:name}=item;
+    if (!object(args) || JSON.stringify(args).length>4096) return invalid;
+    if (mode==='current'||mode==='counts') {
+      if (!only(args,[])) return refusal;
+    } else if (mode==='map') {
+      if (!['route','find'].includes(args.action) ||
+          !only(args,args.action==='route'?['action','from','to','mode']:['action','near','query']) ||
+          !(args.action==='route'?[args.from,args.to]:[args.near,args.query]).every(word) ||
+          args.mode && !['walking','bicycling','driving','transit'].includes(args.mode)) return invalid;
+    } else if (mode==='web' && ['web_search','web_fetch'].includes(name)) {
+      try { args=validateTool(name,args); } catch { return invalid; }
+    } else if (!publicArgs(args)) return refusal;
+    if (mode!==access(item.entry,await catalog())) return refusal;
+    signal.throwIfAborted();
+    const release=await enter();
+    try {
+      const invoke=async(_,input)=>{
+        signal.throwIfAborted();
+        const r=await client.request('tools.invoke',{...scope,name,args:input},{timeoutMs:25000});
+        signal.throwIfAborted();
+        const info=r?.output?.details;
+        if (r?.ok!==true || !r.output || r.output.isError || info?.error || info?.disabled ||
+            info?.unavailable || info?.ok===false || info?.structuredContent?.ok===false) throw Error('Unavailable');
+        return r;
+      };
+      if (mode==='map') {
+        const result=await map[args.action==='route'?'route':'search']({...args,invoke});
+        if (result.route) return {ok:true,route:result.route};
+        if (result.places?.length) return {ok:true,places:result.places.slice(0,5)};
+        return unavailable;
+      }
+      const result=projected(mode,name,(await invoke(name,args)).output);
+      return result?{ok:true,result}:unavailable;
+    } finally { release(); }
+  }
+
+  async function execute(input,signal) {
+    if (!object(input) || ['query','skill','tool'].filter(k=>Object.hasOwn(input,k)).length!==1) return invalid;
+    const {query,skill,tool,offset=0}=input;
+    if (!Number.isSafeInteger(offset)||offset<0) return invalid;
+    if (word(query) && only(input,['query','offset'])) {
+      const [t,s]=await Promise.all([tools().catch(()=>null),skills().catch(()=>null)]);
+      if (!t && !s) return unavailable;
+      return {ok:true,...results([...(t??[]),...(s??[])],query,offset),...(!t||!s?{partial:true}:{})};
+    }
+    if (word(skill) && only(input,['skill','offset'])) {
+      const entry=(await skills()).find(s=>s.skill===skill);
+      if (!entry) return refusal;
+      signal.throwIfAborted();
+      return {ok:true,skill,...await guidePage(socket,entry,offset,signal)};
+    }
+    if (word(tool) && only(input,['tool','args'])) {
+      const item=(await tools()).find(x=>x.tool===tool);
+      return item?.mode?run(item,input.args??{},signal):refusal;
+    }
+    return invalid;
+  }
+
+  return {
+    async authorizeMedia(target) {
+      if (target!==sessionKey) throw Error('创作权限不可用');
+      const c=await catalog();
+      if (!['exec','process'].every(k=>c.get(k)?.source==='core')) throw Error('当前会话创作权限已撤回');
+    },
+    openLibrary(target,audit) {
+      if (target!==sessionKey) throw Error('Invalid project');
+      return async (input,signal,callId)=>{
+        const start=now();
+        signal.throwIfAborted();
+        const result=await execute(input,signal).catch(()=>unavailable);
+        signal.throwIfAborted();
+        audit({callId,operation:input?.query?'search':input?.skill?'guide':'invoke',ok:result.ok,
+          ...(result.ok && {name:result.skill??input.tool,matchCount:result.matches?.length}),ms:now()-start});
+        return result;
+      };
+    }
+  };
+}

@@ -978,8 +978,18 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const entries=(catalog.groups??[]).flatMap(g=>g.tools??[]),allowedTools=new Set(entries.map(t=>t.id));
     s.actorReader=allowedTools.has('exec')?actorReader:null;
     const mediaIdentity=mediaCli?.sessionAccounts ? s.mediaScope : !s.sessionBound&&!s.actorScoped;
-    s.mediaCliAvailable=Boolean(!s.workspaceSocket&&mediaCli&&mediaIdentity&&!s.unidentified&&!s.speakerRouting&&allowedTools.has('exec')&&allowedTools.has('process'));
+    // An isolated project can have an owner-only creation runner without
+    // granting Gateway exec/process or putting its key in the terminal.
+    const projectMedia=Boolean(s.workspaceSocket && s.mediaScope?.owner && mediaCli?.sessionAccounts &&
+      s.gateway.labSession===s.sessionKey && s.gateway.authorizeMedia);
+    s.mediaCliAvailable=Boolean(mediaCli&&mediaIdentity&&!s.unidentified&&!s.speakerRouting&&
+      (projectMedia||(!s.workspaceSocket&&allowedTools.has('exec')&&allowedTools.has('process'))));
     const authorizeMedia=async()=>{
+      if(projectMedia){
+        await s.gateway.authorizeMedia(s.sessionKey);
+        if(!current(s))throw Error('本次任务已取消');
+        return;
+      }
       const latest=await s.gateway.request('tools.catalog',{agentId:s.agentId,includePlugins:true},{timeoutMs:20000});
       if(!['exec','process'].every(id=>(latest.groups??[]).some(g=>(g.tools??[]).some(t=>t.id===id))))throw Error('当前会话创作权限已撤回');
       if(!current(s))throw Error('本次任务已取消');
@@ -1064,9 +1074,10 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     };
     const invoke=async(name,args,callId,signal)=>{
       if(signal.aborted||!current(s))throw Error('本次任务已取消');
-      if(!allowedTools.has(name))throw Error('OpenClaw 未开放这个工具');
-      if(name==='process'&&s.localExecutions?.has(args.sessionId))return s.localExecutions.poll(args.sessionId,{...args,signal});
       const mediaCommand=name==='exec'&&/^\s*makaron(?:\s|$)/u.test(args.command??'');
+      const creation=projectMedia && mediaCommand && photoJobs.get(callId)?.trace.upper===CREATE_VISUAL_TOOL.name;
+      if(!allowedTools.has(name)&&!creation)throw Error('OpenClaw 未开放这个工具');
+      if(name==='process'&&s.localExecutions?.has(args.sessionId))return s.localExecutions.poll(args.sessionId,{...args,signal});
       if(mediaCommand&&mediaCli?.sessionAccounts&&!s.mediaCliAvailable)throw Error('当前通话未开放前台创作，请使用已确认的会话入口');
       if(mediaCommand&&s.mediaCliAvailable){
         // Use only the media runner selected for this admitted call.
@@ -2040,7 +2051,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       const execTool=voiceTools.find(tool=>tool.name==='exec');
       if(execTool)voiceTools[voiceTools.indexOf(execTool)]=withExecutionLines({...execTool,description:execTool.description+' '+(visualCapable&&voiceTools.some(tool=>tool.name==='process')?SHORT_CALL_EXEC_ROUTE:'')+MEDIA_CLI_START_NOTICE});
     }
-    s.visualTool=s.mediaCliAvailable&&visualCapable&&voiceTools.some(tool=>tool.name==='exec')&&voiceTools.some(tool=>tool.name==='process');
+    s.visualTool=s.mediaCliAvailable&&visualCapable&&(projectMedia||voiceTools.some(tool=>tool.name==='exec')&&voiceTools.some(tool=>tool.name==='process'));
     if(s.visualTool)voiceTools.push(traitsOf(s).shortToolCalls?withShortPrompt(CREATE_VISUAL_TOOL):CREATE_VISUAL_TOOL);
     // The call's current picture, for the tools this call already has (live-frame.mjs): creation runs on the call's own media runner.
     s.frameUse=liveFrameUse({traits:traitsOf(s),unidentified:s.unidentified,publicVoice:s.publicVoice,lend:Boolean(frameLender),visualTool:s.visualTool,delegate:voiceTools.some(tool=>tool.name==='delegate_to_v')});
@@ -2235,7 +2246,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           // out of emit()'s transcript/session event observers.
           s.client.send(JSON.stringify({...event,voiceSessionId:s.id}));
         });
-        voiceOptions.workspace=voiceWorkspace(s.workspaceSocket,'/workspace',s.appDisplay,s.gateway.openProject?.(s.id));
+        voiceOptions.workspace=voiceWorkspace(s.workspaceSocket,'/workspace',s.appDisplay,s.gateway.openProject?.(s.id),
+          s.gateway.openLibrary?.(s.sessionKey,info=>audit({type:'tool.library',voiceSessionId:s.id,...info})));
       }
       if(!apiKeys.seedrealtime||!s.frameUse)return new UltraVoiceBridge(owned,voiceOptions);
       let handover=null;

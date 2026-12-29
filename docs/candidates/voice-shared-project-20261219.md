@@ -18,8 +18,10 @@
 
 - 电话直接使用 TanStack 的文件和命令工具。工具执行时可以继续说话。通话结束会关闭本次命令，已保存的文件留在项目里。明确委托给后台 V 的任务可以在挂断后继续。
 - 在服务存活期间，最近一小时内的委托状态由进程保管。重拨查最近一项时，回执带上对应的委托原文（最多 1,000 字符）和结果（最多 4,000 字符）。仅在查状态时读取，两者都不进入新通话的开场历史。重启或过期后以项目里的实际文件为准。双方没有同步完整的对话历史。
-- 隔离环境只转发目录中可用的 `web_search` 和 `web_fetch`。项目内检索走文件工具。账号级记忆、外部写入、宿主机命令和设备权限不随目录开放。
-- 用 `--share-skill 名称=SHA256` 逐个指定已检查的工作区指南。启动时核对内容并把说明挂到电话里的只读 `library/<名称>/SKILL.md`。脚本、依赖和凭据不会随说明进入沙箱。验证过的项目技能可以连同测试保存在 `skills/`。
+- 普通通话只新增一个 `openclaw` 入口。模型按需选择 `query` 搜索、`skill` 分页阅读、`tool` 携带 `args` 调用。目录从后台的 `tools.effective`、`tools.catalog` 和 `skills.status` 获取，工具目录按服务预热、按需刷新。检索只对工具查询做关键词排序，不读取用户语音，不替模型选任务。项目自己的 Skill 仍放在 `skills/`。
+- 能看见的工具未必能执行。服务端绑定会话，执行时再检查真实权限和回执。公开网页工具和有低风险、公开、只读标记的工具按声明接入。缺少风险标记的旧插件只开放明确收窄的读操作，包括本会话状态、目标状态、看板汇总和指定地点的地图。拒绝宿主机命令、真实消息、账号级记忆、设备操作、凭据和会话覆盖。后台没有该工具或需要确认时不自动提权或转交。
+- 独立指南读取进程只处理已列入当前目录的 `SKILL.md` 请求。原生技能目录按需读取。安装器创建的链接按启动时核对的目标根目录挂载，更换链接须重新核验。拒绝其他链接、非普通文件、疑似凭据和超限文件。文档不代表脚本已经安装或授权。
+- 仅授权的独立入口可用 `create_visual`。配置 `VOICE_MEDIA_CLI=1`，由 Web 单元以 `LoadCredential=makaron` 提供本机凭据。复用已有的模型、素材绑定、任务去重、成品与上屏回执，不给工作区命令提供媒体账号。
 
 ## VLab 的运行边界
 
@@ -27,12 +29,12 @@
 
 - 仅在专用 VLab 实例用独立 Voice 服务和私有入口。按 `vlab-dev/lab/README.md` 取得集成租约后创建项目。核对 `makaron` 实际工作区和 Gateway 进程所见的挂载一致。项目使用专属有限容量文件系统，禁止设备和提权，设置共享组与默认 ACL。不要改动上层目录权限。
 - 从同一提交生成 Voice 包和 `scripts/candidate/` 下的实验启动文件。后者不加入常规 Voice 发行包。用 `start-workspace.py --vlab-owner <租约所有者>` 启动独立沙箱。挂载单个项目，单独只读绑定 `widgets/`。沙箱没有网络、产品密钥和上层账户文件。
-- Web 用户只需能访问沙箱套接字和发布目录。将同一个 `widgets/` 挂到 `/run/<候选名称>-web/widgets`，用独立状态目录、讲解目录和服务凭据，运行 `start-vlab.mjs`。设置 `VOICE_LAB_NAME` 及匹配的 `VOICE_LAB_SESSION`，只允许 `agent:makaron:explicit:vlab-dev-<候选名称>-<后缀>`。入口和工作区都由服务端指定。
+- 启动沙箱时也会启动独立的 `-guides` 读取进程。Web 用户可访问沙箱、指南和租约的本地套接字及发布目录。将同一个 `widgets/` 挂到 `/run/<候选名称>-web/widgets`，用独立状态目录、讲解目录和服务凭据，运行 `start-vlab.mjs`。设置 `VOICE_LAB_NAME` 及匹配的 `VOICE_LAB_SESSION`，只允许 `agent:makaron:explicit:vlab-dev-<候选名称>-<后缀>`。入口和工作区都由服务端指定。
 - 共享识别额度时，D 可显式配置 `VOICE_LAB_ASR_QUOTA_FALLBACK=volc`，需要已有火山时间戳服务。参照[实时识别连接配额](https://www.alibabacloud.com/help/en/model-studio/rate-limit)，D 在一分钟内已建立或尝试五条连接后暂缓可选的备用连接，当前通话继续。仅在首次接通前收到明确限流时，关闭原连接并使用独立火山识别流，记录 `quota-fallback-volc`。不重放音频，不把该通计入千问速度对照。
 - 实验适配器使用 VLab 本机 Gateway 的 `chat.send` 且 `deliver=false`，只接收本项目任务，拒绝任意工具转发。后台仍使用 VLab 自身的 Agent 权限。不要把电话 Bash 的隔离范围当作后台权限范围。
 - `vlab-lease.py` 是 VLab 专用的本机租约服务。使用独立运行目录、独立所有者和受限套接字，按后台任务申请与释放租约。集成环境忙时拒绝新委托。普通语音和项目内编辑不占共享 Gateway 的集成租约。
-- 停止前确认没有通话和后台任务，依次停止专属 Web、临时隧道、沙箱与租约服务，再卸载项目并保留镜像。不要重启共享 Gateway。实验用的会话与租约适配器不能直接用于线上。
+- 停止前确认没有通话和后台任务，依次停止专属 Web、临时隧道、沙箱、指南与租约服务，再卸载项目并保留镜像。不要重启共享 Gateway。实验用的会话与租约适配器不能直接用于线上。
 
 ## 验收
 
-先运行 `node --test tests/voice-vlab-project.test.mjs lab/realtime-direct-tools/voice-workspace.test.mjs`，再运行 `npm test` 与 `npm run check:ios-shell`。在独立入口分别验证后台创建后电话改版、电话创建后后台改版、挂断后续做与新通话打开、后台结果播报。页面以实际按钮回执为准，跨通话以文件内容一致为准。合成音频验收不代表真机麦克风或真人抢话验收。
+先运行 `node --test tests/voice-vlab-library.test.mjs tests/voice-vlab-project.test.mjs lab/realtime-direct-tools/voice-workspace.test.mjs`，再运行 `npm test` 与 `npm run check:ios-shell`。在独立入口分别验证后台创建后电话改版、电话创建后后台改版、挂断后续做与新通话打开、后台结果播报。页面以实际按钮回执为准，跨通话以文件内容一致为准。合成音频验收不代表真机麦克风或真人抢话验收。

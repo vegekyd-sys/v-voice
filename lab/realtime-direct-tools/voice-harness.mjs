@@ -63,6 +63,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
     toolDefinition({name,description,inputSchema:parameters ?? {type:'object', properties:{}}})
       .server((args, {toolCallId}) => invoke({name,args,callId:toolCallId})));
   tools.push(workspace.cancel);
+  if (workspace.openclaw) tools.push(workspace.openclaw);
   if (workspace.app) tools.push(workspace.app);
   const createAdapter = () => {
     const client = createOpenAIClient({apiKey:'managed',baseURL:endpoint.replace(/\/chat\/completions$/u,''),
