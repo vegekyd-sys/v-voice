@@ -1,3 +1,17 @@
+// Private development builds only. Excluded from the public VOICE_UPDATES feed.
+export const IOS_PERSONAL_PHONE_CANDIDATE_UPDATE = {
+  version:'voice-ios-personal-phone.20261229.4',date:'2026-12-29',
+  title:'后台接收手机任务和查看 Fireworks 用量（个人开发版）',status:'candidate-validation',
+  items:[
+    '主屏幕上的「Relay 用量」支持 Fireworks 的 5 小时与月度额度。',
+    '修复手机空闲后能接到飞书任务，却一直停在原应用的问题。旧执行器的停止通知不会再覆盖新执行器的状态。',
+    '在「设置 → 控制这台 iPhone」里选择「允许并保持连接」。再次打开 V Voice 时自动连接，无需另外启动 Poki。',
+    '保持连接会在后台播放静音音频，增加耗电。选择「停止并断开」即可取消，也可以只允许本次运行。',
+    '首次使用请按 iOS 提示确认。系统许可有效时，重新打开会自动准备读屏。等后台接单显示「已开启」再切到飞书。敏感步骤仍需本人确认。',
+    '请保持手机解锁。强退或系统暂停后需重新打开 V Voice。',
+  ],
+};
+
 export const WEB_DIAL_CANDIDATE_UPDATE = {
   version:'voice-web-dial.20261028.1',date:'2026-10-28',
   title:'网页拨号减少重复等待（Candidate）',status:'candidate-validation',
@@ -228,6 +242,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
   ],
 };
 export const VOICE_UPDATES = [
+  {
+    version:'voice-relay-usage.20261229.1',date:'2026-12-29',
+    title:'在 iPhone 小组件查看 Fireworks 用量',status:'released',
+    items:[
+      '绑定个人入口后，「Relay 用量」小组件可以查看 Fireworks 的 5 小时和月度额度及重置时间。三个尺寸都显示完整名称。',
+      '最多展示四个订阅。某个订阅暂时读不到用量时，有数据的订阅会自动补位。中号和大号下方仍单独显示 DeepSeek 余额。',
+    ],
+  },
   {
     version:'voice-portrait.20261228.1',date:'2026-12-28',
     title:'视频通话里，和 V 拍张合影',status:'released',

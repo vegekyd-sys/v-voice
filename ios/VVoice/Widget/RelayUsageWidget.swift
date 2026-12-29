@@ -315,11 +315,18 @@ private struct UsageCard: View {
         }
     }
 
+    // Keep the meters aligned and reserve extra label space only for longer names.
+    private var compactLabelWidth: CGFloat {
+        let hasLongName = subscriptions.contains { shortName($0).count > 6 && (small || $0.name != highest?.0.name) }
+        return hasLongName ? (small ? 52 : 56) : (small ? 41 : 43)
+    }
+
     private func compactRow(_ row: Provider) -> some View {
         let value = limiting(row)
         return HStack(spacing: 4) {
             Text(shortName(row)).font(.system(size: small ? 11 : 12, weight: .medium))
-                .frame(width: small ? 41 : 43, alignment: .leading)
+                .allowsTightening(true).minimumScaleFactor(0.85)
+                .frame(width: compactLabelWidth, alignment: .leading)
             if let value {
                 meter(value)
                 Text(percent(value)).font(.system(size: small ? 12 : 13, weight: .semibold, design: .rounded))
