@@ -1391,12 +1391,13 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       turn:()=>s.latestUserTurn?.receivedAt,
       async media(argv,signal,callId) {
         let command;
-        try {command=mediaCommandFromArgv(argv);}
-        catch {return {ok:false,status:'not-started',error:'请用本次电话的素材编号，未提交。'};}
+        try {command=(mediaCli.prepare??mediaCommandFromArgv)(argv);}
+        catch (e) {return {ok:false,status:'not-started',submission:'not-submitted',error:e.message.slice(0,250)};}
         const epoch=s.epoch;
         const r=await awaitMedia(await invoke('exec',{command},callId,signal,true),signal,epoch);
         if (r?.isError || !r?.media) return {ok:false,status:r?.status??'unknown',submission:r?.submission,
-          error:r?.accountIssue?.message??(r?.submission==='not-submitted'?'参数未通过校验，未提交。':'没有取得作品，不可重复扣费。')};
+          error:r?.accountIssue?.message??(r?.submission==='not-submitted' ?
+            (r?.details?.code==='invalid_arguments'?r.error.slice(0,250):'未提交，未开始执行。'):'没有取得作品，不可重复扣费。')};
         return {ok:true,media:r.media,presentation:r.presentation};
       }
     } : undefined;

@@ -415,9 +415,16 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     if (failed) throw Error('photo source unavailable');
     return null;
   }
-  async function web(query, signal, searchNow) {
+  async function web(query, signal, searchNow, subject) {
     if (!searchNow) return null;
-    const pages = urlsIn(await searchNow(query)).slice(0, 5);
+    // With no image-search service, a regular web page labels the subject,
+    // not the kind of picture. Keep every identifying word and use the
+    // shorter name only if the page itself supplied that exact caption.
+    const words = subject && query.startsWith(subject+' ') && subject.length>=2 &&
+      plainerSearches(query)[0]===subject &&
+      query.slice(subject.length).trim().split(/\s+/u).every(w=>KIND_WORDS.has(w.toLowerCase()) || !w.replace(KIND,'')) ?
+      subject : query;
+    const pages = urlsIn(await searchNow(words)).slice(0, 5);
     // Every page is tried at once; the best-ranked one that has a usable picture wins.
     // Each attempt settles to a picture or null: one that fails after another
     // has already won must not become an unhandled rejection (that ended the
@@ -427,7 +434,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       if (!address) return null;
       const response = await get(address.href, signal, 'text/html');
       if (!/html/iu.test(response.headers.get('content-type') ?? '')) return null;
-      const found = pagePicture((await response.text()).slice(0, 600000), address.href, query);
+      const found = pagePicture((await response.text()).slice(0, 600000), address.href, words);
       const image = found && await publicHttps(found, {lookup});
       const result = image ? await picture(image.href, signal, address.hostname, query) : null;
       return result && !refused(query, result) && own(result, query) ? {...result, host: address.hostname} : null;
@@ -463,7 +470,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     }
     // Scraping the pages V's search finds is the last resort of a service without an image search:
     // it is slow, and it is where site logos and unrelated pictures came from.
-    if (!value && !braveKey) { try { value = await web(key, signal, searchNow); } catch { failed = true; } }
+    if (!value && !braveKey) { try { value = await web(key, signal, searchNow, subject); } catch { failed = true; } }
     // (`why` and `settled`: why there is none, and whether that is the answer or only "not just now".)
     if (!value && failed && !why) why = signal.aborted ? 'timeout' : 'unavailable';
     observe({type: 'board.photo', query: key, found: Boolean(value), ...(!value ? {why: why || 'none', settled: !failed} : {}), source: value?.source ?? null, bytes: value?.bytes.length ?? 0, durationMs: now() - started});

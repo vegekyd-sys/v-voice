@@ -82,6 +82,7 @@ function results(items,query,offset) {
     const name=(x.tool??x.skill).toLowerCase(),body=x.description.toLowerCase();
     if (q==='*') return 1;
     if (name===q) return 10000;
+    if (x.bins?.includes(q)) return 9000;
     let n=body.includes(q)?12:0;
     for (const w of words) n+=name.includes(w)?10:body.includes(w)?2:0;
     return n ? n+(x.mode?3:0)+(name.includes(q)?50:0) : 0;
@@ -213,8 +214,12 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
   function available(tools,skills) {
     return executable(tools) && skills?.length ? commands?.list(skills) : undefined;
   }
-  function usage(programs) {
-    return programs?.length ? {exec:{tool:'exec',args:{argv:['程序名','子命令','参数']},programs}} : {};
+  function usage(programs,related) {
+    const local=related && commands?.local?.(related);
+    return {
+      ...(programs?.length && {exec:{tool:'exec',args:{argv:['程序名','子命令','参数']},programs}}),
+      ...(local?.length && {bash:{programs:local,usage:'项目内直接用 bash。无网络和账号，指南里的脚本路径未挂载。'}})
+    };
   }
   async function search(query,offset,miss=false) {
     const [t,s]=await Promise.all([tools().catch(()=>null),skills().catch(()=>null)]);
@@ -223,9 +228,9 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
     const rows=programs?.length ? t.map(x=>x.tool==='exec'?{...x,mode:'command',
       description:'已授权 CLI，传 argv 数组。'+programs.map(p=>p.program+' '+p.usage.slice(0,42)).join(' ')}:x):t;
     const hits=results([...(rows??[]),...(s??[])],query,offset);
-    const relevant=hits.matches.some(x=>x.tool==='exec')?programs:
-      available(t,s?.filter(x=>hits.matches.some(m=>m.skill===x.skill)));
-    Object.assign(hits,usage(relevant));
+    const related=executable(t) && s?.filter(x=>hits.matches.some(m=>m.skill===x.skill));
+    const relevant=hits.matches.some(x=>x.tool==='exec')?programs:available(t,related);
+    Object.assign(hits,usage(relevant,related));
     // A short transcribed name can match only the middle of an unrelated
     // word. Keep those hits, but offer the same names as on a miss.
     const term=query.trim().toLowerCase();
@@ -280,8 +285,9 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
       signal.throwIfAborted();
       const reference=parts.length?parts.join('/'):undefined;
       const {links,reference:confirmed,...page}=await guidePage(socket,{...entry,reference},offset,signal);
-      const programs=commands && available(await tools(),[entry]);
-      return {ok:true,skill:name,...usage(programs),...(confirmed && {reference:confirmed}),...page,
+      const live=commands && await tools();
+      const programs=available(live,[entry]);
+      return {ok:true,skill:name,...usage(programs,executable(live) && [entry]),...(confirmed && {reference:confirmed}),...page,
         ...(links && {readWithSkill:links.map(path=>name+'/'+path)})};
     }
     if (word(tool) && only(input,['tool','args'])) {

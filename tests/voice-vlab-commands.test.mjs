@@ -2,12 +2,12 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {commandRegistry} from '../scripts/candidate/vlab-commands.mjs';
+import {dirname,join} from 'node:path';
+import {commandRegistry,ownerCommandServer} from '../scripts/candidate/vlab-commands.mjs';
 import {webProviders} from '../scripts/candidate/vlab-providers.mjs';
 import {createLibrary} from '../scripts/candidate/vlab-tools.mjs';
 import {labGateway} from '../scripts/candidate/vlab-gateway.mjs';
-import {mediaArgv,mediaCommandFromArgv,validateMediaArgv} from '../lab/realtime-direct-tools/media-cli.mjs';
+import {createVoiceMediaCli,mediaArgv,mediaCommandFromArgv,validateMediaArgv} from '../lab/realtime-direct-tools/media-cli.mjs';
 
 const agentId='makaron',sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
 const shell=fn=>({request:fn,stop(){},ready:true});
@@ -151,4 +151,79 @@ test('only the explicitly configured media runner accepts live catalog options, 
   assert.equal(validateMediaArgv(decoded,catalog).flags['video-model'],model);
   for (const option of ['1080p','--account','other']) assert.throws(()=>validateMediaArgv(decoded.map(x=>x==='720p'?option:x),catalog));
   for (const id of ['https://example.com','camera','/etc/hosts']) assert.throws(()=>mediaCommandFromArgv(args.map(x=>x==='v'?id:x)));
+});
+
+test('a workstation enforces its own command grant and returns only the projected receipt',async t=>{
+  const grant=await install(t);
+  const socket=join(await mkdtemp(join(tmpdir(),'vc-')),'s.sock');
+  t.after(()=>rm(dirname(socket),{recursive:true,force:true}));
+  const calls=[];
+  const server=await ownerCommandServer(grant,async(b,p)=>{
+    calls.push(p);
+    return {ok:true,raw:{identity:'lab',data:{title:'Receipt',size:3,password:'SECRET'}}};
+  });
+  await new Promise((resolve,reject)=>server.once('error',reject).listen(socket,resolve));
+  t.after(()=>server.close());
+  const client=async binding=>library(await commandRegistry([{...binding,socket}]));
+  const a=await client(grant);
+  const [one,two]=await Promise.all([a.ask(call(argv)),a.ask(call(argv))]);
+  assert.deepEqual(one,{ok:true,result:{'data.title':'Receipt','data.size':3}});
+  assert.deepEqual(two,one);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].body,'Hello\nworld');
+  assert(!JSON.stringify([a.logs,one]).includes('SECRET'));
+  // An accidental wider grant on the caller cannot add a new operation.
+  const changed=await client({...grant,rules:[{...grant.rules[0],prefix:['read']}]});
+  assert.equal((await changed.ask(call(['printer','read',...argv.slice(2)]))).ok,false);
+  assert.equal(calls.length,1);
+  await new Promise(resolve=>server.close(resolve));
+  assert.equal((await (await client(grant)).ask(call(argv))).status,'offline');
+  await assert.rejects(client({...grant,credential:{variable:'ACCOUNT_KEY',source:'other'}}));
+  await assert.rejects(ownerCommandServer({...grant,socket},()=>{}));
+});
+
+test('the device and the caller must both approve the identity and the receipt',async t=>{
+  const grant=await install(t);
+  const socket=join(await mkdtemp(join(tmpdir(),'vc-')),'s.sock');
+  t.after(()=>rm(dirname(socket),{recursive:true,force:true}));
+  const server=await ownerCommandServer(grant,async()=>({ok:true,raw:{identity:'other',data:{title:'wrong'}}}));
+  await new Promise((resolve,reject)=>server.once('error',reject).listen(socket,resolve));
+  t.after(()=>server.close());
+  const a=library(await commandRegistry([{...grant,socket}]));
+  assert.equal((await a.ask(call(argv))).status,'unknown');
+});
+
+test('read-only subcommand discovery is separately authorized and never admits arbitrary argv',async t=>{
+  const grant=await install(t);
+  const ran=[];
+  const a=library(await commandRegistry([{...grant,subcommandHelp:true}],async(g,p,s,help)=>{
+    ran.push({args:p.args,help});return {ok:true,result:'doc'};
+  }));
+  assert.equal((await a.ask(call(['printer','layout','size','--help']))).ok,true);
+  for(const args of [['layout'],['layout','admin=1','--help'],['--profile','other','--help'],['../exec','--help']])
+    assert.equal((await a.ask(call(['printer',...args]))).ok,false);
+  assert.deepEqual(ran,[{args:['layout','size','--help'],help:true}]);
+});
+
+test('the live catalog rejects a mismatched option before creating a board job, with the available values',()=>{
+  const model='new-video';
+  const catalog={video:[{model,minSeconds:4,maxSeconds:10,resolutions:['480p','1080p']}]};
+  const runner=createVoiceMediaCli({environment:{MAKARON_API_KEY:'fixture'},catalog});
+  const command=['makaron','video','create','--video-model',model,'--duration','5','--image','v','--script','Start'];
+  assert.throws(()=>runner.prepare([...command,'--video-resolution','720p']),/480p、1080p/u);
+  assert.throws(()=>runner.prepare(command.map(x=>x==='5'?'12':x)),/4 到 10/u);
+  assert.throws(()=>runner.prepare(command.map(x=>x==='v'?'https:\/\/example.com':x)));
+  assert.match(runner.prepare([...command,'--video-resolution','480p']),/--image v/u);
+  assert.equal(createVoiceMediaCli({environment:{MAKARON_API_KEY:'fixture'}}).prepare,undefined);
+});
+
+test('a newly discovered local dependency runs only through the isolated terminal',async()=>{
+  const a=library(await commandRegistry([],()=>assert.fail('unexpected host launch'),new Set(['printer'])));
+  const reply=await a.ask({query:'printer'});
+  assert.equal(reply.matches[0].skill,skill.name);
+  assert.deepEqual(reply.bash.programs,['printer']);
+  assert.equal(reply.exec,undefined);
+  assert.equal((await a.ask(call(argv))).ok,false);
+  a.enabled=false;
+  assert.equal((await a.ask({query:'printer'})).bash,undefined);
 });

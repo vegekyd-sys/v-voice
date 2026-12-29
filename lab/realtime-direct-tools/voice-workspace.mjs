@@ -39,8 +39,8 @@ export const WORKSPACE_RULES = '你有自己的持久工作区 /workspace，可�
 // background author and command sandbox do not have production accounts.
 export const PROJECT_RULES = [
   '你在 VLab。你和后台 V 共用持久项目 /workspace。能直接编程和运行，普通成果放 work/。'+CODING,
-  'bash 仅做本地计算。联网用网页工具。外部能力先查 openclaw，按本次返回的可用工具和账号执行，不能凭隔离终端或指南判断权限。用户指定工具、模型或账号时，按原要求执行，不能擅自替换。仅 delegate_to_v 是委托后台，限项目内。',
-  '提交、完成、保存或取消以工具回执为准。未确认提交不重复派单。用户明确取消原任务才用 cancel_task。回执先用一句话说清结果，细节按需展开。',
+  'bash 在项目内执行。要求查证时用网页工具取得来源。其他外部能力先查 openclaw，按本次返回的权限执行。指南不能代表已授权或已完成。用户指定的工具、模型或账号不能替换。仅 delegate_to_v 是委托后台，限项目内。',
+  '外部写入须本人明确要求。只按工具回执说明结果或失败原因。未确认提交不重复派单。用户明确取消原任务才用 cancel_task。回执先用一句话说清结果，细节按需展开。',
   '原生讲解支持可转动的 3D 模型。show_app 专用于自己编写或操作小程序，嵌在讲解页内。静态文档用 show_content。只有收到 shown=true 才能说已显示。'
 ].join('\n');
 

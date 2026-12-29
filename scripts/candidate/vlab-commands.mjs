@@ -2,6 +2,7 @@
 // and document their use. Neither skill text nor a caller can install a grant,
 // change its account or supply a shell, cwd, env, endpoint or file path.
 import {execFile} from 'node:child_process';
+import {createServer,request} from 'node:http';
 import {mkdtemp,readFile,rm,writeFile,mkdir,access} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -93,11 +94,72 @@ function project(result,rule) {
   return {ok:true,result:out};
 }
 
-export async function commandRegistry(bindings,launch=spawn) {
+
+// A separately authenticated workstation can hold an account. It accepts
+// only an argv array on a private Unix socket. Both ends parse the same
+// immutable grant. The workstation checks *its own* identity before launch.
+// Only projected fields cross the socket, even on a CLI failure.
+async function onOwner(socketPath,argv,rule,signal) {
+  return new Promise(resolve=>{
+    const stop=AbortSignal.any([signal,AbortSignal.timeout(50000)]);
+    let connected=false;
+    const offline={ok:false,status:'offline',error:'授权设备未连接，未提交。'};
+    const req=request({method:'POST',socketPath,path:'/',agent:false,signal:stop},async res=>{
+      try {
+        if (res.statusCode!==200) throw Error();
+        let data='';
+        for await (const buf of res.setEncoding('utf8')) {
+          data+=buf;
+          if (data.length>20000) throw Error();
+        }
+        const {ok,result,status,code}=JSON.parse(data);
+        if (ok===false && status==='denied')
+          return resolve(/^\d{1,12}$/u.test(code)?{...denied,code}:denied);
+        if (ok===false && status==='offline') return resolve(offline);
+        if (ok!==true || !result || Object.getPrototypeOf(result)!==Object.prototype ||
+            Object.keys(result).some(k=>!rule.returns.includes(k)) ||
+            rule.requiredReturns?.some(k=>!Object.hasOwn(result,k)||!result[k]) ||
+            !summary(JSON.stringify(result))) return resolve(unknown);
+        resolve({ok:true,result});
+      } catch {resolve(unknown);}
+    });
+    req.on('socket',s=>s.once('connect',()=>{connected=true;}));
+    req.on('error',()=>resolve(connected?unknown:offline));
+    req.end(JSON.stringify(argv));
+  });
+}
+
+export async function ownerCommandServer(grant,launch) {
+  if (grant.socket || grant.credential || grant.rules.some(r=>r.handler || !r.identity || !r.requiredReturns?.length) ||
+      typeof launch!=='function') throw Error('Missing owner grant');
+  const registry=await commandRegistry([grant],launch);
+  const name=basename(grant.program);
+  const eligible=[{skill:grant.skills?.[0]??name,bins:[name]}];
+  return createServer(async(req,res)=>{
+    try {
+      if (req.method!=='POST' || req.url!=='/') throw Error();
+      let body='';
+      for await (const buf of req.setEncoding('utf8')) {
+        body+=buf;
+        if (body.length>16000) throw Error();
+      }
+      const argv=JSON.parse(body);
+      if (!Array.isArray(argv) || argv[0]!==name || argv.at(-1)==='--help') throw Error();
+      const r=await registry.forCall()({argv},eligible,AbortSignal.timeout(44000));
+      // A rejected request never exposes account configuration or raw errors.
+      res.end(JSON.stringify(r.ok ? {ok:true,result:r.result} : {ok:false,status:r.status,code:r.code}));
+    } catch {res.writeHead(400).end();}
+  });
+}
+
+export async function commandRegistry(bindings,launch=spawn,terminal=new Set()) {
   const programs=new Map();
   for (const entry of bindings) {
     const name=basename(entry.program);
     const c=entry.credential;
+    if (entry.socket && (c || !/^\/[A-Za-z0-9_./-]{1,98}\.sock$/u.test(entry.socket) ||
+        entry.rules.some(r=>r.handler || !r.identity || !r.returns?.length || !r.requiredReturns?.length)))
+      throw Error('Invalid owner binding');
     if (c && (!id.test(c.source) || !!c.file===!!c.variable ||
         c.file && c.file.split('/').some(s=>!/^\.?[\w-][\w.-]*$/u.test(s)) ||
         c.variable && !/^[A-Z][A-Z_\d]+_(?:TOKEN|KEY)$/u.test(c.variable))) throw Error('Invalid CLI credential');
@@ -123,8 +185,8 @@ export async function commandRegistry(bindings,launch=spawn) {
       const binding=available(skills).find(([n])=>n===name)?.[1];
       if (!binding) return {...bad,available:list(skills)};
       const help=args.at(-1)==='--help';
-      if (help && binding.rules.some(r=>args.length-1<=r.prefix.length &&
-          args.slice(0,-1).every((s,i)=>s===r.prefix[i])))
+      if (help && (binding.subcommandHelp && args.length<=4 && args.slice(0,-1).every(s=>/^[a-z][a-z0-9-]{0,32}$/u.test(s)) ||
+          binding.rules.some(r=>args.length-1<=r.prefix.length && args.slice(0,-1).every((s,i)=>s===r.prefix[i]))))
         return launch(binding,{args},signal,true);
       const rule=binding.rules.find(r=>r.prefix.every((s,i)=>args[i]===s));
       const rejected={...bad,usage:binding.usage};
@@ -136,7 +198,8 @@ export async function commandRegistry(bindings,launch=spawn) {
       }
       const parsed=parse(rule,args);
       if (!parsed) return rejected;
-      const run=async()=>project(await launch(binding,parsed,signal,false),rule);
+      const run=async()=>binding.socket ? onOwner(binding.socket,argv,rule,signal)
+        : project(await launch(binding,parsed,signal,false),rule);
       if (!rule.write) return run();
       const request=JSON.stringify([name,parsed]);
       const key=JSON.stringify([name,rule.prefix,handlers.turn?.()??parsed]);
@@ -160,5 +223,11 @@ export async function commandRegistry(bindings,launch=spawn) {
     const r=project(await launch(binding,parsed,AbortSignal.timeout(7000),false),rule);
     return r.result?.[rule.catalog];
   }
-  return {list,forCall,catalog};
+  // An uncredentialed program advertised by a live Skill can run in the
+  // existing isolated terminal. Never turn a bin name into a host command.
+  function local(skills) {
+    const names=skills.flatMap(s=>[...s.bins??[],s.skill]);
+    return [...new Set(names.filter(n=>id.test(n) && !programs.has(n) && terminal.has(n)))].slice(0,12);
+  }
+  return {list,local,forCall,catalog};
 }

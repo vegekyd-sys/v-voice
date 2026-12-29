@@ -1,11 +1,11 @@
 // Private development builds only. Excluded from the public VOICE_UPDATES feed.
 export const VOICE_D_LIBRARY_UPDATE = {
-  version:'voice-d-company-tools.20261229.1',date:'2026-12-29',
+  version:'voice-d-company-tools.20261229.2',date:'2026-12-29',
   title:'在电话里按需使用 V 的工具（Candidate D）',status:'candidate-validation',
   items:[
-    '找到技能后可以直接运行已授权的命令，查询可用模型和报价，或者继续创作。以实际回执确认结果。',
-    '在 VLab 的共享后台忙时，也能通过 V 的搜索插件查公开资料。',
-    '仅限本次实验入口。工作区终端看不到账号，普通聊天不会加载整份工具目录。',
+    '按需查找 V 的工具和技能，在电话里查资料、查模型和报价。项目中已安装的本地程序可以直接使用。',
+    '本人授权的设备在线时，可以按明确要求新建私有飞书文档。没有开放读取旧文档、分享或发消息。',
+    '指定创作模型时先核对可用参数。普通电话和默认快速创作保留原路径。',
   ],
 };
 export const IOS_USAGE_REFRESH_CANDIDATE_UPDATE = {

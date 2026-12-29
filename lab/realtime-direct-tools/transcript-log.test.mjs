@@ -718,8 +718,11 @@ test('on-demand catalog records only operation and approved identifier, no queri
  const f=await fixture(t);f.created();
  for(const [operation,ok,name] of [['search',true,'SECRET'],['guide',true,'project-skill'],['invoke',false,'SECRET']])
    assert(f.log.audit({type:'tool.library',voiceSessionId:'v1',callId:'demo',operation,ok,name,ms:36,query:'SECRET',args:{key:'SECRET'},result:'SECRET'}));
+ for(const [ok,program,status] of [[false,'SECRET','denied'],[true,'printer','SECRET'],[true,'/path/SECRET','SECRET']])
+   assert(f.log.audit({type:'tool.library',voiceSessionId:'v1',callId:'demo',operation:'invoke',name:'exec',ok,program,status}));
  await f.log.close();
  const rows=(await f.rows()).filter(row=>row.type==='tool.library');
- assert.deepEqual(rows.map(r=>r.name),[undefined,'project-skill',undefined]);
+ assert.deepEqual(rows.map(r=>r.name),[undefined,'project-skill',undefined,undefined,'exec','exec']);
+ assert.deepEqual(rows.slice(-3).map(r=>[r.status,r.program]),[['denied',undefined],[undefined,'printer'],[undefined,undefined]]);
  assert(!JSON.stringify(rows).includes('SECRET'));
 });

@@ -688,3 +688,24 @@ test('a lab page may use the exact on-screen subject, never another label or a g
     assert.deepEqual(asked,subject==='候鸟展馆'?[query,subject]:[query]);
   }
 });
+
+test('regular web pages carry the subject as caption, even when the board requested artwork',async()=>{
+  for(const [query,subject,expected] of [
+    ['候鸟展馆 官方照片','候鸟展馆',true],
+    ['候鸟展馆 官方照片','展馆',false],
+    ['候鸟展馆 官方照片',undefined,false],
+    ['候鸟展馆 南门 照片','候鸟展馆',false],
+    ['候鸟展馆 2023 海报','候鸟展馆',false]
+  ]){
+    const calls=[];
+    const finder=createPhotoFinder({lookup,languages:[],fetchImpl:async url=>{
+      if(url==='https://birds.example/page')return html('<img alt="候鸟展馆" src="/building.png">');
+      if(url==='https://birds.example/building.png')return image(distinct());
+      throw Error('Unexpected');
+    }});
+    const picture=await finder.find(query,{completePrefetch:true,subject,
+      search:async term=>{calls.push(term);return {results:[{url:'https://birds.example/page'}]};}});
+    assert.equal(Boolean(picture),expected,query);
+    assert.deepEqual(calls,[expected?subject:query]);
+  }
+});

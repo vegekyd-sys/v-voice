@@ -60,7 +60,7 @@ const specs={edit:['image-model','aspect','image','ref'],create:['image','title'
 // (As many as the models take: the call's image model as CALL_IMAGE_MODEL says, FAL H3 Max nine images.)
 const repeats={edit:{ref:CALL_IMAGE_MODEL.references},'video create':{image:9}};
 const https=value=>{try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password;}catch{return false;}};
-export function validateMediaArgv(argv,catalog) {
+export function validateMediaArgv(argv,catalog,reference=https) {
   const verb=argv[0]==='video'?argv.slice(0,2).join(' '):argv[0];
   if(!Object.hasOwn(specs,verb))throw Error('仅支持图片生成/保存、视频生成/查询');
   // (A picture's description written as --prompt, as models often write it, is the description.)
@@ -81,9 +81,14 @@ export function validateMediaArgv(argv,catalog) {
   const model=flags[video?'video-model':'image-model'];
   const custom=(video && model!=='fal-h3-max') || (image && model!==CALL_IMAGE_MODEL.id);
   const option=custom && model && catalog?.[video?'video':'image']?.find(row=>row.model===model);
-  if(custom && !option)throw Error('必须使用本次指定的创作模型');
-  if(option && video && (+flags.duration<option.minSeconds || +flags.duration>option.maxSeconds))
-    throw Error('所选模型不支持这个时长，本次未提交。');
+  if(custom && !option)throw Error(catalog?'模型不在当前账户目录。查目录核对准确标识，未提交。':'必须使用本次指定的创作模型');
+  if(option && video){
+    const seconds=Number(flags.duration??5),quality=flags['video-resolution'];
+    if(seconds<option.minSeconds || seconds>option.maxSeconds)
+      throw Error('当前模型支持 '+option.minSeconds+' 到 '+option.maxSeconds+' 秒，未提交。');
+    if(quality && !option.resolutions?.includes(quality))
+      throw Error('当前模型可用的 --video-resolution 为 '+(option.resolutions??[]).join('、')+'，未提交。');
+  }
   if(flags.aspect&&!/^\d{1,2}:\d{1,2}$/u.test(flags.aspect))throw Error('无效画幅');
   // (A length it cannot make is said so, so the caller can be told what it can: "三十秒" is asked for often.)
   if(verb==='video create'&&flags.script&&!/^([5-9]|1[0-5])$/u.test(flags.duration??'5'))throw Error('本地校验未提交、未扣费：这里一条视频只能做 5 到 15 的整数秒，最长 15 秒。用户要更长的，用 delegate_to_v 交后台去拼（告诉用户要多等一会儿）；用户同意先看 15 秒的，再按 15 秒重新提交。不到 5 秒的按 5 秒做。');
@@ -95,7 +100,7 @@ export function validateMediaArgv(argv,catalog) {
     const missing=images.map((_,index)=>index+1).filter(n=>!references.includes(n));
     if(missing.length){flags.script=missing.map(n=>'<<<media_'+n+'>>>').join(' ')+' '+flags.script;argv[argv.indexOf('--script')+1]=flags.script;}
   }
-  for(const key of ['image','ref'])for(const value of lists[key]??[])if(verb!=='create'&&!https(value))throw Error('参考图必须是 HTTPS 媒体链接');
+  for(const key of ['image','ref'])for(const value of lists[key]??[])if(verb!=='create'&&!reference(value))throw Error('参考图必须是 HTTPS 媒体链接');
   // (Every picture given is part of what the command is: two commands that differ in a second picture are not the same request.)
   for(const [key,values] of Object.entries(lists))if(values.length>1)flags[key]=values.join(' ');
   if(verb==='create'&&!flags.image)throw Error('只能保存本通话已生成图片');
@@ -109,13 +114,17 @@ const videoPending=result=>!result.isError&&/\b(?:is rendering|is queued|is proc
 const quote=value=>"'"+String(value).replaceAll("'","'\\''")+"'";
 // Reuse the normal board and its reference resolution for a CLI chosen
 // from a Skill. Only existing picture ids can be lent to this invocation.
-export function mediaCommandFromArgv(argv) {
+const localReference=s=>/^(?:v|[ap]\d{1,5})$/u.test(s);
+export function mediaCommandFromArgv(argv,catalog) {
   if (argv[0]!=='makaron' || !(argv[1]==='edit' || argv[1]==='video' && ['create','status'].includes(argv[2])) ||
       argv.some((s,i)=>typeof s!=='string' || /[\0\r\n]/u.test(s) ||
-        ['--image','--ref'].includes(argv[i-1]) && !/^(?:v|[ap]\d{1,5})$/u.test(s)))
+        ['--image','--ref'].includes(argv[i-1]) && !localReference(s)))
     throw Error('仅支持本电话的素材编号，未提交。');
   const command=argv.map(s=>/^[\w.:-]+$/u.test(s)?s:quote(s)).join(' ');
   if (JSON.stringify(mediaArgv(command))!==JSON.stringify(argv.slice(1))) throw Error('无效命令，未提交。');
+  // Check the live options before lending pictures, opening a board card
+  // or starting a paid job. The runner still validates the resolved URLs.
+  if (catalog) validateMediaArgv(argv.slice(1),catalog,localReference);
   return command;
 }
 
@@ -131,7 +140,8 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
   if ((!accounts && !environment.MAKARON_API_KEY) || (environment.MAKARON_URL && environment.MAKARON_URL !== 'https://www.makaron.app')) return null;
   const env=Object.fromEntries(['PATH','LANG','LC_ALL'].filter(k=>environment[k]).map(k=>[k,environment[k]]));
   env.PATH=[path.dirname(process.execPath),env.PATH].filter(Boolean).join(path.delimiter);
-  return {sessionAccounts:Boolean(accounts),forCall:async({scope,register,authorize}={})=>{
+  return {sessionAccounts:Boolean(accounts),...(catalog && {prepare:argv=>mediaCommandFromArgv(argv,catalog)}),
+    forCall:async({scope,register,authorize}={})=>{
     if (accounts && !scope) throw Error('通话没有已确认的 Makaron 会话绑定');
     const directory=await fs.realpath(await fs.mkdtemp(path.join(baseDirectory,'voice-media-')));await fs.chmod(directory,0o700);
     const files=new Map(),tasks=new Map(),requests=new Map(),turnRequests=new Map(),lastPoll=new Map(),active=new Map(),latest=new Map(),savedFiles=new Map();let tail=Promise.resolve();

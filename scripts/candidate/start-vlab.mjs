@@ -1,7 +1,7 @@
 // Invoke only for the independent VLab service. Not part of the production package.
 import {hostname} from 'node:os';
 import {join} from 'node:path';
-import {readFile,writeFile} from 'node:fs/promises';
+import {readFile,readdir,writeFile} from 'node:fs/promises';
 import {createMediaAccounts} from '../../lab/realtime-direct-tools/media-accounts.mjs';
 import {createVoiceMediaCli} from '../../lab/realtime-direct-tools/media-cli.mjs';
 import {startVoicePhone} from '../../lab/gpt-live-h5/server.mjs';
@@ -25,7 +25,11 @@ if (process.env.VOICE_LAB_PROGRAMS==='1') {
   if (access.sessionKey!==sessionKey || access.project!==name) throw Error('Incorrect lab account');
   const binding=access.bindings.find(b=>b.rules.some(r=>r.handler==='media'));
   if (!binding?.program.endsWith('/makaron') || binding.credential?.source!=='makaron') throw Error('Media account mismatch');
-  commands=await commandRegistry(access.bindings);
+  // The workspace unit mounts /usr/bin read-only, plus its own Node.
+  // Its shell cannot see service credentials or /usr/local/bin.
+  const bins=new Set(['node',...(await readdir('/usr/bin',{withFileTypes:true}))
+    .filter(f=>f.isFile()).map(f=>f.name)]);
+  commands=await commandRegistry(access.bindings,undefined,bins);
   providers=await mountedProviders(access.web);
   mediaBinary=binding.program;
   catalog=await commands.catalog('makaron').catch(()=>undefined);
