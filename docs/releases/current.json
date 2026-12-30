@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-iphone-control-20261229",
-  "version": "voice-iphone-control.20261229.1",
-  "entryCommit": "888957ee0397277648692b38cb6a9d8f4599406e",
-  "deviceEntryCommit": "888957ee0397277648692b38cb6a9d8f4599406e",
-  "filesSha256": "331bf8c7a16327ea6b3d6a401a7d2c89783a4a460212c51262d5f1890b3ee2ce",
-  "registration": "voice-iphone-control-20261229/release.json",
-  "previousEntryCommit": "985ce78c812322b1232b081e8996c43854635126",
+  "release": "voice-ultra-duplex-20261230",
+  "version": "voice-ultra-duplex.20261230.3",
+  "entryCommit": "033f64b3634e664d5b3a253e07bbb2ec547b18c1",
+  "deviceEntryCommit": "033f64b3634e664d5b3a253e07bbb2ec547b18c1",
+  "filesSha256": "c7aca71b2db13e3449e75120769e28f40ad219faff5ce0d3efff89234cb3a348",
+  "registration": "voice-ultra-duplex-20261230/release.json",
+  "previousEntryCommit": "888957ee0397277648692b38cb6a9d8f4599406e",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-29T17:36:26+08:00",
-  "runtimeDifference": "首页补充个人版独立操作 iPhone 的说明。语音工具和任务详情统一显示「手机操控」，仅向已核实的本人手机派单。"
+  "validatedAt": "2026-12-30T10:55:17+08:00",
+  "runtimeDifference": "Ultra 网页电话在插话时可以先暂停，再由模型判断继续听、回答或续讲。修正 16 kHz 收音时长，部分外放设备收音变弱时会暂时调低网页播放音量。"
 }
