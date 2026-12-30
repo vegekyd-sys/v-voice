@@ -9,7 +9,7 @@ import {constants} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
 import {summary} from './vlab-skills.mjs';
-import {illustrated,preparePictures,stagePictures,wireLimit} from './vlab-attachments.mjs';
+import {illustrated,pictureBatch,stagePictures,wireLimit} from './vlab-attachments.mjs';
 
 const bad={ok:false,status:'not-started',error:'命令未提交。照本次目录里的 argv 用法调用，不能改账号、指定文件或另开终端。'};
 const unknown={ok:false,status:'unknown',error:'没有取得可核验的回执，不能当作已完成或重新提交。'};
@@ -207,7 +207,7 @@ export async function ownerCommandServer(grant,launch) {
 function describe(rule,syntax) {
   if (rule.handler) return syntax[rule.handler](rule.prefix);
   const flags=Object.entries(rule.flags??{}).map(([k,v])=>{
-    const option=k+' '+(v==='illustrated'?'Markdown（可配图 ![说明](https://图片直链) 或 ![说明](image:图片关键词)，最多 6 张）':v);
+    const option=k+' '+(v==='illustrated'?'Markdown（原图优先 ![说明](https://图片直链)，缺来源可用 ![说明](image:图片关键词)，最多 6 张）':v);
     return rule.required?.includes(k)?option:'['+option+']';
   });
   return [...rule.prefix,...flags,...(rule.switches??[]).map(k=>'['+k+']')].join(' ');
@@ -245,6 +245,7 @@ export async function commandRegistry(bindings,launch=spawn,terminal=new Set(),s
   function forCall(handlers={}) {
     const submit=writeLedger();
     const scope=handlers.scope??randomUUID();
+    const preparePictures=pictureBatch();
     return async ({argv},skills,signal,callId,resources)=>{
       if (!Array.isArray(argv) || !argv.length || argv.length>48 || !argv.every(text) || JSON.stringify(argv).length>16000)
         return bad;
@@ -279,12 +280,14 @@ export async function commandRegistry(bindings,launch=spawn,terminal=new Set(),s
         if (files) {
           if (files.length!==refs.length) return rejected;
         } else if (refs.length) {
-          try { files=await preparePictures(refs,resources?.picture,signal); }
-          catch(e) {
-            return {...rejected,error:'第 '+(e.index??1)+' 张图未取得，整份都没有提交。请换成可用的公开图片直链或更准确的图片关键词，保留其余内容。'};
-          }
+          const batch=await preparePictures(refs,resources?.picture,signal);
+          if (batch.missing.length) return {...rejected,missing:batch.missing,
+            error:'第 '+batch.missing.join('、')+' 张图未取得，整份尚未提交。请一次换齐缺图，保留其余内容。关键词没有找到时，改用来源网站的公开 PNG、JPEG 或 WebP 图片直链。'};
+          files=batch.files;
+          let admitted=false;
+          try { admitted=await resources?.admitted(name,refs); } catch { /* fail closed */ }
+          if (!admitted) return {...bad,submission:'not-submitted',error:'无法确认当前权限，尚未提交。'};
         }
-        if (refs.length && !handlers.incoming && !await resources?.admitted(name,refs)) return rejected;
         signal.throwIfAborted();
         return binding.socket ? onOwner(binding.socket,argv,rule,signal,files,scope)
           : project(await launch(binding,{...parsed,...(files?.length && {files})},signal,false,rule,scope),rule);

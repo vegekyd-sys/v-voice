@@ -43,10 +43,11 @@ export async function imageAddress(value,resolve=lookup) {
   // environment proxy, DNS rebinding or fallback to an unchecked AAAA.
   const answers=await resolve(url.hostname,{all:true,family:4});
   for (const {address} of answers) {
-    const [a,b]=address.split('.').map(Number);
+    const [a,b,c]=address.split('.').map(Number);
     if (isIP(address)!==4 || [0,10,127].includes(a) || a>=224 || a===169 && b===254 ||
-        a===172 && b>=16 && b<=31 || a===192 && [0,2,88,168].includes(b) ||
-        a===100 && b>=64 && b<=127 || a===198 && [18,19,51].includes(b) || a===203 && b===0)
+        a===172 && b>=16 && b<=31 || a===192 && (b===168 || b===0 && [0,2].includes(c) || b===88 && c===99) ||
+        a===100 && b>=64 && b<=127 || a===198 && ([18,19].includes(b) || b===51 && c===100) ||
+        a===203 && b===0 && c===113)
       throw Error('Non-public picture');
   }
   if (!answers.length) throw Error('Missing address');
@@ -74,18 +75,31 @@ export async function downloadPicture(value,signal) {
   } finally { response.destroy(); }
 }
 
-export async function preparePictures(refs,resolve,signal) {
-  const stop=AbortSignal.any([signal,AbortSignal.timeout(16000)]);
-  const pending=new Map();
-  return Promise.all(refs.map(async (ref,index)=>{
-    try {
-      if (!pending.has(ref)) pending.set(ref,resolve(ref,stop));
-      const data=await pending.get(ref);
-      stop.throwIfAborted();
-      if (!extension(data)) throw Error();
-      return data.toString('base64');
-    } catch { throw Object.assign(Error('Missing picture'),{index:index+1}); }
-  }));
+// Collect all missing positions in one pass. Retain just the successful
+// pictures from the last incomplete batch in this call, never after submission.
+export function pictureBatch() {
+  const retained=new Map();
+  return async (refs,resolve,signal)=>{
+    signal.throwIfAborted();
+    const stop=AbortSignal.any([signal,AbortSignal.timeout(7000)]);
+    const pending=new Map();
+    const cancelled=Promise.withResolvers();
+    stop.addEventListener('abort',()=>cancelled.resolve(null),{once:true});
+    const fetchOne=async ref=>{
+      if (retained.has(ref)) return retained.get(ref);
+      const data=await Promise.race([resolve(ref,stop),cancelled.promise]);
+      return extension(data) ? data.toString('base64') : null;
+    };
+    const files=await Promise.all(refs.map(ref=>{
+      if (!pending.has(ref)) pending.set(ref,fetchOne(ref).catch(()=>null));
+      return pending.get(ref);
+    }));
+    signal.throwIfAborted();
+    const missing=files.flatMap((data,i)=>data?[]:[i+1]);
+    retained.clear();
+    if (missing.length) files.forEach((data,i)=>{if (data) retained.set(refs[i],data);});
+    return {files,missing};
+  };
 }
 
 // Only generated basenames in a fresh private directory. No supplied name

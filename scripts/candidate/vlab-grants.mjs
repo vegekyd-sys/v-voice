@@ -21,8 +21,8 @@ export function gatewayGrants(bindings=[]) {
   for (const b of bindings) {
     const {source,pluginId,id,inputs={},required=[],result,usage,write=false}=b;
     const input=Object.entries(inputs);
-    if (!name.test(id) || grants.has(id) || !['plugin','core','mcp'].includes(source) ||
-        (source==='core' ? pluginId!=null : !pluginId || !name.test(pluginId)) ||
+    if (!args.id(id) || grants.has(id) || !['plugin','core','mcp'].includes(source) ||
+        (source==='core' ? pluginId!=null : !args.id(pluginId)) ||
         typeof usage!=='string' || !usage.trim() || usage.length>200 || typeof write!=='boolean' ||
         !required.every(k=>Object.hasOwn(inputs,k)) || !Object.keys(result).length ||
         !input.every(([k,t])=>safe(k) && (Array.isArray(t)?t.length && t.every(args.id):Object.hasOwn(args,t))))

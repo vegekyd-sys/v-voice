@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {commandRegistry,ownerCommandServer} from '../scripts/candidate/vlab-commands.mjs';
 import {gatewayGrants} from '../scripts/candidate/vlab-grants.mjs';
-import {imageAddress,illustrated} from '../scripts/candidate/vlab-attachments.mjs';
+import {imageAddress,illustrated,pictureBatch} from '../scripts/candidate/vlab-attachments.mjs';
 import {verifiedLauncher} from '../scripts/candidate/vlab-receipts.mjs';
 import {createLibrary} from '../scripts/candidate/vlab-tools.mjs';
 
@@ -82,6 +82,33 @@ test('image input rejects indirect paths and private or ambiguous destinations b
 
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
 const content='A report\n![Chart](image:Chart)';
+test('one missing-image receipt lists every failed position and reuses only the unfinished batch',async()=>{
+  const prepare=pictureBatch();
+  const pending=Promise.withResolvers(),seen=[];
+  const get=async ref=>{
+    seen.push(ref);
+    if (ref==='missing') throw Error('missing');
+    if (ref==='slow') return pending.promise;
+    return png;
+  };
+  const group=prepare(['good','slow','missing','good'],get,signal());
+  assert.deepEqual(seen,['good','slow','missing']);
+  pending.resolve(null);
+  assert.deepEqual((await group).missing,[2,3]);
+  const fixed=await prepare(['new','good','other'],get,signal());
+  assert.deepEqual(fixed.missing,[]);
+  assert.equal(fixed.files.length,3);
+  assert.deepEqual(seen,['good','slow','missing','new','other']);
+  await prepare(['good'],get,signal());
+  assert.equal(seen.length,6);
+});
+
+test('cancelling an image batch never waits for a stuck provider or submits a partial result',async()=>{
+  const controller=new AbortController();
+  const work=pictureBatch()(['pending'],()=>new Promise(()=>{}),controller.signal);
+  controller.abort();
+  await assert.rejects(work,{name:'AbortError'});
+});
 const publish=body=>({tool:'exec',args:{argv:['publisher','publish','--title','Report','--input',body]}});
 async function setup(t) {
   const root=await mkdtemp(join(tmpdir(),'vp-'));
