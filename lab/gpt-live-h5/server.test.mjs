@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {get} from 'node:http';
+import {createHash} from 'node:crypto';
+import {brotliDecompressSync} from 'node:zlib';
 import { createLiveH5Server ,callAttemptLimit} from "./server.mjs";
 import {gptLiveFromEnv} from '../realtime-direct-tools/gpt-live-auth.mjs';
 import {createDirectVoiceService} from '../realtime-direct-tools/session.mjs';
@@ -528,6 +531,39 @@ test('TV entry uses bundled engine without changing identity snapshot or other t
  const versioned=tv.match(/src="\.\/(tv-entry\.bundle\.mjs\?v=[a-f0-9]{64})"/)[1];
  assert.match((await fetch(f.url+'/'+versioned)).headers.get('cache-control'),/immutable/);
  const bundle=await fetch(f.url+'/tv-entry.bundle.mjs');assert.equal(bundle.status,200);assert.match(bundle.headers.get('content-type'),/javascript/);
+ assert.equal(f.calls.length,0);
+});
+
+test('prepare Opus on the phone entry and transfer the exact fingerprinted assets',async t=>{
+ const directVoice={dispose(){}};
+ const f=await fixture(t,{directVoice});
+ const entry=await fetch(f.url+'/',{headers:{'accept-encoding':'br'}});
+ assert.equal(entry.headers.get('content-encoding'),null);
+ const html=await entry.text();
+ assert.match(html,/modulepreload" href="\.\/assets\/opus-0\.1\.1\/decoder\.mjs"/);
+ assert.match(html,/decoder\.mjs" fetchpriority="low" data-phone-opus>/);
+ assert.doesNotMatch(html,/<link[^>]+decoder\.wasm/);
+ const [,bundle,revision]=html.match(/src="\.(\/app-bundle\.mjs\?v=([a-f0-9]{64}))"/);
+ for (const asset of [bundle,'/assets/opus-0.1.1/decoder.mjs','/assets/opus-0.1.1/decoder.wasm']) {
+   const url=f.url+asset;
+   const raw=await fetch(url,{headers:{'accept-encoding':'identity'}});
+   assert.equal(raw.status,200);
+   const bytes=Buffer.from(await raw.arrayBuffer());
+   if (asset===bundle) assert.equal(createHash('sha256').update(bytes).digest('hex'),revision);
+   const res=await new Promise((resolve,reject)=>get(url,{headers:{'accept-encoding':'br'}},resolve).once('error',reject));
+   const parts=[];
+   for await (const part of res) parts.push(part);
+   assert.equal(res.headers.vary,'Accept-Encoding');
+   assert.equal(res.headers['content-encoding'],'br');
+   assert.equal(res.headers['cache-control'],raw.headers.get('cache-control'));
+   const data=Buffer.concat(parts);
+   assert.ok(data.length<bytes.length*0.7);
+   assert.deepEqual(brotliDecompressSync(data),bytes);
+ }
+ const tv=await (await fetch(f.url+'/?tv=1')).text();
+ assert.doesNotMatch(tv,/<link[^>]+(?:data-phone-opus|decoder\.wasm)/);
+ const preview=await fixture(t,{preview:true,directVoice});
+ assert.doesNotMatch(await (await fetch(preview.url+'/')).text(),/<link[^>]+(?:data-phone-opus|decoder\.wasm)/);
  assert.equal(f.calls.length,0);
 });
 

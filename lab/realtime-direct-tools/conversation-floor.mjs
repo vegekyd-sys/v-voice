@@ -54,6 +54,11 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
     s.yieldWait = null;
   }
 
+  function newerPreview(s, id = s.yieldWait?.responseId) {
+    return Boolean(s.agentYield && id && s.playing && s.bridge?.pendingAcoustic?.(id) &&
+      s.playback.snapshot()?.responseId===id);
+  }
+
   function armYield(s, ms) {
     const wait = s.yieldWait;
     if (!wait) return;
@@ -61,6 +66,21 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
     if (ms) wait.ms = ms;
     wait.timer = setTimeout(() => {
       if (s.yieldWait !== wait || !current(s)) return;
+      if (newerPreview(s)) {
+        // The device has its own 2.5 s watchdog. Retire the old wait
+        // without changing the new cursor or assigning it to a turn.
+        s.yieldWait = null;
+        return;
+      }
+      // Ultra's final can still be in flight at the generic 3 s release.
+      // On a confirmed pause the bounded floor judge owns that same
+      // cursor. Releasing here would play up to another second of the
+      // retired line before the judge's 4 s fallback. Keep its existing
+      // deadline, including the hard limit on speech corrections.
+      const floor=s.floor;
+      if (s.agentYield && s.playing && floor?.state==='judging' && floor.answer && !floor.resolved &&
+          floor.responseId===wait.responseId && traitsOf(s).providerTurnEvents===true &&
+          s.playback.pausedOnDevice?.() && s.playback.snapshot()?.responseId===wait.responseId) return;
       s.yieldWait = null;
       s.playback.paused(false);
       const position = s.playback.snapshot();
@@ -82,7 +102,7 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
     s.floor = position ? {state: 'heard', responseId: position.responseId, position, held: []} : null;
   }
 
-  function end(s, recognized) {
+  function end(s, recognized, echoTail) {
     // A verdict on the preceding "mm" can arrive in the middle of the next
     // utterance. Its suppression must end before this final is judged.
     if (recognized && s.floor?.state === 'dropped' && s.bridge?.answersFloor === true) begin(s);
@@ -100,9 +120,18 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
         s.bridge?.floorVerdict?.('none');
       }
     }
+    if (!recognized && echoTail?.id && s.agentYield && !s.nativeRuntime && s.playing &&
+        !s.floor && (!s.yieldWait || s.yieldWait.responseId===echoTail.id) &&
+        s.playback.pausedOnDevice?.() && s.playback.snapshot()?.responseId===echoTail.id &&
+        Number.isSafeInteger(echoTail.ms) && echoTail.ms>0 && echoTail.ms<=800) {
+      endYield(s);
+      s.yieldWait={responseId:echoTail.id,echoTail:true};
+      armYield(s,echoTail.ms);
+      return true;
+    }
     if (!s.yieldWait) return;
     if (recognized) armYield(s);
-    else { endYield(s); s.playback.paused(false); }
+    else if (!newerPreview(s)) { endYield(s); s.playback.paused(false); }
   }
 
   function reset(s) {
@@ -179,10 +208,10 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
       ignore(s, item.call);
     }
     floor.held = [];
-    endYield(s);
-    s.playback.paused(false);
+    const prior = newerPreview(s,floor.responseId);
+    if (!prior) { endYield(s); s.playback.paused(false); }
     s.bridge?.floorVerdict?.('dropped');
-    const event = {type: 'input.speech.ignored', preservedResponseId: floor.responseId};
+    const event = {type: 'input.speech.ignored', preservedResponseId: floor.responseId, ...(prior && {prior:true})};
     if (floor.heard) Object.assign(event, {reason: 'not-addressed', text: floor.heard, turnId: floor.turnId});
     emit(s, event);
   }
@@ -279,12 +308,28 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
     const awaitingFloorAnswer = () => current(s) && s.floor?.state === 'judging' && Boolean(s.floor.answer) && !s.floor.resolved;
     return {
       awaitingFloorAnswer,
-      ...(s.agentYield && {agentYield:true, previewYield(id) {
+      ...(s.agentYield && {agentYield:true, previewYield(id, acoustic=false) {
         if (!id || !current(s) || !s.bridge?.agentFloor || !s.playing ||
-            s.playback.snapshot()?.responseId!==id || s.floor?.state==='judging' ||
-            s.floor?.state==='heard' && s.floor.responseId!==id) return false;
+            s.playback.snapshot()?.responseId!==id ||
+            (s.floor?.state==='heard' || s.floor?.state==='judging') && s.floor.responseId!==id) return false;
+        const earlier = s.floor?.state==='judging';
+        if (earlier && !(acoustic===true && newerPreview(s,id))) return false;
         // One advisory hold, never a new user turn or an irreversible clear.
-        emit(s,{type:'input.speech.yield',responseId:id,...(!s.yieldWait && {awaitingOnset:true})});
+        emit(s,{type:'input.speech.yield',responseId:id,...(acoustic===true && {acoustic:true}),...((earlier || !s.yieldWait) && {awaitingOnset:true})});
+        return true;
+      }, previewHeld(id) {
+        // The cursor can arrive before the first ASR word (and yieldWait).
+        // Scope this observation to its response. No floor state change.
+        return Boolean(id && current(s) && s.playing && s.playback.pausedOnDevice?.() &&
+          s.playback.snapshot()?.responseId===id);
+      }, synthesisWait(id) {
+        if (id && current(s) && s.playing && !s.nativeRuntime && s.bridge?.agentFloor)
+          return s.downlink?.synthesisWait?.(id);
+      }, finalYield(id,turnId) {
+        if (!id || !turnId || !awaitingFloorAnswer() || !s.bridge?.agentFloor ||
+            s.floor.turnId!==turnId || s.floor.responseId!==id || s.yieldWait?.responseId!==id ||
+            !s.playing || s.playback.snapshot()?.responseId!==id || s.playback.pausedOnDevice?.()) return false;
+        emit(s,{type:'input.speech.yield',responseId:id});
         return true;
       }}),
       pausedOnDevice:()=>current(s) && Boolean(s.yieldWait && s.playback.pausedOnDevice?.()),
@@ -293,7 +338,8 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
       // can still change direction and only a final can retire the audio.
       resumePlaying(id) {
         if (!current(s) || !s.bridge?.agentFloor || !id || s.floor?.responseId !== id ||
-            s.yieldWait?.responseId !== id || !s.playing || s.playback.snapshot()?.responseId !== id) return false;
+            s.yieldWait?.responseId !== id || !s.playing || s.playback.snapshot()?.responseId !== id ||
+            newerPreview(s,id)) return false;
         endYield(s,id);
         s.playback.paused(false);
         emit(s,{type:'input.speech.ignored',preservedResponseId:id});
@@ -341,6 +387,7 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
       },
       onInputSpeech(active, detail) {
         if (!current(s)) return;
+        let retained=false;
         const recognized = detail?.recognized === true;
         if (active && detail?.typed) releaseDropped(s);
         if (!detail?.typed && (s.nativeDuplex || (s.seeing && traitsOf(s).nativeDuplex) || traitsOf(s).providerTurnEvents === true)) {
@@ -353,7 +400,7 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
             if (recognized && detail?.roomOverlap && !s.floor && interruptedId != null &&
                 stillPlaying(s)?.responseId === interruptedId) begin(s);
             interruptedId = undefined;
-            end(s, recognized);
+            retained=end(s, recognized, detail?.echoTail);
           }
         }
         // GPT reports speech boundaries here before sending a final transcript.
@@ -363,7 +410,10 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
           s.userSpeaking = active;
           s.lastUserAt = now();
         }
-        emit(s, active ? {type: 'input.speech.started'} : {type: 'input.speech.stopped', recognized});
+        const prior = s.agentYield && (active ? detail?.prior===true :
+          !recognized && (retained || newerPreview(s,s.playback.snapshot()?.responseId)));
+        emit(s, {type: active ? 'input.speech.started' : 'input.speech.stopped',
+          ...(!active && {recognized}), ...(prior && {prior:true})});
       },
     };
   }
@@ -388,7 +438,7 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
       isPlaybackEcho: (text, {after = false} = {}) => playbackEchoGuard && s.surface === 'phone' &&
         (after || s.playing === true) && s.playbackText.echo(text, {after}),
       onToolCall: call => gate(s, 'tool', null, () => {
-        if (s.yieldWait?.timer) armYield(s);
+        if (s.yieldWait?.timer && !s.yieldWait.echoTail) armYield(s);
         routeOutput('tool', call, () => request.onToolCall(call));
       }, call),
       onAudio(audio, metadata) {
