@@ -1,4 +1,13 @@
 // Private development builds only. Excluded from the public VOICE_UPDATES feed.
+export const ULTRA_CAPTURE_CANDIDATE_UPDATE = {
+  version:'voice-ultra-duplex.20261230.2',date:'2026-12-30',
+  title:'Ultra 外放收音保护',status:'candidate-validation',
+  items:[
+    '使用部分蓝牙音箱打网页电话时，如果 V 讲话会让麦克风声音明显变弱，网页会自动调低外放，方便你插话。',
+    '减少在安静后刚开口就被当作背景声过滤的情况。短促叫停时，允许两次声音判断的峰值稍微错开。',
+    '挂断后点「回看打断」可以查看收音保护时长。降低音量不会被计作停声。',
+  ],
+};
 export const IOS_USAGE_REFRESH_CANDIDATE_UPDATE = {
   version:'voice-ios-personal-phone.20261229.5',date:'2026-12-29',
   title:'在桌面刷新订阅用量（个人开发版）',status:'candidate-validation',
@@ -250,6 +259,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
   ],
 };
 export const VOICE_UPDATES = [
+  {
+    version:'voice-ultra-duplex.20261230.3',date:'2026-12-30',
+    title:'Ultra 网页电话更容易插话了',status:'released',
+    items:[
+      'V 说话时，你可以直接插话。听到你要接话，V 可以先暂停，等你说完再回答。遇到附和或旁聊，可以从原处接着讲。',
+      '使用部分蓝牙音箱外放时，如果麦克风收音持续变弱，网页会暂时调低 V 的声音，帮助听清你的插话。系统音量保持不变。',
+      '修复部分网页电话把你的语音加速传给 V 的问题，减少短句开头被当作背景声过滤的情况。',
+    ],
+  },
   {
     version:'voice-iphone-control.20261229.1',date:'2026-12-29',
     title:'只用 V Voice 就能操作 iPhone',status:'released',

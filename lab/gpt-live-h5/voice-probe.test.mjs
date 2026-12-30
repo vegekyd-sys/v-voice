@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createVoiceProbe,secondRiseFloor} from './voice-probe.mjs';
+import {createVoiceProbe,createCaptureProtection,secondRiseFloor} from './voice-probe.mjs';
 import {floor, rub, knocks, bang, crinkle, warble, vowel, reseed} from '../../scripts/candidate/noise-sounds.mjs';
 
 function onset(mic, render=[], rate=48000) {
@@ -61,4 +61,72 @@ test('only a separated second burst above a steady bed can borrow the paired pro
  assert.equal(read({gap:db(10,-25)}),undefined);
  assert.equal(read({second:db(7,-38).concat([-20])}),undefined);
  assert.equal(read({second:db(8,-34)}),undefined);
+});
+
+test('a shared syllable is not a whole echo when the caller takes over',()=>{
+ const probe=createVoiceProbe();
+ let seed=1729;
+ const noise=()=>((seed=Math.imul(16807,seed)>>>0)/2**32-.5)*.3;
+ const reference=Array.from({length:40},()=>Float32Array.from({length:80},noise));
+ for (const frame of reference) probe.render(frame.buffer);
+ const feed=(leak,i)=>{
+   const x=leak?reference[i]:Float32Array.from({length:80},noise);
+   probe.remember(Int16Array.from({length:480},(_,j)=>Math.round(x[Math.floor(j/6)]*(leak?12000:16500))));
+ };
+ // Shifted, quieter echo followed by louder independent speech.
+ for (let i=0;i<20;i++) feed(i<8,12+i);
+ assert.equal(probe.echo(),false);
+ // Real leak despite a lost 20 ms frame and a polarity change.
+ for (let i=0;i<20;i++) probe.remember(Int16Array.from({length:480},(_,j)=>
+   Math.round(reference[11+i+(i>=8?1:0)][Math.floor(j/6)]*(i<8?7000:-5000))));
+ assert.equal(probe.echo(),true);
+ probe.reset();
+ assert.equal(probe.echo(),false);
+ for (let i=0;i<20;i++) feed(true,i);
+ assert.equal(probe.echo(),true);
+});
+
+function channel() {
+ const guard=createCaptureProtection(), reference=new Float32Array(320).fill(.12);
+ let seed=4871;
+ const sound=db=>Int16Array.from({length:480},()=>Math.round(((seed=Math.imul(seed,1664525)+1013904223|0)/2147483648)*56756*10**(db/20)));
+ const feed=(count,db,playing,render=playing)=>{
+   const levels=[];
+   for(let i=0;i<count;i++){
+     if(render)guard.render(reference.buffer);
+     const value=guard.input(sound(db),playing);
+     if(value)levels.push(value);
+   }
+   return levels;
+ };
+ return {feed,guard};
+}
+
+test('three minutes of playout cannot expire a verified loss or react to interleaved voices',()=>{
+ const {feed,guard}=channel();
+ assert.deepEqual(feed(75,-53,false),[]);
+ assert.deepEqual([...new Set(feed(55,-61,true))],[8]);
+ // The corrected capture floor has recovered. Do not oscillate in response.
+ for(let second=0;second<185;second++){
+   const levels=feed(50,second%3===0?-21:-53,true);
+   assert.deepEqual([...new Set(levels)],[8]);
+ }
+ assert.equal(guard.snapshot().captureLossEvents,1);
+ assert.deepEqual(feed(85,-53,false),[]);
+ assert.deepEqual(feed(120,-53,true),[]);
+ assert.equal(guard.snapshot().captureTrimDb,0);
+});
+
+test('no double-talk trim for zeros, a steady noisy room, a rise, a short dip or an empty render queue',()=>{
+ for(const [base,under,render] of [[-53,-120,true],[-120,-65,true],[-62,-60,true],[-54,-56,true],[-40,-50,true],[-50,-63,false]]){
+   const {feed,guard}=channel();
+   feed(80,base,false);
+   assert.deepEqual(feed(80,under,true,render),[]);
+   assert.deepEqual(feed(20,-25,true),[]);
+   assert.equal(guard.snapshot().captureLossEvents,0);
+ }
+ const {feed}=channel();
+ feed(70,-53,false);
+ assert.deepEqual(feed(13,-65,true),[]);
+ assert.deepEqual(feed(110,-53,true),[]);
 });

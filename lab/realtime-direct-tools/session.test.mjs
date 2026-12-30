@@ -135,11 +135,11 @@ test('a staged output overflow retires only that lane and leaves the live call u
 
 test('browser audio lifecycle counters reach the audit through a fixed scalar whitelist',async t=>{
  const f=await fixture();t.after(()=>f.service.dispose());
- f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.stats',inputBytes:960,contextState:'interrupted',contextTimeMs:2000,inputFrames:1,trackLive:true,trackMuted:false,pageHidden:false,audio:'SECRET',deviceId:'SECRET'})),false);
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.stats',inputBytes:960,contextState:'interrupted',echoRemovedFrames:1,captureHz:48000,echoCancellation:true,noiseSuppression:true,autoGainControl:false,captureLossDb:7,captureLossEvents:1,captureTrimDb:7,protectionMs:2850,overlapStarts:2,overlapStops:1,overlapWithinSecond:1,lastOverlapStopMs:816,audibleReturns:0,contextTimeMs:2000,inputFrames:1,trackLive:true,trackMuted:false,pageHidden:false,audio:'SECRET',deviceId:'SECRET'})),false);
  const row=f.audit.find(e=>e.type==='client.playback-stats');
- assert.deepEqual(row.stats,{inputBytes:960,inputFrames:1,contextTimeMs:2000,trackMuted:false,trackLive:true,pageHidden:false,contextState:'interrupted'});
+ assert.deepEqual(row.stats,{inputBytes:960,inputFrames:1,contextTimeMs:2000,trackMuted:false,echoRemovedFrames:1,captureHz:48000,echoCancellation:true,noiseSuppression:true,autoGainControl:false,captureLossDb:7,captureLossEvents:1,captureTrimDb:7,protectionMs:2850,overlapStarts:2,overlapStops:1,overlapWithinSecond:1,lastOverlapStopMs:816,audibleReturns:0,trackLive:true,pageHidden:false,contextState:'interrupted'});
  assert(!JSON.stringify(row).includes('SECRET'));
- f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.stats',inputFrames:-1,contextState:'SECRET',trackLive:'SECRET'})),false);
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.stats',inputFrames:-1,echoRemovedFrames:'SECRET',captureTrimDb:-3,captureLossDb:'SECRET',captureLossEvents:1.1,protectionMs:'SECRET',captureHz:1e10,echoCancellation:{},noiseSuppression:1,autoGainControl:[],overlapStarts:-1,overlapStops:'SECRET',audibleReturns:[],overlapWithinSecond:1.1,lastOverlapStopMs:1e10,contextState:'SECRET',trackLive:'SECRET'})),false);
  assert.deepEqual(f.audit.filter(e=>e.type==='client.playback-stats').at(-1).stats,{});
 });
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {observeRoom,recoverInterval,recognitionClock} from './ultra-room.mjs';
+import {observeRoom,recoverInterval,recognitionClock,foregroundContinues,sustainedRise} from './ultra-room.mjs';
 import {OnlineSpeakerTracker} from '../speaker-native/online-speaker.mjs';
 import {UltraVoiceBridge, ultraFloorNote, ULTRA_SPEECH_RULES} from './ultra-voice-provider.mjs';
 import {TOOLS} from './tools.mjs';
@@ -3698,5 +3698,86 @@ test('only a sustained new foreground over a weaker adjacent source warrants a d
     r.accepted('two');
     assert.equal(r.renewedForeground(origin),false);
     r.close();
+  }
+});
+
+test('only sustained silence after a held interruption can send one recognizer hint, never a final',async t=>{
+  const {createSpeechEvidence}=await import('./speech-evidence.mjs');
+  const {pcm,vowel}=await import('../../scripts/candidate/noise-sounds.mjs');
+  for(const mode of ['held','voice','room','old','other','off','noise','tiny','louder']){
+    const hints=[],logs=[];
+    const evidence=createSpeechEvidence({sampleRate:16000,harmonics:true});
+    const room=observeRoom({speakerTurns:true,preserveMix:mode!=='off',guardEnrollment:true,evidence,
+      tracker:{overlaps:()=>[],push(){},close(){}},report:e=>logs.push(e),
+      pauseAsr:(...args)=>{hints.push(args);return true;}});
+    t.after(()=>room.close());
+    function feed(block,request=true) {
+      for(let i=0;i<block.length;i+=640) {
+        const a=block.subarray(i,i+640);evidence.push(a);
+        room.push(a,mode==='old',mode!=='other',true);
+        if(request)room.playbackGap(900);
+      }
+    }
+    feed(Buffer.alloc(900*32),false);
+    feed(mode==='noise'?Buffer.alloc(800*32):pcm(vowel(mode==='tiny'?.12:.8,-20,180)));
+    feed(Buffer.alloc(340*32));
+    assert.equal(hints.length,0);
+    if(mode==='voice')feed(pcm(vowel(.4,-20,190)));
+    else if(mode==='room'||mode==='louder')feed(pcm(vowel(.4,mode==='room'?-40:-24,150)));
+    else feed(Buffer.alloc(1100*32));
+    assert.equal(hints.length,mode==='held'?1:0,mode);
+    if(mode==='held'){
+      assert.equal(hints[0][0]-hints[0][1],400);
+      assert.equal(hints[0][3].playbackGap,true);
+      assert.equal(logs.filter(e=>e.kind==='endpoint' && e.basis==='playback-gap').length,1);
+    }
+    assert(!logs.some(e=>e.kind==='final'));
+  }
+});
+
+test('the preceding aside supplies timing only for adjacent speech without a separate onset in this playback',()=>{
+  for(const mode of ['aligned','revision','long','quiet','replay','different','tentative','missing','gap','rise','mixed','unsettled','unrelated','old','off','stale','newer']){
+    const room=observeRoom({speakerTurns:true,preserveMix:mode!=='off',guardEnrollment:true,
+      tracker:{overlaps:()=>[],push(){},close(){}},
+      evidence:{between:(a,b)=>({voice:mode!=='quiet',voicedMs:mode==='quiet'?0:b-a,
+        peakDb:mode==='rise' && a>=4900?-14:-27})}});
+    room.push(Buffer.alloc(1600*32),false,false);
+    room.playbackStarted('one');
+    room.push(Buffer.alloc(5500*32),false,true);
+    function add(id,start,end,text){
+      const utterance={start_time:start,end_time:end,text,definite:true};
+      room.hear({start,end,text,final:true,playing:true,utterance});
+      return room.accepted(id);
+    }
+    const left=add('a',2200,4800,'后来他跟她说'), message={role:'user',content:left.text};
+    if(mode!=='missing')room.remember(message,left);
+    if(mode!=='unsettled' && mode!=='revision')room.aside(left);
+    if(mode==='replay')room.playbackStarted('two');
+    if(mode==='unrelated')message.content='别的';
+    if(mode==='old')add('u',4800,4900,'然后');
+    const t=add('b',mode==='gap'?6000:4900,mode==='long'?7100:6700,'停一下');
+    if(mode==='different'){left.person=1;t.person=2;}
+    if(mode==='mixed')t.mixed=[1,2];
+    if(mode==='tentative')t.streaming=true;
+    if(mode==='newer')add('c',6800,7000,'何时');
+    if(mode==='stale')room.push(Buffer.alloc(3000*32),false,true);
+    assert.equal(room.adjoining(message,t,mode==='revision'),['aligned','revision'].includes(mode),mode);
+    room.close();
+  }
+});
+
+test('a foreground probe requires evidence beyond the opening syllable on the same microphone clock',()=>{
+  for(const mode of ['sustained','accent','fade','new accent','unvoiced','single click','quiet']){
+    const e={between(a,b){
+      const edge=a>=4000 && a<4240;
+      const loud=a>=4360 && (mode==='sustained'||mode==='new accent'||mode==='single click');
+      const before=mode==='new accent'&& a>=3200 && a<3880;
+      const voice=mode!=='quiet' && (a<4300||mode!=='unvoiced');
+      return {peakDb:edge || loud || before || mode==='unvoiced'&&a>4300 ? -20:mode==='fade'&&a>4300?-30:-32,
+        voicedMs:voice ? mode==='single click' && a>=4360 ? 20:b-a:0,voice};
+    }};
+    assert.equal(sustainedRise(e,4240),mode!=='quiet',mode);
+    assert(!foregroundContinues(e,4000,4400));
+    assert.equal(foregroundContinues(e,4000,4660),mode==='sustained',mode);
   }
 });
