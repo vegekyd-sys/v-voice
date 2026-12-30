@@ -143,14 +143,14 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
   }
   // Re-read the actual scope for each request. The resolver's preview is
   // for the model only. A new plugin or a stale hint never blocks dispatch.
-  async function run(name,args,signal,dispatch) {
+  async function run(name,args,signal,dispatch,separate) {
     const prior=snapshot?.list.find(x=>x.tool===name);
     const live=toolIndex(await effective(),null,hints).find(x=>x.tool===name);
     signal.throwIfAborted();
     if (!live) return prior ? refusal : missing(name);
     if (prior && (live.entry.source!==prior.entry.source || live.entry.pluginId!==prior.entry.pluginId)) return refusal;
     if (!prior) snapshot=null;
-    return dispatch(live.tool,args,signal);
+    return dispatch(live.tool,args,signal,separate);
   }
 
   const executable=ts=>['exec','process'].every(name=>ts?.some(t=>t.tool===name && t.core));
@@ -188,7 +188,7 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
   async function search(query,offset,miss=false) {
     const [t,s]=await Promise.all([tools().catch(()=>null),skills().catch(()=>null)]);
     if (!t && !s) return unavailable;
-    const programs=available(t,s);
+    const programs=executable(t) ? commands?.list() : undefined;
     const hits=results([...(t??[]),...(s??[])],query,offset);
     const related=executable(t) && s?.filter(x=>hits.matches.some(m=>m.skill===x.skill));
     const term=query.trim().toLowerCase();
@@ -283,7 +283,9 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
         admitted:async (...args)=>(await web()).admitted(...args)
       });
     }
-    if (word(tool) && only(input,['tool','args'])) return run(tool,input.args??{},signal,dispatch);
+    if (word(tool) && only(input,['tool','args','separate']) &&
+        (input.separate===undefined || input.separate===true))
+      return run(tool,input.args??{},signal,dispatch,input.separate);
     return invalid;
   }
 

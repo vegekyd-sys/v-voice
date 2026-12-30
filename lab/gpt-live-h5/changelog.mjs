@@ -1,10 +1,10 @@
 // Private development builds only. Excluded from the public VOICE_UPDATES feed.
 export const VOICE_D_LIBRARY_UPDATE = {
-  version:'voice-d-company-tools.20261230.20',date:'2026-12-30',
+  version:'voice-d-company-tools.20261230.21',date:'2026-12-30',
   title:'聊着天，V 也能接着做事（Candidate D）',status:'candidate-validation',
   items:[
     '追问进度时，V 会接着处理已确认的委托，沿用已有的回执。插话时迟到的字幕也会回到原来的那一行。',
-    'V 可以查看已连接程序的实际用法，由 OpenClaw 核对权限并执行。互动讲解可以挂上生成的媒体，保留原来的玩法。播放时点一下配乐按钮就能暂停。',
+    'V 可以查看已连接程序的实际用法，由 OpenClaw 核对权限并执行。作图、做视频时仍有画布进度。互动讲解可以挂上生成的媒体，保留原来的玩法。播放时点一下配乐按钮就能暂停。',
     '电话里可以直接让 V 查任务看板、查会话。中英文名称不同也能按类别找工具。OpenClaw 核对操作权限，需要批准时会停下来。',
     '电话里改口或插话时，V 会结合你刚说完的话和之前讲到的位置，判断该停下来听还是接着讲。',
     '宽屏上边读文档边听讲解时，配图和笔记会排在文档旁边。图片没加载出来，正文和链接也能正常阅读。',

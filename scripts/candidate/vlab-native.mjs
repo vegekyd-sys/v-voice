@@ -114,7 +114,7 @@ function receipt(reply,name) {
 
 export function gatewayCalls({client,scope,enter,turn}) {
   const submit=writeLedger();
-  return async (name,values,signal)=>{
+  return async (name,values,signal,separate=false)=>{
     let args;
     try {
       if (!values || Object.getPrototypeOf(values)!==Object.prototype || JSON.stringify(values).length>16000) return invalid;
@@ -134,6 +134,6 @@ export function gatewayCalls({client,scope,enter,turn}) {
           idempotencyKey:randomUUID()},{timeoutMs:25000});
         return receipt(reply,name);
       } finally {release();}
-    },{perTurn:true});
+    },{separate});
   };
 }

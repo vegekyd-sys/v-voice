@@ -306,7 +306,7 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
     inputSchema:{type:'object',additionalProperties:false,properties:{
       query:{type:'string'},skill:{type:'string'},
       tool:{type:'string'},args:{type:'object'},
-      ...(library.commands&&{argv:{type:'array',items:{type:'string'}},separate:{type:'boolean',description:'仅在用户明确追加另一份独立委托时为 true。'}}),
+      ...(library.commands&&{argv:{type:'array',items:{type:'string'}},separate:{type:'boolean',description:'仅在用户明确要求另做一份或重新查询最新数据时为 true。'}}),
       offset:{type:'integer',minimum:0,description:'读下页用 next，跳到章节用其 offset'}
     }},
   }).server((input,{toolCallId})=>library(input,lifetime.signal,toolCallId));

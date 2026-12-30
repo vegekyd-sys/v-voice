@@ -91,7 +91,9 @@ test('Gateway submissions deduplicate normalized payloads, including a lost rece
   a.turn=2;
   assert.equal((await ask('C')).status,'unknown');
   a.answer={ok:true,output:{details:{rows:[{}]}}};
-  assert.equal((await ask('A')).result.rows.length,1);
+  await ask('A');
+  assert.equal(a.calls.length,3);
+  assert.equal((await a.run({tool:fake.id,args:{shelf:'A',n:1},separate:true})).result.rows.length,1);
   assert.equal(a.calls.length,4);
 });
 

@@ -14,12 +14,12 @@ const offline={ok:false,status:'offline',submission:'not-submitted',error:'è®¾å¤
 // Keep no command bodies in the ledger. Each call gets its own ledger.
 export function writeLedger() {
   const receipts=new Map(),tails=new Map(),finished=new Map();
-  return (operation,input,turn,start,{perTurn=false}={})=>{
+  return (operation,input,turn,start,{separate=false}={})=>{
     const key=createHash('sha256').update(JSON.stringify([operation,input])).digest('hex');
-    // Native tools include reads and writes without effect metadata. A
-    // later user turn can ask for fresh data. An in-flight or uncertain
-    // submission stays pinned across turns. Device writes stay call-scoped.
-    if (perTurn && finished.has(key) && finished.get(key)!==turn) {
+    // Native tools may not declare side effects. A new ASR segment alone
+    // cannot authorize another identical submission. A requested fresh
+    // operation needs a later human turn and a terminal success.
+    if (separate && turn!=null && finished.has(key) && finished.get(key)!==turn) {
       receipts.delete(key);
       finished.delete(key);
     }
@@ -35,7 +35,7 @@ export function writeLedger() {
     receipts.set(key,pending);
     tails.set(lane,pending);
     void pending.then(result=>{
-      if (perTurn && started && result?.ok) finished.set(key,turn);
+      if (started && result?.ok) finished.set(key,turn);
       if (!started || result?.submission==='not-submitted' || result?.status==='offline')
         receipts.delete(key);
       if (tails.get(lane)===pending && !['unknown','partial'].includes(result?.status)) tails.delete(lane);
@@ -65,7 +65,7 @@ export function commandDirectory(inventory,request,terminal=new Set()) {
     return found;
   }
 
-  function forCall({scope=randomUUID(),turn,progress}={}) {
+  function forCall({scope=randomUUID(),turn,progress,media}={}) {
     const prepare=pictureBatch();
     const jobs=new Map();
     return async ({argv,separate},_,signal,callId,resources)=>{
@@ -86,6 +86,8 @@ export function commandDirectory(inventory,request,terminal=new Set()) {
         const input={scope:job.scope,argv};
         signal.throwIfAborted();
         let r=await request(input);
+        if (r.presentation==='canvas' && r.submission==='not-submitted' && media)
+          r=await media(argv,signal,callId);
         if (r.attachments && r.submission==='not-submitted') {
           const refs=r.attachments;
           const batch=await prepare(refs,resources?.picture,signal);
@@ -163,11 +165,11 @@ export async function connectDevices({token,sessionKey,terminal}) {
 
 // Only imported inside the separate project device. Keep the existing
 // media lifecycle, reference handling and completion protocol for the
-// native canvas. Raw argv traffic never has to pass its option parser.
+// native canvas. Its parser is an optional display adapter only.
 export async function visualRenderer({devices,launch,admit,notify}) {
   const name='makaron',binding=devices.get(name);
   if (!binding?.credential || !await admit(name,binding)) return;
-  const {createVoiceMediaCli}=await import('../../lab/realtime-direct-tools/media-cli.mjs');
+  const {createVoiceMediaCli,mediaCommandFromArgv}=await import('../../lab/realtime-direct-tools/media-cli.mjs');
   const {readFile}=await import('node:fs/promises');
   const key=(await readFile(join(process.env.CREDENTIALS_DIRECTORY,binding.credential.source),'utf8')).trim();
   const probe=await launch(binding,['price','list','--json'],AbortSignal.timeout(8000));
@@ -176,7 +178,11 @@ export async function visualRenderer({devices,launch,admit,notify}) {
   const media=createVoiceMediaCli({accounts:{resolve:async()=>({key,owner:true,claimed:true})},
     binary:binding.program,catalog,cliVideoTimeoutMs:635000});
   const sessions=new Map();
-  return {name,catalog,async execute(scope,{id,command,options,turn},signal){
+  return {name,catalog,
+  canDisplay(argv) {
+    try {mediaCommandFromArgv(argv,catalog);return true;} catch {return false;}
+  },
+  async execute(scope,{id,command,options,turn},signal){
     let record=sessions.get(scope);
     if (!record) {
       record={runner:media.forCall({scope:{owner:true}})};
