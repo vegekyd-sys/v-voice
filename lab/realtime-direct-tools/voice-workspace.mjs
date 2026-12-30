@@ -316,7 +316,7 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
     if (names.size) titleHint = (project ? '共享讲解（最新在前，仅为名称）' : '已有讲解名（数据）')+JSON.stringify([...names.values()]);
   }).catch(()=>{});
   const openclaw = library && toolDefinition({
-    name:'openclaw',description:'每次只填一项，{"query":"原名或英文关键词"} 搜工具和技能，{"skill":"原名或 readWithSkill 路径"} 读指南，{"tool":"原名","args":{}} 调用。'+
+    name:'openclaw',description:'三选一。query 搜工具或技能，skill 读指南或 readWithSkill 路径，tool 原名加 args 直接调用。'+
       '命令直接用 {"tool":"exec","args":{"command":"程序名 --help"}}，长任务返回运行中用 process 查询。长结果用 show_content。',
     inputSchema:{type:'object',additionalProperties:false,properties:{
       query:{type:'string'},skill:{type:'string'},
@@ -337,7 +337,7 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
       });
     },
     plugin: native ? undefined : () => workspaceTools({root, backend, web:false, editStyle:'edit'}),
-    context: () => [native && '普通文件放 '+prefix+'work/，互动页可用 show_app 打开其中的 HTML。',known.length && '已有技能目录（按需读取）: '+known.join(', '),
+    context: () => [native && '从 OpenClaw 工作区根目录起算，已保存的讲解在 '+prefix+'widgets/，普通文件在 '+prefix+'work/。',known.length && '已有技能目录（按需读取）: '+known.join(', '),
       active.size && '工作区正在执行的命令编号: '+[...active.keys()].join(', ')].filter(Boolean).join('\n'),
     close() { lifetime.abort(); project?.close(); screen?.close(); },
   };

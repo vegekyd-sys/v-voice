@@ -37,5 +37,5 @@ async function* modelStandby({messages,signal}) {
 }
 await startVoicePhone({modelStandby,connectCandidate:options=>
   labGateway({...options,sessionKey,projects,lookups:true,library:true,preview,
-    canvas:request=>nativeCanvas(request,process.env.VOICE_CANVAS_CLI),
+    canvas:nativeCanvas,
     leaseSocket:'/run/'+name+'-lease/lease.sock'})});

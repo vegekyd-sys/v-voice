@@ -16,7 +16,7 @@ export function argumentHints(report) {
   for (const entry of report.entries) {
     const {name,args}=entry??{};
     if (typeof name!=='string' || !names.test(name) || hints.has(name) ||
-        typeof args!=='string' || !/^[\w., |=?-]{0,900}$/u.test(args)) return new Map();
+        typeof args!=='string' || !/^[\w., |=?{}\[\]-]{0,900}$/u.test(args)) return new Map();
     hints.set(name,{args});
   }
   return hints;
@@ -28,7 +28,7 @@ const control=/^(?:__proto__|prototype|constructor|senderIsOwner|confirm|confirm
 // barrier while an earlier write's fate is unresolved, never a receipt key.
 // Keep no command bodies in the ledger. Each call gets its own ledger.
 function writeLedger() {
-  const receipts=new Map(),tails=new Map(),finished=new Map();
+  const receipts=new Map(),tails=new Map(),finished=new Map(),refused=new Map();
   return (operation,input,turn,start,{separate=false}={})=>{
     const canonical=JSON.stringify([operation,input],(_,value)=>
       value && typeof value==='object' && !Array.isArray(value)
@@ -40,6 +40,12 @@ function writeLedger() {
     if (separate && turn!=null && finished.has(key) && finished.get(key)!==turn) {
       receipts.delete(key);
       finished.delete(key);
+    }
+    // Only a server refusal proves non-admission. Recheck on a later turn
+    // in case OpenClaw has since granted access; never replay on our own.
+    if (turn!=null && refused.has(key) && refused.get(key)!==turn) {
+      receipts.delete(key);
+      refused.delete(key);
     }
     if (receipts.has(key)) return receipts.get(key);
     const lane=JSON.stringify([operation,turn??key]);
@@ -53,6 +59,7 @@ function writeLedger() {
     receipts.set(key,pending);
     tails.set(lane,pending);
     void pending.then(result=>{
+      if (started && ['approval','denied','not-found'].includes(result?.status)) refused.set(key,turn);
       if (started && result?.ok && result.status!=='running') finished.set(key,turn);
       if (!started || result?.submission==='not-submitted' || result?.status==='offline')
         receipts.delete(key);

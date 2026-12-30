@@ -376,6 +376,7 @@ test('native X has one executor and reopens a workspace page with an immutable a
   assert.equal(w.plugin,undefined);
   assert.equal(w.cancel,undefined);
   assert.match(w.context(),/projects\/voice-d-test\/work/);
+  assert.match(w.context(),/projects\/voice-d-test\/widgets/);
   await writeFile(join(work,'index.html'),'<button>go</button>');
   await writeFile(join(work,'music.mp3'),Buffer.from('ID3'.padEnd(100)));
   await symlink(join(work,'index.html'),join(work,'link.html'));

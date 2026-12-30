@@ -146,3 +146,19 @@ test('business identifiers needed for a follow-up survive projection while secre
   assert.equal(a.calls.at(-1).args.open_id,input.open_id);
   assert.doesNotMatch(JSON.stringify(a.logs),/ou_|private|team/);
 });
+
+test('a real approval can change between turns and a batch signature is discovery only',async()=>{
+  const fields='path=string, edits=[{before=string, after=string}]';
+  const a=lab({preview:{version:2,entries:[{name:fake.id,args:fields}]}});
+  assert.equal((await a.run({query:fake.id})).matches[0].args,fields);
+  const input={tool:fake.id,args:{path:'report',edits:[{before:'a',after:'b'}]}};
+  a.answer={ok:false,requiresApproval:true};
+  assert.equal((await a.run(input)).status,'approval');
+  a.answer={ok:true,output:{content:[{type:'text',text:'edited'}]}};
+  assert.equal((await a.run(input)).status,'approval');
+  a.turn=2;
+  assert.equal((await a.run(input)).ok,true);
+  assert.equal(a.calls.length,2);
+  assert.equal(a.calls[1].confirm,undefined);
+  assert.deepEqual(a.calls[1].args,input.args);
+});

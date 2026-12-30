@@ -2,7 +2,7 @@
 
 从 Candidate C 的 `11ff7f13` 演进，已合并主线至 #510。保留 Ultra、TanStack、语音链路和整套 3D 讲解。实验只接 VLab 的 `makaron`，不部署 Gateway，不绑定生产 V 或真实飞书会话。
 
-## 独立试用版本 voice-x.20261231.1
+## 独立试用版本 voice-x.20261231.2
 
 只有开启候选发布和项目的本人 H5 入口能选择 X。试用链接的模型偏好只作用于当前页面，权限由服务端入口和通话预订分别检查。Ultra 仍是默认模型，不带项目。X 和 Ultra 复用同一套识别、应答模型、语音合成、插话与播放能力，包括主线 #509。底层模型的变化需要另行对比。
 
@@ -33,7 +33,7 @@ X 在 TanStack 的同一轮对话里决定下一步，Voice 负责识别、接�
 
 - 遵循 `vlab-dev/lab/README.md`。部署前取得集成租约，核实测试主机、测试端口、共享 Gateway 所见的工作区和项目挂载。只切换独立电话服务。保留启动配置、原包和回滚证据，不改生产或共享 Gateway。
 - 使用同一提交生成 Voice 包与 `scripts/candidate/start-vlab.mjs`、`vlab-*.mjs`。这些实验启动文件不进入常规发行包。将 `widgets/` 挂到 `/run/<候选名称>-web/widgets`，只读挂载 `work/` 到同级目录。旧的离线命令和指南服务、程序授权清单、Mac 私有连接、额外的网页及账号凭据均不需要。
-- 设置可信的 `VOICE_LAB_EXPECTED_HOST`、`VOICE_LAB_NAME` 和 `VOICE_LAB_SESSION`。仅允许隔离的 `agent:makaron:explicit:vlab-dev-voice-d-…` 会话与本地测试端口。入口保持私有，服务端校验呼叫者及模型，浏览器不能指定身份或获得 Gateway 凭据。服务端可用 `VOICE_CANVAS_CLI` 指向已安装的画布 CLI 版本，通用命令沿用 OpenClaw 环境。
+- 设置可信的 `VOICE_LAB_EXPECTED_HOST`、`VOICE_LAB_NAME` 和 `VOICE_LAB_SESSION`。仅允许隔离的 `agent:makaron:explicit:vlab-dev-voice-d-…` 会话与本地测试端口。入口保持私有，服务端校验呼叫者及模型，浏览器不能指定身份或获得 Gateway 凭据。命令和画布都使用 OpenClaw 环境中的 CLI。不同环境的已安装版本和账号可能不同。
 - 可选的版本 2 参数提示由平台的 `lab/candidate/voice-discovery.mjs` 在一次性副本产生。移除提示不影响调用。网页不接收提示快照、私有路径或工具参数。
 - `vlab-lease.py` 在执行共享操作时按需申请及释放集成租约。试打前释放手动部署租约。若环境忙，该轮不提交，下一轮重新检查。闲聊、模型首字和拨号不等目录或租约。
 - 验收时区分原生 RPC、电话模型、录音注入与真人设备。看板、联网、工作区和 CLI 都应能在没有 `chat.send` 的情况下结束。检查插话、原任务回传、旧作品、审批、失败与重复提交。用相同录音对比 Ultra 与 X 的浏览器出声时间。

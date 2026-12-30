@@ -6,10 +6,10 @@ import {createVoiceMediaCli,withoutUpdateNotice} from '../../lab/realtime-direct
 import {summary} from './vlab-skills.mjs';
 
 const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
-export function nativeCanvas(request,binary='makaron') {
+export function nativeCanvas(request) {
   return createVoiceMediaCli({catalog:{},async native({argv,signal,remainingMs,outputFile,onStart}) {
     const start=Date.now();
-    let command=[binary,...argv].map(quote).join(' ');
+    let command=['makaron',...argv].map(quote).join(' ');
     // edit chooses the actual extension. Return only an image generated
     // under this random stem; never read arbitrary paths from CLI output.
     if (outputFile) command+=' && for f in '+quote(outputFile.slice(0,-4))+
