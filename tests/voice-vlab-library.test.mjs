@@ -134,6 +134,22 @@ test('a guessed name suggests bounded matches without granting access or running
   assert.equal(f.state.leases,1);
 });
 
+test('a mixed search still offers relevant names without invoking the guessed skill or tool',async()=>{
+  const f=setup();
+  f.skills.push({...guide('atlas-book'),description:'整理插画书架'},guide('atlas-tasks'));
+  f.tools.push(fresh('create_collection'));
+  for (const extra of [{skill:'atlas-tasks'},{tool:'create_collection',args:{title:'private title'}},{separate:true}]) {
+    const result=await f.run({query:'插画书架',...extra});
+    assert.equal(result.ok,false);
+    assert.equal(result.submission,'not-submitted');
+    assert.equal(result.matches[0].skill,'atlas-book');
+    assert.doesNotMatch(JSON.stringify(result),/private title/);
+  }
+  assert.equal(f.state.runs,0);
+  assert.equal(f.state.leases,0);
+  assert.doesNotMatch(JSON.stringify(f.audit),/插画书架|atlas-tasks|private title/);
+});
+
 test('an empty lookup gives short foreign identifiers, not instructions or extra rights',async()=>{
   const f=setup();
   f.skills.push(guide('vellum-print'),guide('vellum-print-production'),{...guide('hidden'),disabled:true});

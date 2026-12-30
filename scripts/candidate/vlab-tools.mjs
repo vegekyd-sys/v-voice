@@ -149,7 +149,13 @@ export function createLibrary({client,sessionKey,enter,preview,now=Date.now}) {
     if (input.offset===0) delete input.offset;
     const {query,skill,tool,offset=0}=input;
     if (!Number.isSafeInteger(offset)||offset<0) return invalid;
-    if (word(query) && only(input,['query','offset'])) return search(query,offset);
+    if (word(query)) {
+      if (only(input,['query','offset'])) return search(query,offset);
+      // Even a mixed lookup can offer the real names. Never read a guide
+      // or execute an action guessed in the same request as the search.
+      const {matches}=await search(query,offset);
+      return matches?.length ? {...invalid,matches} : invalid;
+    }
     if (typeof skill==='string' && skill.length<=225 && only(input,['skill','offset'])) {
       const [name,...parts]=skill.trim().split('/');
       if (!word(name)) return invalid;

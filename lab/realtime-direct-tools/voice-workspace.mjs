@@ -316,7 +316,7 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
     if (names.size) titleHint = (project ? '共享讲解（最新在前，仅为名称）' : '已有讲解名（数据）')+JSON.stringify([...names.values()]);
   }).catch(()=>{});
   const openclaw = library && toolDefinition({
-    name:'openclaw',description:'三选一。query 搜工具或技能，skill 读指南或 readWithSkill 路径，tool 原名加 args 直接调用。'+
+    name:'openclaw',description:'查找只填 query，写具体用途。读指南只填 skill，复制搜索结果原名或 readWithSkill 路径。执行只填 tool 原名和 args。'+
       '命令直接用 {"tool":"exec","args":{"command":"程序名 --help"}}，长任务返回运行中用 process 查询。长结果用 show_content。',
     inputSchema:{type:'object',additionalProperties:false,properties:{
       query:{type:'string'},skill:{type:'string'},
