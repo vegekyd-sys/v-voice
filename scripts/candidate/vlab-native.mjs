@@ -96,15 +96,18 @@ function receipt(reply,name) {
     return {ok:false,status:'approval',error:'OpenClaw 要求额外批准，尚未执行。请告知用户，不能自行确认或换入口。'};
   if (reply.ok===false) {
     const code=reply.error?.code;
-    if (code==='not_found' || code==='forbidden')
+    if (code==='not_found' || code==='forbidden' || code==='tool_call_blocked')
       return {ok:false,status:'denied',error:'OpenClaw 未向当前会话开放该操作，不能改用其他身份。'};
     if (code==='validation_error') return invalid;
     return uncertain;
   }
   const output=reply.output,d=output?.details;
-  const failed=v=>v && (v.error || v.isError || v.disabled || v.unavailable || v.ok===false || v.success===false ||
-    /^(?:error|failed|denied|forbidden|rejected|unavailable|disabled)$/iu.test(v.status));
-  if (reply.ok!==true || !output || failed(output) || failed(d) || failed(d?.structuredContent)) return uncertain;
+  if (reply.ok!==true || !output) return uncertain;
+  const layers=[output,d,d?.structuredContent,output.structuredContent].filter(Boolean);
+  if (layers.some(v=>v.disabled===true || v.unavailable===true || /^(?:unavailable|disabled)$/iu.test(v.status)))
+    return {ok:false,status:'unavailable',error:'OpenClaw 返回工具或依赖服务暂不可用。没有取得结果，不要重复提交或推断账号权限。'};
+  if (layers.some(v=>v.error || v.isError || v.ok===false || v.success===false ||
+    /^(?:error|failed|denied|forbidden|rejected)$/iu.test(v.status))) return uncertain;
   const result=projected(output);
   return result!==undefined ? {ok:true,result} : uncertain;
 }

@@ -71,6 +71,16 @@ test('even a positive preview cannot authorize, approve or cause a retry',async(
   assert.equal(a.calls.some(p=>Object.hasOwn(p,'confirm')),false);
 });
 
+test('a disabled dependency is different from a denial, exposes no provider details and does not retry',async()=>{
+  const a=lab();
+  a.answer={ok:true,output:{details:{disabled:true,unavailable:true,error:'private',debug:{key:'private'}}}};
+  const result=await a.run({tool:fake.id});
+  assert.equal(result.status,'unavailable');
+  assert.doesNotMatch(JSON.stringify([result,a.logs]),/private/);
+  assert.deepEqual(await a.run({tool:fake.id}),result);
+  assert.equal(a.calls.length,1);
+});
+
 test('Gateway submissions deduplicate normalized payloads, including a lost receipt',async()=>{
   const a=lab();
   const ask=(shelf,n=1)=>a.run({tool:fake.id,args:{shelf,n}});
