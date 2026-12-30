@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {feishuDesktopContainer} from './feishu-desktop.mjs';
 import {once} from 'node:events';
+import {phoneAssets} from './phone-assets.mjs';
 import {createImprovShow,directorCommand} from '../realtime-direct-tools/improv-live.mjs';
 import {modelTraits,RELAY_MODELS,traitsWith,traitsWithTrials} from '../realtime-direct-tools/capabilities.mjs';
 import {NATIVE_FEATURES} from '../realtime-direct-tools/native-runtime.mjs';
@@ -129,6 +130,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   if (basePath && !/^\/[a-zA-Z0-9_-]+$/u.test(basePath)) throw new Error("Invalid voice base path");
   const hosted = Boolean(publicOrigin || accessToken);
   const bundles = new Map();
+  const encodePhoneAsset = phoneAssets();
   function browserBundle(name = 'app-bundle.mjs') {
     if (!bundles.has(name)) bundles.set(name, readFile(join(here,name)).then(bytes=>({
       bytes,revision:createHash('sha256').update(bytes).digest('hex'),
@@ -1056,7 +1058,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         // Model traits are one file for the service and the page (model-traits.mjs re-exports it for Node).
         ["/speech-evidence.mjs", [join(here, "../realtime-direct-tools/speech-evidence.mjs"), "text/javascript; charset=utf-8"]],
         ["/model-traits.mjs", [join(here, "../realtime-direct-tools/capabilities.mjs"), "text/javascript; charset=utf-8"]],
-        ...["camera-photo.mjs", "frame-mark.mjs", "device-location.mjs", "caller-context.mjs", "ui-bundle.mjs", "call-view.mjs", "improv-player.mjs", "board-client.mjs", "board-assets-client.mjs", "board-scene.mjs", "board-model.mjs", "board-three.js", "board-plot.mjs", "board-sketch.mjs", "media-references.mjs", "screen-wake-lock.mjs", "content-view.mjs", "microphone-capture.mjs", "microphone-session.mjs", "transcript-presentation.mjs", "call-sounds.mjs", "voice-probe.mjs", "relay-audio.mjs", "upload-backpressure.mjs", "avatar.mjs", "avatar-state.mjs", "avatar-catalog.mjs", "avatar-approved-reactions.mjs", "avatar-reactions.mjs", "avatar-telemetry.mjs"].map((name) => [`/${name}`, [join(here, name), "text/javascript; charset=utf-8"]]),
+        ...["camera-photo.mjs", "frame-mark.mjs", "device-location.mjs", "caller-context.mjs", "ui-bundle.mjs", "call-view.mjs", "improv-player.mjs", "board-client.mjs", "board-assets-client.mjs", "board-scene.mjs", "board-model.mjs", "board-three.js", "board-plot.mjs", "board-sketch.mjs", "media-references.mjs", "screen-wake-lock.mjs", "content-view.mjs", "microphone-capture.mjs", "microphone-session.mjs", "transcript-presentation.mjs", "call-sounds.mjs", "voice-probe.mjs", "turn-review.mjs", "mic-resampler.mjs", "residual-echo.mjs", "relay-audio.mjs", "upload-backpressure.mjs", "avatar.mjs", "avatar-state.mjs", "avatar-catalog.mjs", "avatar-approved-reactions.mjs", "avatar-reactions.mjs", "avatar-telemetry.mjs"].map((name) => [`/${name}`, [join(here, name), "text/javascript; charset=utf-8"]]),
         ["/styles.css", [join(here, "styles.css"), "text/css; charset=utf-8"]],
         ["/changelog.mjs", [join(here, "changelog.mjs"), "text/javascript; charset=utf-8"]],
         ["/assets/v-voice-icon.svg", [join(here, "assets/v-voice-icon.svg"), "image/svg+xml"]],
@@ -1117,13 +1119,25 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           // and no-store policy. A new artifact gets a new bundle URL.
           const {revision}=await browserBundle();
           html=html.replaceAll('./app.js',`./app-bundle.mjs?v=${revision}`);
+          // Keep the dial path independent of WASM. On a cold mobile link a
+          // long PCM lead-in can otherwise put turn control behind mic data.
+          // A fragment login starts on the anonymous page. Only preload
+          // immutable public decoder code here, never an entry snapshot.
+          if (directVoice && !preview) {
+            html=html.replace('</head>',[
+              '<link rel="modulepreload" href="./assets/opus-0.1.1/decoder.mjs" fetchpriority="low" data-phone-opus>',
+              '</head>',
+            ].join(''));
+          }
           const bootstrap=(await entryBootstrap()).replace(/<\/script/giu,'<\\/script');
           html=html.replace('<script type="module" src="./entry-startup.mjs"></script>',
             `<script type="module" data-voice-entry-bootstrap>${bootstrap}</script>`);
           }
           contents = Buffer.from(html);
         }
-        res.writeHead(200, { "content-type": type, "cache-control": (pathname.startsWith("/assets/tv-aec/webrtcaec3-0.3.0.") || pathname.startsWith("/assets/opus-0.1.1/")) ? "public, max-age=31536000, immutable" : bundled && url.searchParams.get("v") === bundled.revision ? "private, max-age=31536000, immutable" : pathname.startsWith("/assets/v-operator-") ? "public, max-age=86400" : "no-store" }); res.end(contents); return;
+        const asset=await encodePhoneAsset(pathname,contents,req.headers['accept-encoding']);
+        res.writeHead(200, { ...asset.headers, "content-type": type, "cache-control": (pathname.startsWith("/assets/tv-aec/webrtcaec3-0.3.0.") || pathname.startsWith("/assets/opus-0.1.1/")) ? "public, max-age=31536000, immutable" : bundled && url.searchParams.get("v") === bundled.revision ? "private, max-age=31536000, immutable" : pathname.startsWith("/assets/v-operator-") ? "public, max-age=86400" : "no-store" });
+        res.end(asset.body); return;
       }
       if(binding.permissionProfile==='unidentified'&&!pathname.startsWith('/api/page/')&&!new Set([...LESSON_VISITOR_PATHS,'/api/ios-binding','/api/ios-binding/redeem','/api/ios-binding/access','/api/ios-binding/revoke',...(binding.cliManaged?['/api/access']:[])]).has(pathname))return json(res,403,{error:'当前是身份未确认的临时通话。'});
       const readBody = async () => {
@@ -2015,7 +2029,12 @@ export async function startVoicePhone({connectCandidate,modelStandby} = {}) {
           transport:'ws',retryHttp:true,...(asr.timing?{openingRetryMs:3000,...(process.env.VOICE_ULTRA_TTS_SETUP==='shared'?{openingSetupMs:600,shareStandby:true}:{})}:{})});
         console.info('Ultra TTS',speech3?'doubao-seed-tts-3.0':'Seed 3 unavailable');
       }
-      return {room,recorder,
+      // A local model bundle opts in. No extra provider or network path.
+      const turnEar = room && asr.pairedVoiceProbe && process.env.VOICE_ULTRA_TURN_EAR_DIR ? {
+        models:process.env.VOICE_ULTRA_TURN_EAR_DIR,
+        python:process.env.VOICE_ULTRA_SEGMENTATION_PYTHON || process.env.VOICE_SPEAKER_PYTHON,
+      } : null;
+      return {room,recorder,turnEar,
         ...(process.env.VOICE_CANDIDATE_RELEASE_FILE && process.env.VOICE_WORKSPACE_SOCKET ? {workspaceSocket:process.env.VOICE_WORKSPACE_SOCKET} : {}),
         agentFloor:process.env.VOICE_ULTRA_AGENT_FLOOR==='1',agentYield:process.env.VOICE_ULTRA_AGENT_YIELD!=='0',chat:route.chat,iphoneChat,model:route.model,speak,speech3,...asr,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
     })():null;

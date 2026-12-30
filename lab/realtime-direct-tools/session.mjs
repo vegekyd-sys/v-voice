@@ -396,6 +396,10 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       else if(['tool.result','tool.error'].includes(value.type))s.presentation.pending.delete(value.callId);
     }
     if(s.client?.readyState===1)s.client.send(JSON.stringify(s.nativeRuntime&&!['ready','error'].includes(value.type)?s.nativeRuntime.project(message):message));
+    // The release goes first, ahead of any retained speech. A decision
+    // about an older sound must not undo a new hold on the same line.
+    if(value.type==='input.speech.ignored' && s.agentYield && !s.nativeRuntime && !value.prior)
+      s.downlink?.devicePause(value.preservedResponseId,false);
     try{onSessionEvent(s.id,message);}catch{}
   };
   const publishContent=async(s,callId,text,board=false)=>{
@@ -2491,15 +2495,22 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){try{onSessionEvent(s.id,{type:'playback.state',speaking:e.speaking});}catch{}if(s.playing!==e.speaking)s.listening?.capture?.write(e.speaking?'playing':'quiet');floor.playbackState(s,e.speaking);audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
       else if(e.type==='playback.cursor'&&s.bridge?.agentFloor&&client===s.client&&!s.nativeRuntime){
         if(s.playback.cursor(e.responseId,e.playedMs,e.paused)){
-          if(s.agentYield)s.playback.paused(e.paused);
+          if(s.agentYield){
+            s.playback.paused(e.paused);
+            s.downlink?.devicePause(e.responseId,e.paused);
+          }
           else s.bridge.playbackCursor?.(e.responseId,e.paused,e.playedMs);
           audit({type:'client.playback-cursor',voiceSessionId:s.id,responseId:e.responseId,playedMs:e.playedMs,paused:e.paused});
         }
       }
       else if(e.type==='playback.stats'){
-        const stats=Object.fromEntries(['inputBytes','outputBytes','queuedOutputBytes','peakQueuedOutputBytes','clears','underflows','burstStarts','burstUnderflows','stretchedMs','duplicateFrames','maxReceiveGapMs','startBufferMs','contextSampleRate','peakInputBufferedBytes','droppedInputFrames','inputBatches','inputBufferedBytes','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','voiceProbes','lagShedFrames','uplinkLagMs'].filter(k=>Number.isFinite(e[k])&&e[k]>=0).map(k=>[k,e[k]]));
+        const stats=Object.fromEntries(['inputBytes','outputBytes','queuedOutputBytes','peakQueuedOutputBytes','clears','underflows','burstStarts','burstUnderflows','stretchedMs','duplicateFrames','maxReceiveGapMs','startBufferMs','contextSampleRate','peakInputBufferedBytes','droppedInputFrames','inputBatches','inputBufferedBytes','inputFrames','inputActiveFrames','maxInputGapMs','inputIdleMs','contextTimeMs','outputClockWallMs','outputClockAudioMs','outputClockRatio','bufferedOutput','inputOpusPackets','inputOpusChars','opusChunks','audioPayloadChars','nativePauses','nativeResumes','voiceProbes','lagShedFrames','uplinkLagMs','protectionMs'].filter(k=>Number.isFinite(e[k])&&e[k]>=0).map(k=>[k,e[k]]));
+        for(const metric of ['overlapStarts','overlapStops','overlapWithinSecond','audibleReturns','lastOverlapStopMs','echoRemovedFrames','captureTrimDb','captureHz','captureLossDb','captureLossEvents']){
+          const value=e[metric];
+          if(Number.isSafeInteger(value)&&value>=0&&value<=100000)stats[metric]=value;
+        }
         for(const key of ['dialToReadyMs','dialToFirstPcmMs','dialToFirstRenderObservedMs'])if(Number.isFinite(e[key])&&e[key]>=0&&e[key]<=120000)stats[key]=Math.round(e[key]);
-        for(const key of ['trackMuted','trackEnabled','trackLive','pageHidden'])if(typeof e[key]==='boolean')stats[key]=e[key];
+        for(const key of ['trackMuted','trackEnabled','trackLive','pageHidden','echoCancellation','noiseSuppression','autoGainControl'])if(typeof e[key]==='boolean')stats[key]=e[key];
         if(['running','suspended','interrupted','closed'].includes(e.contextState))stats.contextState=e.contextState;
         if(Number.isFinite(stats.queuedOutputBytes))s.playback.queued(stats.queuedOutputBytes);
         audit({type:'client.playback-stats',voiceSessionId:s.id,stats});

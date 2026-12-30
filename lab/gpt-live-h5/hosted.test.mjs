@@ -39,6 +39,21 @@ async function fixture(t, options = {}) {
   return { bridge, calls, request, visitor };
 }
 
+test('a fresh phone link prepares libopus before fragment login without exposing a status',async t=>{
+  const f=await fixture(t,{directVoice:{dispose(){}}});
+  const page=await f.request('/voice/?entry=tianyi');
+  const html=await page.text();
+  assert.equal(page.status,200);
+  assert.equal(page.headers.get('cache-control'),'no-store');
+  assert.equal(page.headers.get('content-encoding'),null);
+  assert.doesNotMatch(html,/id="voiceEntryStatus"/);
+  assert.equal(html.includes(token),false);
+  assert.match(html,/<link rel="modulepreload"[^>]+data-phone-opus>/);
+  assert.doesNotMatch(html,/<link[^>]+decoder\.wasm/);
+  assert.equal((await f.request('/voice/api/status?entry=tianyi')).status,401);
+  assert.deepEqual(f.calls,[]);
+});
+
 test("the current page is personal; it keeps link access and cannot open a public session", async t => {
   const f = await fixture(t);
   const page = await f.request("/voice/");

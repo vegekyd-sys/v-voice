@@ -619,7 +619,12 @@ test('a D floor decision cannot publish a speculative command; the full agent ca
     await wait(()=>h.requests.length>0);
     await assert.rejects(stat(target),e=>e.code==='ENOENT');
     assert.equal(played,0);
-    assert.ok(h.requests[0].messages.some(m=>m.content?.includes('只输出 …')));
+    // Use the same overlap note as the live Ultra responder. It still has
+    // both non-speaking choices, even with workspace commands available.
+    const note=h.requests[0].messages.find(m=>m.role==='system' && m.content?.includes('开头。'));
+    assert.match(note?.content,/旁聊时用 -/u);
+    assert.match(note.content,/没讲完用 … 静听/u);
+    assert.ok(h.requests[0].tools.some(t=>t.function.name==='write_file'));
     gate.resolve(['keep','listen'].includes(mode)?mode:'reply');
     await turn;
     await wait(()=>!h.workspace.busy);

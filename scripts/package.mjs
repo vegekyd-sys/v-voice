@@ -24,6 +24,7 @@ if(existsSync(join(root,'lab/realtime-direct-tools/assets/tool-progress-provenan
 names.push('lab/realtime-direct-tools/device-location.mjs','lab/realtime-direct-tools/lookup-recovery.mjs','lab/realtime-direct-tools/native-runtime.mjs','lab/realtime-direct-tools/task-progress.mjs','lab/realtime-direct-tools/search-result.mjs');
 names.push('lab/realtime-direct-tools/audio-delivery-metrics.mjs','lab/realtime-direct-tools/media-cli-policy.mjs','lab/realtime-direct-tools/media-cli.mjs','lab/realtime-direct-tools/media-accounts.mjs','lab/realtime-direct-tools/media-turn-recovery.mjs','lab/realtime-direct-tools/task-promise.mjs','lab/realtime-direct-tools/task-reply.mjs','lab/realtime-direct-tools/local-executions.mjs');
 names.push('lab/realtime-direct-tools/native-interrupt.mjs','lab/realtime-direct-tools/native-duplex-policy.mjs');
+names.push('lab/gpt-live-h5/phone-assets.mjs');
 names.push('lib/voice-media-trace.mjs','lab/realtime-direct-tools/video-portrait.mjs','lab/realtime-direct-tools/photo-edit.mjs','lab/realtime-direct-tools/visual-subjects.mjs','lab/gpt-live-h5/model-choices.mjs');
 names.push('lab/gpt-live-h5/one-voice-policy.mjs','lab/gpt-live-h5/improv-player.mjs','lab/realtime-direct-tools/improv-live.mjs');
 names.push('lab/gpt-live-h5/ios-shell-release.json','lab/gpt-live-h5/app-bundle.mjs','lab/gpt-live-h5/entry-bootstrap.js');
@@ -36,8 +37,9 @@ names.push('lab/pstn-bridge/phone-goal.mjs','lab/pstn-bridge/goal-voice.mjs','la
 names.push('lab/realtime-direct-tools/speech-evidence.mjs','lab/realtime-direct-tools/pcm-input.mjs');
 names.push(...['seed3-expression.mjs','seed3-ogg.mjs','seed3-speech.mjs'].map(n=>'lab/realtime-direct-tools/'+n));
 names.push('lab/realtime-direct-tools/ultra-room.mjs','lab/realtime-direct-tools/ultra-replay.mjs','lab/realtime-direct-tools/qwen-asr.mjs','lab/realtime-direct-tools/qwen-live-transcript.mjs','lab/realtime-direct-tools/qwen-live-session.mjs','lab/realtime-direct-tools/ultra-timing82.mjs');
+names.push('lab/realtime-direct-tools/turn-ear.mjs','lab/realtime-direct-tools/turn-ear.py');
 names.push('lab/realtime-direct-tools/speaker-activity.mjs','lab/realtime-direct-tools/speaker-activity.py');
-names.push('lab/gpt-live-h5/voice-probe.mjs','lab/gpt-live-h5/speech-evidence.mjs','lab/realtime-direct-tools/ultra-overlap.mjs');
+names.push('lab/gpt-live-h5/mic-resampler.mjs','lab/gpt-live-h5/residual-echo.mjs','lab/gpt-live-h5/voice-probe.mjs','lab/gpt-live-h5/turn-review.mjs','lab/gpt-live-h5/speech-evidence.mjs','lab/realtime-direct-tools/ultra-overlap.mjs');
 names.push('lab/realtime-direct-tools/speaker-ends.mjs','lab/realtime-direct-tools/speaker-ends.py');
 // While the camera is shared, a voice that sees has Ultra's call (camera-handover.mjs).
 names.push('lab/realtime-direct-tools/camera-handover.mjs');

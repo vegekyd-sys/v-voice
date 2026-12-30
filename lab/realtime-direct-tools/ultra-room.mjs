@@ -1,6 +1,6 @@
 // Private, call-scoped observer. The production recognizer is the clock
 // and the only source of words. Neither system can grant caller privileges.
-import {VOICE_RUN_MS} from './speech-evidence.mjs';
+import {VOICE_RUN_MS, FRAME_MS} from './speech-evidence.mjs';
 import {speakerActivity} from './speaker-activity.mjs';
 import {OnlineSpeakerTracker, createEmbeddingWorker} from '../speaker-native/online-speaker.mjs';
 import {AudioWindow} from '../speaker-native/service.mjs';
@@ -449,6 +449,18 @@ export function sustainedRise(evidence,end) {
   return riseFloor(evidence,end)!=null;
 }
 
+// A single stressed syllable in a broadcast can look like an entry.
+// Recheck the very same 240 ms edge, then require fresh voiced energy
+// beyond it. A second accent on an already loud phrase isn't a new voice.
+export function foregroundContinues(evidence,start,end) {
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end<start+440) return false;
+  const floor=riseFloor(evidence,start+240);
+  if (floor==null) return false;
+  const before=voicedLevels(evidence,start-960,start);
+  if (before.filter(db=>db>=floor+5).length>=4) return false;
+  return voicedLevels(evidence,start+360,end).some(db=>db>=floor+3);
+}
+
 // A last partial about ongoing sound may still be in flight when
 // someone takes over. Require a rise over an established bed before
 // this device pause and distinct loud voiced bins AFTER it. A pause,
@@ -689,6 +701,25 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
     if (closed || !referenceLocal || !activity?.suppressed?.(at)) return false;
     const mix=evidence?.between(at-480,at);
     return Boolean(mix?.voice && mix.peakDb>=-36);
+  }
+  // Silence in the delayed separator just before somebody speaks is not
+  // evidence against this voice. Before *starting* isolation on a playing
+  // reply, require actual speech across the room's background window, and
+  // compare raw and separated power on the same samples. A fresh onset
+  // after a gap goes straight to ASR without waiting for the worker.
+  // The independent overlap / speaker-end observers remain live.
+  function competingSpeech() {
+    if (!onlyBackground()) return false;
+    if (!preserveMix || !guardEnrollment) return true;
+    const from=at-BACKGROUND_MS;
+    if (from<resetAt || !activity.balance) return false;
+    const width=BACKGROUND_MS/3;
+    try {
+      for (let i=0;i<3;i++) {
+        if (!evidence.between(from+i*width,from+(i+1)*width)?.voice) return false;
+      }
+      return activity.balance(from,at,(a,b)=>audio.slice(a,b))==='weak';
+    } catch { return false; } // Missing time-aligned audio cannot start a filter.
   }
   // A noisy call can start long before a caller reference is available.
   // Compare sustained voiced levels, not a click, a word or a name. Only
@@ -2290,7 +2321,8 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
             latest.activity==='reference' && (owner===referenceLocal || multiple() ||
               currentVoice(at-600)==='other')) &&
           !latest.mixed && !latest.parts && !latest.handoff &&
-          latest.start>=resetAt && !activity.isolating(at) && onlyBackground()) {
+          latest.start>=resetAt && !activity.isolating(at) &&
+          (playing ? competingSpeech() : onlyBackground())) {
         activity.overlap(at);
         if (latest.verifiedTail && latest.contrast && activity.isolating(at)) focusEdge=at;
       }
@@ -2461,6 +2493,27 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
           activity?.isolating(at) || !mayFlushOnset(active)) return;
       try { observer?.beforeUpload?.(evidence); }
       catch { noEnds(); }
+    },
+    // Only for an acoustically detected interruption the device is
+    // already holding for. A gap in the unfiltered mic can advance the
+    // existing recognizer. It is never a final, permission to act, or
+    // a change to the user's time base. Share lastHint with the segmenter
+    // so the same gap is never padded twice.
+    playbackGap(start) {
+      const stop=at-400;
+      if (closed || !speakerTurns || !preserveMix || !guardEnrollment || !requestPause ||
+          !evidence || split || lastPlayback!==at || !Number.isFinite(start) ||
+          start<resetAt || stop-start<400 || at-start>10000 || lastHint>=start ||
+          latest && latest.end>start || active && (active.boundary || active.mixed ||
+            active.parts || active.handoff || active.pauseSent)) return;
+      const tail=evidence.between(stop,at);
+      if (tail.frames*FRAME_MS<400 || tail.voicedMs || tail.peakDb==null || tail.peakDb>=-52) return;
+      const before=evidence.between(Math.max(start,stop-1200),stop);
+      if (!before.voice || before.voicedMs<240) return;
+      if (!requestPause(at,stop,'speaker-end',{gap:true,after:start,playbackGap:true})) return;
+      lastHint=at;
+      if (active) active.pauseSent=true;
+      log({kind:'endpoint',via:'speaker-end',ms:400,basis:'playback-gap'});
     },
     push(pcm,held,playing,paused=false) {
       if (closed) return;
@@ -2775,6 +2828,26 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
     },
     pickup(t){return exchangeClock(t,true);},
     remember(message,t){if (!closed && t?.id) messages.set(message,t);},
+    // A segment boundary in an uninterrupted pickup can split a quote
+    // or a list. Supply timing to the playback read only. Reliable changes
+    // of speaker or a new foreground rise must get an independent hearing.
+    adjoining(message,t,revised=false) {
+      if (closed || !guardEnrollment || !speakerTurns || !preserveMix || !playbackId ||
+          !evidence || !message || !t || t!==latest || t!==turns.at(-1) ||
+          t.end>at || at-t.end>2400 || t.end-t.start>1800 || t.rise>=6 ||
+          t.island || t.contrast) return false;
+      const left=messages.get(message);
+      if (!left || left!==turns.at(-2) || (!left.ignored && !revised) || left.start<resetAt ||
+          left.end-left.start<540 || (left.combined??left.text)!==message.content ||
+          left.person && t.person && left.person!==t.person && (!revised || confirmedVoice(t) && confirmedVoice(left)) ||
+          left.activity==='other' && t.activity==='reference' ||
+          [left,t].some(p=>!p.overlap || p.epoch!==playbackEpoch ||
+            p.handoff || p.parts || p.sections && !revised || p.mixed || tentativeSpeech(p))) return false;
+      if (!pickupContinuity(left,t)) return false;
+      const a=evidence.between(Math.max(left.start,left.end-640),left.end);
+      const b=evidence.between(t.start,Math.min(t.start+640,t.end));
+      return a.voicedMs>=120 && b.voicedMs>=80 && !sustainedRise(evidence,t.start+240);
+    },
     listened(message){
       const t=messages.get(message);
       return !closed && gallery.size>=2 && t?.ignored && !t.parts && !t.sections && !t.mixed && Boolean(person(t));

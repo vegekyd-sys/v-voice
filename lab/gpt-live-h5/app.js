@@ -27,6 +27,7 @@ import { createPageMicrophoneSession } from "./microphone-session.mjs";
 import { createCallSounds } from "./call-sounds.mjs";
 import { createH5DuplexPlaybackGate } from "./duplex-playback.mjs";
 import { createRelayAudio } from "./relay-audio.mjs";
+import {createTurnReview, reviewEnabled} from "./turn-review.mjs";
 import { modelTraits, RELAY_MODELS } from "./model-traits.mjs";
 import { createDialConnection } from "./dial-connection.mjs";
 import { createScreenWakeLock } from "./screen-wake-lock.mjs";
@@ -135,7 +136,23 @@ if (document.querySelector) mountCallUi(document, view, {
     copyBinding: () => void copyIosBinding(),
     revokeBinding: id => void revokeIosBinding(id),
     closeSessionSheet: () => { view.set({ sessionSheet:null }); const url=new URL(window.location.href);url.searchParams.delete('call');window.history.replaceState(null,'',url); },
-    armRecording(value) { if (!call && view.get().ultraRecording) view.set({recordNext:value===true}); },
+    armRecording(value) {
+      if (!call && view.get().ultraRecording)
+        view.set({recordNext:value===true,...(value===true && {localNext:false})});
+    },
+    armLocalReview(value) {
+      if (!call && view.get().canReviewAudio && view.get().model==='ultra')
+        view.set({localNext:value===true,...(value===true && {recordNext:false})});
+    },
+    discardLocalReview() {
+      call?.reviewClips?.discard();
+      view.set({localListening:false});
+    },
+    bookmarkLocalReview() {
+      if (!call || !view.get().localListening || view.get().call!=='connected') return;
+      const count=call.bookmarkLocalReview?.(performance.now());
+      if (count) view.set({localBookmarks:count});
+    },
     recordListening(start) { call?.relay?.recordListening?.(start); },
     inspectListening(id, show) {
       const owner=call;
@@ -161,7 +178,7 @@ if (document.querySelector) mountCallUi(document, view, {
     speaker: () => setOutputMuted(!view.get().outputMuted),
     compose: open => view.set(state => ({ composer: { ...state.composer, open } })),
     composerOpen: () => view.get().composer.open,
-    chooseModel: id => { if (view.get().models.some(model => model.id === id && model.available)) view.set(state=>({model:id,recordNext:id===state.model && state.recordNext===true})); },
+    chooseModel: id => { if (view.get().models.some(model => model.id === id && model.available)) view.set(state=>({model:id,recordNext:id===state.model && state.recordNext===true,localNext:id===state.model && state.localNext===true})); },
     chooseGrokVoice: id => view.set(state => ({ grok: { ...state.grok, voice: id } })),
     // The caller's voice for a model (Settings): kept in this browser, sent with the next dial.
     chooseVoice: (model, id) => { const slot = VOICE_SLOTS[model]; if (!slot || !view.get()[slot.state].voices.some(voice => voice.id === id)) return; try { localStorage.setItem(slot.storage, id); } catch {} view.set(state => ({ [slot.state]: { ...state[slot.state], voice: id } })); },
@@ -890,7 +907,7 @@ async function stopCall({failure}={}) {
   if (active) {
     active.improv?.finish('call');
     active.preview=null;
-    view.set({improv:null,recordings:[],listening:null});
+    view.set({improv:null,recordings:[],listening:null,localListening:false});
     for(const clip of active.recordings?.values()??[])if(clip.recording)URL.revokeObjectURL(clip.recording);
     active.avatarTelemetry?.close();
     active.avatarReactions?.dispose();
@@ -898,6 +915,8 @@ async function stopCall({failure}={}) {
     active.lessonFeed?.close(); view.set({lessonState: null, voiceSessionId: null});
     for (const pending of active.boardPhotos?.values() ?? []) void pending.then(url => { if (url) URL.revokeObjectURL(url); });
     active.relay?.dispose();
+    if (failure || !active.relay?.review) active.reviewClips?.discard();
+    if (!failure && active.relay?.review) view.set({turnReview:active.relay.review()});
     active.dialConnection?.dispose();
     active.callerContext?.close();active.deviceAdapter?.close();
     active.speakerGate?.dispose();
@@ -1084,10 +1103,13 @@ async function startCall(options = {}) {
   markVoiceTiming("voice.dial.requested");
   view.set(state => ({ dial: { ...state.dial, disabled: true }, stopLabel: options.redial?.controls ? "取消重连" : "取消拨号", badge: options.redial?.controls ? "正在重新连接…" : "连接中", modelDisabled: true }));
   setCallState("dialing"); setStatus(options.resumed ? "连接断了一下，正在接回…" : "正在连接 V…");
-  resetTranscript();view.set({failureCode:null});
+  view.get().turnReview?.audition?.discard();
+  resetTranscript();view.set({failureCode:null,turnReview:null});
   const chosenModel = options.lessonFrom || lessonRequest ? 'ultra' : view.get().model;
   const recordOnConnect = options.manual===true && chosenModel==='ultra' && view.get().ultraRecording===true && view.get().recordNext===true;
-  view.set({recordNext:false});
+  const localAudio=options.manual===true && !options.redial && !options.resumed && !recordOnConnect &&
+    chosenModel==='ultra' && view.get().canReviewAudio===true && view.get().localNext===true;
+  view.set({recordNext:false,localNext:false});
   const active = { redial:options.redial ?? null, resumed:options.resumed ?? null, directVision:view.get().models.some(m=>m.id===chosenModel && m.directVision), pc:tvHost&&tvArraySupportsModel(chosenModel)?null:new RTCPeerConnection(), captureAbort: new AbortController(), dialStartedAt:performance.now() }; call = active; starting = active;
   if(tvHost)console.info('VTVAudio stats '+JSON.stringify({standby:standbyStats,transportState:standbySocket?.readyState??null,claimed:desktopRequest?.id===options.homeRequest}));
   if(desktopRequest&&desktopRequest.id===options.homeRequest){
@@ -1294,7 +1316,15 @@ async function startCall(options = {}) {
     if (reservation.transport === 'gateway-relay') {
       await active.contextResume;
       if(call!==active)return;
+      const review=!tvHost && !lessonRequest && reservation.agentYield && reviewEnabled(document)
+        ? createTurnReview(active.dialStartedAt,{localAudio:localAudio && reservation.provider==='ultra'}) : undefined;
+      if (review?.clips) {
+        active.reviewClips=review.clips;
+        active.bookmarkLocalReview=review.bookmark;
+        view.set({localListening:true,localBookmarks:0});
+      }
       active.relay=createRelayAudio({recordOnConnect,context:active.context,stream:active.stream,reservation,connection:active.dialConnection,dialStartedAt:active.dialStartedAt,onTiming:name=>{if(call===active)markVoiceTiming(name);},greeting:!active.fixture,inputGated:Boolean(reservation.speakerRouting),
+        turnReview:review,
         prepareCapture:active.capturePreparation?()=>active.capturePreparation:undefined,
         renderReference:active.capture?.renderReference,
         startCapture:active.capture?.startCapture,
@@ -1577,6 +1607,9 @@ async function cancelTasks() {
   catch (error) { if (call === active) setStatus(error.message, { tone: "problem" }); }
 }
 window.addEventListener("pagehide", () => {
+  call?.reviewClips?.discard();
+  view.get().turnReview?.audition?.discard();
+  view.set({turnReview:null,localNext:false});
   void confirmation.cancel();
   screenWakeLock.setActive(false);
   microphoneSession.close();
@@ -1659,6 +1692,8 @@ function applyEntryStatus(status) {
     let geminiVoice = null; try { geminiVoice = localStorage.getItem(geminiSlot.storage); } catch {}
     const realtime = status.models?.find(item => item.id === 'seedrealtime');
     const realtimeVoices = realtime?.voices ?? [];
+    view.set({canReviewAudio:status.ultraRecording===true && !status.unidentified &&
+      !tvHost && !lessonRequest && reviewEnabled(document)});
     let realtimeVoice = null;
     try { realtimeVoice = localStorage.getItem(VOICE_SLOTS.seedrealtime.storage); } catch {}
     let doubaoVoice = null; try { doubaoVoice = localStorage.getItem(VOICE_SLOTS.seeduplex.storage); } catch {}

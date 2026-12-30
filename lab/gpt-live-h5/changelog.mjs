@@ -1,8 +1,9 @@
 // Private development builds only. Excluded from the public VOICE_UPDATES feed.
 export const VOICE_D_LIBRARY_UPDATE = {
-  version:'voice-d-company-tools.20261230.16',date:'2026-12-30',
+  version:'voice-d-company-tools.20261230.17',date:'2026-12-30',
   title:'在电话里按需使用 V 的工具（Candidate D）',status:'candidate-validation',
   items:[
+    '电话里改口或插话时，V 会结合你刚说完的话和之前讲到的位置，判断该停下来听还是接着讲。',
     '宽屏上边读文档边听讲解时，配图和笔记会排在文档旁边。图片没加载出来，正文和链接也能正常阅读。',
     'V 在查资料、写文档或生成视频时，对话下方会轻轻写出当前进展。手机讲解页也能看到，随时可以接着聊。',
     '需要多等一会儿时，V 可以顺口提一句新发现。结果先到了就直接回答，连续的小步骤也不会在屏幕上来回闪。',
@@ -13,6 +14,15 @@ export const VOICE_D_LIBRARY_UPDATE = {
     '创作参数可在提交前修正，提交后跟进原任务。讲解找图会核对资料页，原页加载慢时，也能使用同篇文章其他版本中核对过的首图。',
     '项目内的命令可以使用随程序安装并通过核验的模板。讲解补充图片说明时保留图集，空间足够时两张图并排显示。V 能按当前页的顺序区分已显示的原图和预加载图片。',
     '目录诊断会区分查到的工具和本地命令，不在这条记录中保存搜索词或参数。',
+  ],
+};
+export const ULTRA_CAPTURE_CANDIDATE_UPDATE = {
+  version:'voice-ultra-duplex.20261230.2',date:'2026-12-30',
+  title:'Ultra 外放收音保护',status:'candidate-validation',
+  items:[
+    '使用部分蓝牙音箱打网页电话时，如果 V 讲话会让麦克风声音明显变弱，网页会自动调低外放，方便你插话。',
+    '减少在安静后刚开口就被当作背景声过滤的情况。短促叫停时，允许两次声音判断的峰值稍微错开。',
+    '挂断后点「回看打断」可以查看收音保护时长。降低音量不会被计作停声。',
   ],
 };
 export const IOS_USAGE_REFRESH_CANDIDATE_UPDATE = {
@@ -266,6 +276,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
   ],
 };
 export const VOICE_UPDATES = [
+  {
+    version:'voice-ultra-duplex.20261230.3',date:'2026-12-30',
+    title:'Ultra 网页电话更容易插话了',status:'released',
+    items:[
+      'V 说话时，你可以直接插话。听到你要接话，V 可以先暂停，等你说完再回答。遇到附和或旁聊，可以从原处接着讲。',
+      '使用部分蓝牙音箱外放时，如果麦克风收音持续变弱，网页会暂时调低 V 的声音，帮助听清你的插话。系统音量保持不变。',
+      '修复部分网页电话把你的语音加速传给 V 的问题，减少短句开头被当作背景声过滤的情况。',
+    ],
+  },
   {
     version:'voice-iphone-control.20261229.1',date:'2026-12-29',
     title:'只用 V Voice 就能操作 iPhone',status:'released',

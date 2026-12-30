@@ -178,11 +178,11 @@ test('causal diagnostics distinguish ASR, tool wait, backend completion and outp
   {type:'response.done',status:'completed',responseId:'response'},
  ])assert(f.log.audit({...row,voiceSessionId:'v1',audio:'SECRET',text:'SECRET'}));
  assert.equal(f.log.audit({type:'provider.event',voiceSessionId:'v1',providerEventType:'response.output_audio.delta',audio:'SECRET'}),false);
- assert(f.log.audit({type:'client.playback-stats',voiceSessionId:'v1',stats:{inputBytes:48000,outputBytes:96000,contextState:'interrupted',inputFrames:50,contextTimeMs:1000,trackMuted:false,pageHidden:false,raw:'SECRET',audio:'SECRET'}}));
+ assert(f.log.audit({type:'client.playback-stats',voiceSessionId:'v1',stats:{inputBytes:48000,outputBytes:96000,contextState:'interrupted',echoRemovedFrames:1,captureHz:48000,echoCancellation:true,noiseSuppression:true,autoGainControl:false,captureLossDb:7,captureLossEvents:1,captureTrimDb:7,protectionMs:2850,overlapStarts:2,overlapStops:1,overlapWithinSecond:1,lastOverlapStopMs:816,audibleReturns:0,inputFrames:50,contextTimeMs:1000,trackMuted:false,pageHidden:false,raw:'SECRET',audio:'SECRET'}}));
  f.log.audit({type:'call.closed',voiceSessionId:'v1'});
  assert(f.log.audit({type:'backend.completed',voiceSessionId:'v1',runId:'owned-run',result:'SECRET'}));
  await f.log.close();const rows=await f.rows();assert(!JSON.stringify(rows).includes('SECRET'));
- assert.deepEqual(rows.find(r=>r.type==='client.playback-stats').stats,{inputBytes:48000,outputBytes:96000,inputFrames:50,contextTimeMs:1000,trackMuted:false,pageHidden:false,contextState:'interrupted'});
+ assert.deepEqual(rows.find(r=>r.type==='client.playback-stats').stats,{inputBytes:48000,outputBytes:96000,inputFrames:50,contextTimeMs:1000,trackMuted:false,echoRemovedFrames:1,captureHz:48000,echoCancellation:true,noiseSuppression:true,autoGainControl:false,captureLossDb:7,captureLossEvents:1,captureTrimDb:7,protectionMs:2850,overlapStarts:2,overlapStops:1,overlapWithinSecond:1,lastOverlapStopMs:816,audibleReturns:0,pageHidden:false,contextState:'interrupted'});
  assert.equal(rows.find(r=>r.type==='backend.started').taskId,'owned-task');assert.equal(rows.at(-1).type,'backend.completed');
 });
 test('a barge-in records which speaker sent it, without any frame payload',async t=>{
@@ -673,13 +673,31 @@ test('Ultra overlap decisions store timing but never speech, prompts or plans',a
  const event={type:'call.provider-status',stage:'ultra-listen',voiceSessionId:'v1',ms:512,kind:'keep',final:true,text:'SECRET',draft:'SECRET'};
  assert(f.log.audit(event));
  assert(f.log.audit({...event,kind:'resume',resumeText:'SECRET'}));
+ assert(f.log.audit({...event,kind:'listen',final:false,disputed:true}));
+ assert(f.log.audit({...event,kind:'listen',final:false,disputed:'SECRET'}));
+ assert(f.log.audit({...event,kind:'listen',final:true,disputed:true}));
  assert.equal(f.log.audit({...event,kind:'SECRET'}),false);
  await f.log.close();
  const rows=await f.rows();
  assert.equal(rows[1].kind,'keep');
  assert.equal(rows[2].kind,'resume');
+ assert.equal(rows[3].disputed,true);
+ assert.equal(rows[4].disputed,undefined);
+ assert.equal(rows[5].disputed,undefined);
  assert.equal(rows[1].ms,512);
  assert(!JSON.stringify(rows).includes('SECRET'));
+});
+
+test('Ultra handoff setup reports only its disposition on the WS voice',async t=>{
+ const f=await fixture(t);f.created('v1','ultra');
+ for(const [transport,handoffReady] of [['ws','primary'],['ws','waiting'],['http','primary'],['ws','SECRET']]){
+   assert(f.log.audit({type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-tts-fallback',
+     reason:'setup-timeout',language:'zh',transport,handoffReady,text:'SECRET'}));
+ }
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual(rows.filter(x=>x.stage==='ultra-tts-fallback').map(x=>x.handoffReady),['primary','waiting',undefined,undefined]);
 });
 
 test('Ultra clause flow admits only bounded timings, counts and codec, never audio, host or text',async t=>{
@@ -691,7 +709,7 @@ test('Ultra clause flow admits only bounded timings, counts and codec, never aud
  for(const invalid of [{voiceSessionId:'other'},{transport:'SECRET'},{codec:'SECRET'},{packets:0},{packets:1e9},
    {maxPcmGapMs:-2},{maxPacketGapMs:1.5},{audioMs:700000},{maxDeficitMs:NaN},{finalWaitMs:'SECRET'}])
    assert.equal(f.log.audit({...event,...invalid}),false);
- assert(f.log.audit({...event,stage:'ultra-tts-seed3',transport:'ws',prefetched:true}));
+ assert(f.log.audit({...event,stage:'ultra-tts-seed3',transport:'ws',prefetched:true,handoffReady:'spare'}));
  assert(f.log.audit({...event,bodyChunks:1000001,maxBodyGapMs:'SECRET'}));
  assert(f.log.audit({...event,transport:'ws'}));
  assert(f.log.audit({...event,maxBodyGapMs:-5,maxJsonlSpanMs:Infinity}));
@@ -703,6 +721,7 @@ test('Ultra clause flow admits only bounded timings, counts and codec, never aud
    assert.equal(rows[2][k],event[k]);
  assert.equal(rows[3].codec,'opus');
  assert.equal(rows[3].prefetched,true);
+ assert.equal(rows[3].handoffReady,'spare');
  assert.equal(rows[3].packets,undefined);
  for(const row of rows.slice(4,6)){
    assert.equal(row.bodyChunks,undefined);
@@ -727,5 +746,19 @@ test('on-demand catalog records hit counts and approved identifiers, no queries 
  assert(rows.slice(1).every(r=>r.localCount===undefined && r.matchCount===undefined));
  assert.deepEqual(rows.map(r=>r.name),[undefined,'project-skill',undefined,undefined,'exec','exec']);
  assert.deepEqual(rows.slice(-3).map(r=>[r.status,r.program]),[['denied',undefined],[undefined,'printer'],[undefined,undefined]]);
+ assert(!JSON.stringify(rows).includes('SECRET'));
+});
+
+test('acoustic offers expose aggregate timing only on Ultra',async t=>{
+ const f=await fixture(t); f.created('v1','ultra');f.created('v2');
+ const event={type:'call.provider-status',stage:'ultra-acoustic',voiceSessionId:'v1',ms:570,
+   kind:'offer',text:'SECRET',score:'SECRET',audio:'SECRET',speakerId:'SECRET'};
+ assert(f.log.audit({...event,kind:'wait'}));
+ assert(f.log.audit(event));
+ assert.equal(f.log.audit({...event,voiceSessionId:'v2'}),false);
+ assert.equal(f.log.audit({...event,kind:'SECRET'}),false);
+ await f.log.close();
+ const rows=await f.rows();
+ assert.equal(rows.at(-1).ms,570);
  assert(!JSON.stringify(rows).includes('SECRET'));
 });

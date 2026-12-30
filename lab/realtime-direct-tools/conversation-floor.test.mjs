@@ -4,6 +4,7 @@ import {createConversationFloor} from './conversation-floor.mjs';
 import {modelTraits} from './capabilities.mjs';
 import {UltraVoiceBridge} from './ultra-voice-provider.mjs';
 import {createPlaybackPosition} from './playback-position.mjs';
+import {createSpeechEvidence} from './speech-evidence.mjs';
 import {interruptedContinuation, overlapContext} from './ultra-overlap.mjs';
 import {pcm, vowel} from '../../scripts/candidate/noise-sounds.mjs';
 
@@ -33,9 +34,10 @@ function fixture(t, {model, gpt = false, judge = async () => ({toV: true})} = {}
   }};
 }
 
-async function ultra(t, chat = async function* () { yield {type: 'text', text: '你说，我听着。'}; }, room, agentFloor = false, speech3) {
+async function ultra(t, chat = async function* () { yield {type: 'text', text: '你说，我听着。'}; }, room, agentFloor = false, speech3, agentYield = false) {
   const f = fixture(t, {model:'ultra', judge:()=>assert.fail('unexpected external judge')});
   const {s, floor, request} = f;
+  if (agentYield) { s.agentYield=true; Object.assign(request,floor.callbacks(s)); }
   const heard = [], turns = [];
   s.bridge = new UltraVoiceBridge({...request, instructions: '', tools: [], inputSampleRate: 16000,
     onTranscript(role, text, final, _, meta) {
@@ -711,7 +713,8 @@ test('agent hears an older unfinished thought and the current insert in their or
   s.bridge.utteranceEnded('接回你前面的介绍。');
   await flush();
   assert.match(decision[2].content,/没讲完.*海龟/u);
-  assert.match(decision[4].content,/正在回答.*海豚/u);
+  assert.equal(decision[4].role,'assistant');
+  assert.match(decision[4].content,/来电者之前说：「海豚呢？」.*我刚说到这里：）海豚用回$/u);
   assert.match(decision[5].content,/好，后面呢/u);
   assert.equal(events.filter(e=>e.type==='audio.clear').length,1);
   assert(heard.includes('audio'));
@@ -796,9 +799,9 @@ test('continued speech stays after an aside in the playback read, including whil
   for(const history of [[question,line,first,second],[question,first,second]]){
     const {recent,choices}=overlapContext(history,position);
     assert.equal(choices[0].原问题,question.content);
-    assert.equal(recent[1].content,'（K 正在回答「讲讲地铁。」）开头。');
-    assert.deepEqual(recent.map(x=>x.role),['user','assistant','user','assistant','user','assistant']);
-    assert.match(recent[2].content,/旁边的话。$/);
+    assert.equal(recent[1].content,'（来电者之前说：「讲讲地铁。」。我刚说到这里：）开头。');
+    assert.deepEqual(recent.map(x=>x.role),['user','assistant','assistant','assistant','assistant','assistant']);
+    assert.match(recent[2].content,/先前听到的插话.*旁边的话。/);
     assert.equal(recent[3].content,'中段。');
     assert.equal(recent[5].content,'结尾。');
     assert.doesNotMatch(JSON.stringify(recent),/还没播出的内容|duringPlayback/);
@@ -961,8 +964,8 @@ test('a settled decision skips synthesis of an unselected opening',async t=>{
   o.close();
 });
 
-for (const [final,preview,expected] of [
-  ['这是什么？','R','reply'],['这是什么？','U','listen'],['这是什么意思？','R','listen']
+for (const [final,preview,expected,last='L'] of [
+  ['这是什么？','L','reply','R'],['这是什么？','R','reply'],['这是什么？','U','listen'],['这是什么意思？','R','listen']
 ]) test('an in-flight preview can shorten a matching final only: '+final+preview,async t=>{
   const first=Promise.withResolvers(),second=Promise.withResolvers();
   const signals=[];
@@ -976,8 +979,8 @@ for (const [final,preview,expected] of [
   const result=o.decide(final,new AbortController().signal);
   first.resolve(preview);
   await flush();
-  assert.equal(signals[1].aborted,expected==='reply');
-  second.resolve('L');
+  assert.equal(signals[1].aborted,preview==='R' && expected==='reply');
+  second.resolve(last);
   assert.equal(await result,expected);
   assert(!events.some(e=>e.type==='input.speech.ignored'));
 });
@@ -1220,6 +1223,32 @@ test('a retracted preview releases only its own advisory pause before the main r
   assert.equal(events.length,count);
 });
 
+test('a synthesis deferral belongs to one live Ultra web response with a measured pause',t=>{
+  const {s,floor,request}=fixture(t,{model:'ultra'});
+  assert.equal(request.synthesisWait,undefined);
+  s.agentYield=true;
+  s.bridge={agentFloor:true};
+  s.playback=createPlaybackPosition({prefillMs:0});
+  s.downlink=floor.playout(s,{send(){},complete(){}});
+  t.after(()=>s.downlink.close());
+  const {synthesisWait,previewYield}=floor.callbacks(s);
+  s.downlink.audio(Buffer.alloc(3400*48),{responseId:'one'});
+  assert.equal(previewYield('one'),true);
+  assert.equal(synthesisWait('one'),undefined);
+  assert(s.playback.cursor('one',50,true));
+  s.downlink.devicePause('one',true);
+  assert(synthesisWait('one') instanceof Promise);
+  assert.equal(synthesisWait('another'),undefined);
+  s.nativeRuntime={};
+  assert.equal(synthesisWait('one'),undefined);
+  s.nativeRuntime=null;
+  s.bridge.agentFloor=false;
+  assert.equal(synthesisWait('one'),undefined);
+  s.bridge.agentFloor=true;
+  s.downlink.devicePause('one',false);
+  assert.equal(synthesisWait('one'),undefined);
+});
+
 test('semantic preview is scoped to an active opted-in playback, not a final cut', t => {
   const {s, floor, request, events} = fixture(t);
   assert.equal(request.previewYield, undefined);
@@ -1239,4 +1268,253 @@ test('semantic preview is scoped to an active opted-in playback, not a final cut
     {type:'input.speech.yield',responseId:'first',awaitingOnset:true},
     {type:'input.speech.yield',responseId:'first'},
   ]);
+});
+
+test('final-only correction holds the current player before answer text; side talk never holds',async t=>{
+  for (const choice of ['R','K']) {
+    const answer=Promise.withResolvers();
+    const {s,events,heard}=await ultra(t,async function*({maxTokens}){
+      yield {type:'text',text:maxTokens?choice:await answer.promise};
+    },undefined,true,undefined,true);
+    s.bridge.utteranceEnded(choice==='R'?'不对，我问的是它怎么听':'小王你去拿一下');
+    await flush();
+    const holds=events.filter(e=>e.type==='input.speech.yield');
+    answer.resolve('它靠回声。');
+    assert.deepEqual(holds,choice==='R'?[{type:'input.speech.yield',responseId:'first'}]:[]);
+    assert(!heard.includes('audio'));
+    assert(!events.some(e=>e.type==='audio.clear'));
+    await flush();
+    assert.equal(heard.includes('audio'),choice==='R');
+    assert.equal(events.some(e=>e.type==='audio.clear'),choice==='R');
+  }
+});
+
+test('a late positive disposition cannot pause another turn, a replaced line or an already held player',t=>{
+  const {s,floor,request}=fixture(t);
+  s.agentYield=true;
+  s.bridge={agentFloor:true,answersFloor:true};
+  const {finalYield}=floor.callbacks(s);
+  request.onInputSpeech(true);
+  assert.equal(finalYield('first','turn'),false);
+  request.onInputSpeech(false,{recognized:true});
+  floor.judge(s,'请停一下','turn');
+  assert.equal(finalYield('first','previous'),false);
+  assert.equal(finalYield('other','turn'),false);
+  s.playback.pausedOnDevice=()=>true;
+  assert.equal(finalYield('first','turn'),false);
+  s.playback.pausedOnDevice=()=>false;
+  assert.equal(finalYield('first','turn'),true);
+  request.onFloorAnswer(false);
+  assert.equal(finalYield('first','turn'),false);
+});
+
+test('a provisional hold can still become a reply, a stop, or an exact resume on final review',async t=>{
+  for(const [text,choice] of [['这一步为什么','R'],['先停一下','L'],['小李先停一下','K']]){
+    let decisions=0;
+    const {s,events,heard}=await ultra(t,async function*({maxTokens}){
+      yield {type:'text',text:maxTokens?(++decisions===1?'L':choice):'因为声音会反射。'};
+    },undefined,true,undefined,true);
+    s.bridge.partial(text);
+    await flush();
+    assert.equal(events.filter(e=>e.type==='input.speech.yield').length,1);
+    s.playback.pausedOnDevice=()=>true;
+    s.bridge.utteranceEnded(text);
+    await flush();
+    assert.equal(decisions,2);
+    assert.equal(events.filter(e=>e.type==='input.speech.yield').length,1);
+    assert.equal(events.some(e=>e.type==='input.speech.ignored' && e.preservedResponseId==='first'),choice==='K');
+    assert.equal(events.some(e=>e.type==='audio.clear'),choice!=='K');
+    assert.equal(heard.includes('audio'),choice==='R');
+    assert.equal(Boolean(s.bridge.mergeNext),choice==='L');
+  }
+});
+
+test('an old background judgment cannot block or release the next spoken interruption',async t=>{
+  for (const follow of ['L','K']) {
+    const slow=Promise.withResolvers();
+    let reads=0,paused=false;
+    const {s,events,request}=await ultra(t,async function*({maxTokens}){
+      yield {type:'text',text:maxTokens?(++reads===1?await slow.promise:follow):'好。'};
+    },undefined,true,undefined,true);
+    const b=s.bridge;
+    s.playback.pausedOnDevice=()=>paused;
+    b.utteranceEnded('广告之后马上回来',{start:100,end:600});
+    await flush();
+    assert.equal(s.floor.state,'judging');
+    assert.equal(request.previewYield('first',true),false);
+    b.finalEnd=600;
+    b.offerPreview({id:'first',start:800,end:1520,kind:'stop'});
+    assert.deepEqual(events.at(-1),{type:'input.speech.yield',responseId:'first',acoustic:true,awaitingOnset:true});
+    paused=true;
+    assert.equal(request.resumePlaying('first'),false);
+    slow.resolve('B');
+    await flush();
+    assert.equal(events.find(e=>e.type==='input.speech.ignored')?.prior,true);
+    assert(!events.some(e=>e.type==='audio.clear'||e.paused===false));
+    b.finalEnd=1840;
+    b.utteranceEnded(follow==='L'?'等我一下':'前方到站',{start:810,end:1840});
+    await flush();
+    assert.equal(b.acousticCue,null);
+    assert.equal(events.some(e=>e.type==='audio.clear'),follow==='L');
+    assert.equal(events.some(e=>e.type==='input.speech.ignored'&&!e.prior),follow==='K');
+  }
+});
+
+async function echoOnPause(t,{voice=true,confirmed=true,age=860,finalEnd=940,partial=false,choice='K'}={}) {
+  const {s,events,request}=await ultra(t,async function*({maxTokens}){
+    yield {type:'text',text:maxTokens?choice:'一段新回答。'};
+  },undefined,true,undefined,true);
+  const b=s.bridge;
+  b.asr.contextualListening=true;
+  b.request.isPlaybackEcho=text=>text==='旧音频';
+  b.evidence=createSpeechEvidence({sampleRate:16000,harmonics:true});
+  b.evidence.push(voice?pcm(vowel(1.2,-24,165)):Buffer.alloc(1200*32));
+  let now=500;
+  b.now=()=>now;
+  if (partial) request.onInputSpeech(true);
+  b.offerPreview({id:'first',start:600,end:1200,kind:'stop'});
+  s.playback.pausedOnDevice=()=>confirmed;
+  now+=age;
+  b.evidence.push(Buffer.alloc(age*32));
+  b.finalEnd=finalEnd;
+  b.utteranceEnded('旧音频',{start:0,end:finalEnd});
+  await flush();
+  assert(!b.acousticCue);
+  assert(!events.some(e=>e.type==='audio.clear'));
+  return {s,b,events};
+}
+
+test('an echo ending inside the onset cannot reopen the speaker over the next item',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const choice of ['L','K','R']) {
+    const {s,b,events}=await echoOnPause(t,{partial:choice!=='K',choice});
+    assert(events.find(e=>e.type==='input.speech.stopped').prior);
+    assert.equal(s.yieldWait.echoTail,true);
+    t.mock.timers.tick(600);
+    assert(!events.some(e=>e.type==='input.speech.ignored'||e.paused===false));
+    b.finalEnd=1290;
+    b.utteranceEnded('另一句话',{start:940,end:1290});
+    await flush();
+    // A kept turn can both release the cursor and report an ignored
+    // transcript. Neither event may be caused by the old expiry.
+    const releases=()=>events.filter(e=>e.type==='input.speech.ignored').length;
+    const count=releases();
+    assert.equal(count>0,choice==='K');
+    t.mock.timers.tick(1500);
+    assert.equal(releases(),count);
+    assert.equal(events.filter(e=>e.type==='audio.clear').length,choice==='K'?0:1);
+    assert(!events.some(e=>e.type==='input.speech.started'&&e.prior));
+    assert(!s.yieldWait);
+  }
+});
+
+test('no transcript after a split echo: release once at the earlier of the two deadlines',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const age of [750,2340]) {
+    const {s,events}=await echoOnPause(t,{age});
+    t.mock.timers.tick(Math.min(800,2500-age)-1);
+    assert(!events.some(e=>e.type==='input.speech.ignored'));
+    t.mock.timers.tick(1);
+    assert(!s.yieldWait);
+    t.mock.timers.tick(5000);
+    assert.equal(events.filter(e=>e.type==='input.speech.ignored').length,1);
+    assert(!events.some(e=>e.type==='audio.clear'));
+  }
+});
+
+test('no extra wait for quiet, a released speaker, an expired preview, or a full-length echo',async t=>{
+  for(const config of [{voice:false},{confirmed:false},{age:2520},{finalEnd:1160},{finalEnd:1340}]){
+    const {s,events}=await echoOnPause(t,config);
+    assert(!events.find(e=>e.type==='input.speech.stopped').prior);
+    assert(!s.yieldWait);
+  }
+});
+
+test('a delayed, disjoint final cannot borrow a fresh preview or keep a stale one alive',async t=>{
+  const {s,events}=await ultra(t,async function*(){yield {type:'text',text:'B'};},undefined,true,undefined,true);
+  const b=s.bridge;
+  let at=100;
+  b.now=()=>at;
+  b.offerPreview({id:'first',start:1400,end:1900,kind:'stop'});
+  s.playback.pausedOnDevice=()=>true;
+  b.finalEnd=1200;
+  b.utteranceEnded('前方到站',{start:620,end:1200});
+  await flush();
+  assert.equal(b.pendingAcoustic('first'),true);
+  assert.equal(b.pendingAcoustic('second'),false);
+  assert.equal(events.find(e=>e.type==='input.speech.started')?.prior,true);
+  assert.equal(events.find(e=>e.type==='input.speech.ignored')?.prior,true);
+  at+=2501;
+  assert.equal(b.pendingAcoustic('first'),false);
+  b.playbackState(false);
+  assert.equal(b.acousticCue,null);
+});
+
+test('an unresolved acoustic rise follows only an adjacent joined final on the same device pause',async t=>{
+  for(const mode of ['held','background','keep','released','expired','new segment','ordinary','replayed']){
+    const first=Promise.withResolvers(), reviews=[];
+    let at=100, paused=true;
+    const {s,events}=await ultra(t,async function*({messages,maxTokens}){
+      if(!maxTokens) {
+        assert(!JSON.stringify(messages).includes('两个声源'));
+        yield {type:'text',text:'好。'};
+        return;
+      }
+      const foreground=messages.some(m=>m.role==='system' && m.content.includes('两个声源'));
+      reviews.push(foreground);
+      const answer=reviews.length===1 ? await first.promise :
+        mode==='keep'?'K':foreground && mode==='held'?'L':'B';
+      yield {type:'text',text:answer};
+    },undefined,true,undefined,true);
+    const b=s.bridge;
+    b.now=()=>at;
+    b.offerPreview({id:'first',start:800,end:1520,kind:'stop',overBed:mode!=='ordinary'});
+    s.playback.pausedOnDevice=()=>paused;
+    b.utteranceEnded('先在外面',{start:780,end:1550});
+    await flush();
+    assert.equal(s.floor.state,'judging',mode);
+    if(mode==='expired') at+=2501;
+    if(mode==='released') paused=false;
+    if(mode==='replayed') b.playingSince=1500;
+    const start=mode==='new segment'?2200:1550;
+    b.utteranceEnded('等等',{start,end:start+480});
+    await flush();
+    first.resolve('R');
+    await flush();
+    assert.deepEqual(reviews,[mode!=='ordinary',['held','background','keep'].includes(mode)],mode);
+    assert.equal(events.some(e=>e.type==='audio.clear'),mode==='held',mode);
+  }
+});
+
+test('a confirmed Ultra pause survives a slow verdict until the same bounded judge resolves',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
+  for(const mode of ['timeout','keep','cut','unconfirmed','different','corrected']) {
+    const {s,floor,events}=fixture(t,{model:'ultra'});
+    s.agentYield=true;
+    s.bridge={answersFloor:true,agentFloor:true,floorVerdict(){}};
+    const request=floor.callbacks(s);
+    s.playback.pausedOnDevice=()=>mode!=='unconfirmed';
+    request.onInputSpeech(true);
+    request.onInputSpeech(false,{recognized:true});
+    floor.judge(s,'插话','t');
+    if(mode==='different') s.playback.snapshot=()=>({responseId:'next'});
+    const count=kind=>events.filter(e=>e.type===kind).length;
+    t.mock.timers.tick(2700);
+    if(mode==='corrected') request.onFloorInputProgress();
+    t.mock.timers.tick(400);
+    assert.equal(count('audio.clear'),0,mode);
+    assert.equal(count('input.speech.ignored'),mode==='unconfirmed'?1:0,mode);
+    assert.equal(Boolean(s.yieldWait),!['unconfirmed','different'].includes(mode),mode);
+    if(['keep','cut'].includes(mode)) request.onFloorAnswer(mode==='cut');
+    t.mock.timers.tick(1100);
+    if(mode==='corrected'){
+      assert.equal(count('audio.clear'),0);
+      assert.equal(count('input.speech.ignored'),0);
+      t.mock.timers.tick(2600);
+    }
+    assert.equal(count('audio.clear'),['keep','different'].includes(mode)?0:1,mode);
+    assert.equal(count('input.speech.ignored'),['unconfirmed','keep'].includes(mode)?1:0,mode);
+    assert.equal(s.yieldWait,null,mode);
+    floor.close(s);
+  }
 });

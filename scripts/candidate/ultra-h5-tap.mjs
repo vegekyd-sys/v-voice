@@ -4,7 +4,7 @@
 export function installAudioTap({decodedMic=false, micLeadMs}={}) {
   const now = () => Math.round(performance.timeOrigin + performance.now());
   const events = [], references = [], samples = [], stamps = [];
-  let mic, outputRate, currentId, playing = false, sounded = 0, ended = 0;
+  let mic, speaker, feedback, outputRate, currentId, playing = false, sounded = 0, ended = 0;
   const record = (type, data) => events.push({ms: now(), type, ...data});
   const encode = bytes => {
     let s = '';
@@ -76,11 +76,12 @@ export function installAudioTap({decodedMic=false, micLeadMs}={}) {
     constructor(context, name, options) {
       super(context, name, options);
       if (name !== 'v-direct-speaker') return;
+      speaker=this;
       outputRate = context.sampleRate;
       const post = this.port.postMessage.bind(this.port);
       this.port.postMessage = (e, ...rest) => {
         if (e.type === 'audio' && e.buffer?.byteLength) {
-          if (references.at(-1)?.id !== currentId) references.push({id: currentId, ms: now(), chunks: []});
+          if (!references.length || references.at(-1).id !== currentId) references.push({id: currentId, ms: now(), chunks: []});
           // Copy before transfer detaches the original.
           references.at(-1).chunks.push(new Uint8Array(e.buffer.slice(0)));
         }
@@ -110,7 +111,37 @@ export function installAudioTap({decodedMic=false, micLeadMs}={}) {
     pairedVoiceProbe: () => pairedVoiceProbe,
     ready: () => Boolean(mic && sounded && !playing && now() - sounded > 380),
     ended: () => ended,
-    feed(base64) {
+    // Build a path from this call's live speaker into the synthetic
+    // microphone, after the greeting has drained. This is residual echo,
+    // not a recording, a physical handset, or a simulated AEC decision.
+    feedback(path) {
+      const taps=Array.isArray(path?.[0])?path:[path];
+      if (feedback || !window.replay.ready() || !speaker || decodedMic || micLeadMs!=null ||
+          !Array.isArray(taps) || taps.length>4) throw Error('Invalid feedback path');
+      let amplitude=0;
+      for (const tap of taps) {
+        if (!Array.isArray(tap) || tap.length!==2 || !Number.isFinite(tap[0]) || tap[0]<20 || tap[0]>400 ||
+            !Number.isFinite(tap[1]) || tap[1]< -40 || tap[1]> -6) throw Error('Invalid feedback path');
+        amplitude+=10**(tap[1]/20);
+      }
+      if (amplitude>.51) throw Error('Excessive feedback');
+      const {ac,device}=mic;
+      const bus=speaker.context.createMediaStreamDestination();
+      const input=ac.createMediaStreamSource(bus.stream);
+      const branches=taps.map(([ms,db])=>{
+        const delay=ac.createDelay(.5), gain=ac.createGain();
+        delay.delayTime.value=ms/1000;
+        gain.gain.value=10**(db/20);
+        input.connect(delay).connect(gain).connect(device);
+        return {delay,gain};
+      });
+      speaker.connect(bus);
+      feedback={bus,input,branches};
+      return path;
+    },
+    feed(base64, cueMs=200) {
+      if (!Number.isFinite(cueMs) || cueMs < 20 || cueMs > 500 || ((decodedMic || micLeadMs!==undefined) && cueMs!==200))
+        throw Error('Invalid audio cue');
       const {ac, device} = mic;
       const pcm = new Int16Array(Uint8Array.from(atob(base64), c => c.charCodeAt(0)).buffer);
       const buffer = ac.createBuffer(1, pcm.length, 16000);
@@ -135,12 +166,12 @@ export function installAudioTap({decodedMic=false, micLeadMs}={}) {
           }};
         });
       }
-      const epoch = now() + 200;
+      const epoch = now() + cueMs;
       if (decodedMic) {
         if (pcm.length%2 || original) throw Error('Expected one recording with complete sample pairs');
         original={pcm,epoch};
       }
-      source.start(ac.currentTime + 0.2);
+      source.start(ac.currentTime + cueMs/1000);
       return epoch;
     },
     async finish(epoch) {

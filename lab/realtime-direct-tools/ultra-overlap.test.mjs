@@ -1,17 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createOverlap} from './ultra-overlap.mjs';
+import {createOverlap,overlapContext} from './ultra-overlap.mjs';
 
-function harness({openRoom=true,paused=true,agentYield=false,confirmYield=false,answers=[]}={}) {
+function harness({openRoom=true,paused=true,agentYield=false,answers=[]}={}) {
   let tick=0;
   const sent=[],resumed=[],reports=[];
-  const overlap=createOverlap({openRoom,agentYield,confirmYield,paused:()=>paused,
+  const overlap=createOverlap({openRoom,agentYield,paused:()=>paused,
     chat:async function*({messages,tools}) {
       assert.deepEqual(tools,[]);
       assert.match(messages[0].content,/插话/u);
-      const handoff=confirmYield && agentYield && messages.at(-1).content.endsWith('听完了，请选 K 或 R。');
-      assert.match(messages[0].content,handoff ? /由完整对话决定/u : /这句话会和下一句合在一起处理/u);
-      if (handoff) assert.doesNotMatch(messages[0].content,/^L /mu);
       sent.push(messages.at(-1).content);
       yield {type:'text',text:await (answers.shift()??'U')};
     },now:()=>tick, recent:[],position:{responseId:'answer'},choices:[],
@@ -111,7 +108,7 @@ test('a continuously growing draft still gets a preview read at the burst bound'
   overlap.close();
 });
 
-test('only live, reversible overlap previews can ask the same Ultra for fast disposition',async()=>{
+test('the unnegotiated path can use fast disposition only for reversible previews',async()=>{
   for (const openRoom of [false,true]){
     const asks=[];
     const x=createOverlap({openRoom,chat:async function*(req){
@@ -127,6 +124,47 @@ test('only live, reversible overlap previews can ask the same Ultra for fast dis
     assert.ok(asks.every(x=>!x.tools.length && x.temperature===0));
     x.close();
   }
+});
+
+test('the assisted native player gets a bounded final read, never a browser pause or a changed quiet draft',async()=>{
+  for(const openRoom of [false,true]){
+    const requests=[];
+    const overlap=createOverlap({nativeDisposition:true,openRoom,now:Date.now,report(){},
+      position:{responseId:'a'},choices:[],recent:[],normalize:v=>v,
+      previewYield:()=>assert.fail('native already handles local holds'),
+      chat:async function*(req){
+        requests.push(req);
+        yield {type:'text',text:requests.length===3?'B':'U'};
+      }});
+    await overlap.observe('列');
+    await overlap.observe('列车',true);
+    overlap.close('列车即将到站');
+    assert.equal(await overlap.decide('列车即将到站',new AbortController().signal),'keep');
+    assert.deepEqual(requests.map(r=>[r.maxTokens,!!r.disposition]),[
+      [openRoom?8:1024,openRoom],[1024,false],[openRoom?8:1024,openRoom]]);
+    assert(requests.every(r=>!r.tools.length && r.temperature===0));
+  }
+});
+
+test('a provisional L cannot swallow an identical final question on any playback path',async()=>{
+ for(const [nativeDisposition,openRoom] of [[true,true],[true,false],[false,true],[false,false]]){
+  for(const [last,action] of [['R','reply'],['L','listen'],['C','keep'],['U',null]]){
+    const reads=[];
+    const overlap=createOverlap({nativeDisposition,openRoom,now:Date.now,report(){},
+      position:{responseId:'a'},choices:[],recent:[],normalize:v=>v,paused:()=>true,
+      previewYield:()=>assert.fail(),resume:()=>assert.fail(),
+      chat:async function*(options){
+        reads.push(options);
+        yield {type:'text',text:reads.length===1?'L':last};
+      }});
+    await overlap.observe('你会怎么决定？');
+    overlap.close('你会怎么决定？');
+    assert.equal(await overlap.decide('你会怎么决定？',new AbortController().signal),action);
+    assert.equal(reads.length,2);
+    assert.deepEqual(reads.map(x=>!!x.disposition),[openRoom,nativeDisposition && openRoom]);
+    assert.match(reads[1].messages.at(-1).content,/W 或 R/);
+  }
+ }
 });
 
 test('one streaming packet burst can contain a 40ms hole without making the first syllable decide',async t=>{
@@ -163,9 +201,9 @@ test('a reversible fast keep is not a final instruction to discard the utterance
     assert.equal(resumed.length,mode==='pending'?0:1);
   }
 });
-test('the standard phone preserves its prompt and single listen decision',async()=>{
+test('a quiet, complete listen decision is not requested twice',async()=>{
   const {overlap,sent}=harness({agentYield:true,answers:['L','R']});
-  await overlap.observe('the same audio',false);
+  await overlap.observe('the same audio',true);
   overlap.close('the same audio');
   assert.equal(await overlap.decide('the same audio',new AbortController().signal),'listen');
   assert.equal(sent.length,1);
@@ -173,16 +211,16 @@ test('the standard phone preserves its prompt and single listen decision',async(
 
 test('yielding to an unfinished speaker cannot consume the real end of their turn',async()=>{
   for (const [first, final, quiet, expected] of [
-    ['L','R',false,'reply'], ['L','L',false,'listen'], ['L','R',true,'listen'], ['R','L',false,'reply']
+    ['L','R',false,'reply'], ['L','L',false,'listen'], ['L','R',true,'listen'], ['R','L',false,'listen']
   ]) {
-    const {overlap,sent}=harness({agentYield:true,confirmYield:true,answers:[first,final]});
+    const {overlap,sent}=harness({agentYield:true,answers:[first,final]});
     await overlap.observe('the same audio',quiet);
     overlap.close('the same audio');
     assert.equal(await overlap.decide('the same audio',new AbortController().signal),expected);
-    assert.equal(sent.length,first==='L' && !quiet ? 2 : 1);
+    assert.equal(sent.length,quiet ? 1 : 2);
     if(sent.length===2) {
-      assert.match(sent[0],/还在说/u);
-      assert.match(sent[1],/听完了/u);
+      assert.match(sent[0],/插话还在变化/u);
+      assert.match(sent[1],/听到的这句话属于哪类/u);
     }
   }
 });
@@ -199,4 +237,219 @@ test('only a live matching positive preview can ask to yield; keep and uncertain
   await pending;overlap.close();
   assert.deepEqual(yielded,['R','L'].includes(answer)?['line']:[]);
  }
+});
+
+test('a contrary tail on a growing aside waits for confirmation, not for a new utterance',async()=>{
+  for (const variant of ['aside','correction','repeat','rewrite','quiet','answer','uncertain']) {
+    let now=0;
+    const answers=[variant==='uncertain'?'U':'K',variant==='answer'?'R':'L','L'];
+    const observations=[],yields=[];
+    const overlap=createOverlap({agentYield:true,openRoom:true,position:{responseId:'line'},
+      recent:[],choices:[],normalize:x=>x,now:()=>now,previewYield:id=>yields.push(id),
+      report:(kind,ms,final,refresh,disputed)=>observations.push({kind,disputed}),
+      chat:async function*(){yield {type:'text',text:answers.shift()};}});
+    await overlap.observe('他正说');
+    now+=430;
+    const tail=variant==='rewrite'?'别讲了':'他正说别讲了';
+    await overlap.observe(tail,variant==='quiet');
+    const conflict=['aside','repeat','correction'].includes(variant);
+    assert.deepEqual(yields,conflict?[]:['line'],variant);
+    assert.equal(observations.at(-1).disputed,conflict,variant);
+    if (variant==='repeat') {
+      now+=420;
+      await overlap.observe(tail+'，我也想让你停');
+      assert.deepEqual(yields,['line']);
+    } else if (conflict) {
+      // Even the exact same characters get a full final review.
+      const same=variant==='aside';
+      answers.splice(0,1,same?'C':'R');
+      overlap.close(tail);
+      assert.equal(await overlap.decide(tail,new AbortController().signal),same?'keep':'reply');
+    }
+    overlap.close();
+  }
+});
+
+test('one ambiguous onset stays audible until the addressee resolves, without discarding a real follow-up',async()=>{
+  for (const [tail, verdict, expected] of [
+    ['把伞拿过来，姐姐。','K','keep'],
+    ['解释一下第二步。','R','reply'],
+  ]) {
+    const heard=[], yields=[];
+    const overlap=createOverlap({agentYield:true,openRoom:true,position:{responseId:'recipe'},
+      recent:[{role:'assistant',content:'我们先准备材料。'}],choices:[],
+      normalize:value=>value, now:Date.now, report:()=>{}, previewYield:id=>yields.push(id),
+      chat:async function*({messages,tools}){
+        assert.deepEqual(tools,[]);
+        heard.push(messages.at(-1).content);
+        yield {type:'text',text:heard.length===1?'U':verdict};
+      }});
+    const prefix='你能帮我', full=prefix+tail;
+    await overlap.observe(prefix);
+    assert.deepEqual(yields,[]);
+    overlap.close(full);
+    assert.equal(await overlap.decide(full,new AbortController().signal), expected);
+    assert.equal(heard.length,2);
+    assert.ok(heard[0].includes(prefix) && !heard[0].includes(tail));
+    assert.ok(heard[1].includes(full));
+  }
+});
+
+test('a yield to unfinished speech is not a decision to wait after a complete question',async()=>{
+  for (const final of ['R','K','L']) {
+    const heard=[], holds=[];
+    const overlap=createOverlap({agentYield:true,openRoom:true,now:()=>0,recent:[],position:{responseId:'line'},choices:[],
+      chat:async function*({messages}){
+        heard.push(messages.at(-1).content);
+        yield {type:'text',text:heard.length===1?'L':final};
+      },normalize:v=>v,previewYield:id=>holds.push(id),report:()=>{}});
+    const text='不对，我问的是第二步怎么做';
+    await overlap.observe(text);
+    assert.deepEqual(holds,['line']);
+    overlap.close(text);
+    assert.equal(await overlap.decide(text,new AbortController().signal),{R:'reply',K:'keep',L:'listen'}[final]);
+    assert.equal(heard.length,2);
+  }
+});
+
+test('bounded fresh reads while still playing catch late corrections without pausing side talk',async()=>{
+  for (const verdict of ['L','K','U']) {
+    let at=0, reads=0;
+    const held=[];
+    const overlap=createOverlap({agentYield:true,openRoom:true,now:()=>at,recent:[],position:{responseId:'line'},choices:[],
+      paused:()=>held.length>0,normalize:v=>v,report:()=>{},previewYield:id=>held.push(id),
+      chat:async function*(){yield {type:'text',text:++reads<=2?'U':verdict};}});
+    await overlap.observe('我');
+    await overlap.observe('我是');
+    at=100;
+    await overlap.observe('我是说');
+    assert.equal(reads,2);
+    at=800;
+    await overlap.observe(verdict==='L'?'我是说你刚刚讲错了':'我是说小王去开门');
+    assert.deepEqual(held,verdict==='L'?['line']:[]);
+    for(let i=1;i<=8;i++){
+      at+=2000;
+      await overlap.observe('我是说小王去开门'+'啊'.repeat(i));
+    }
+    assert.ok(reads<=4);
+    overlap.close();
+  }
+});
+
+test('revisit the last ASR correction even if it shrinks and no later packet arrives',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const mode of ['listen','keep','closed','replaced']){
+    let at=0, reads=0, holds=0;
+    const overlap=createOverlap({agentYield:true,openRoom:true,now:()=>at,recent:[],position:{responseId:'line'},choices:[],
+      paused:()=>false,normalize:v=>v,report:()=>{},previewYield:()=>holds++,
+      chat:async function*(){ yield {type:'text',text:++reads<3?'U':mode==='keep'?'K':'L'}; }});
+    await overlap.observe('是不是');await overlap.observe('是不是你');
+    at=100;await overlap.observe('停');
+    if(mode==='closed')overlap.close();
+    if(mode==='replaced')overlap.partial('是不是你');
+    at=330;t.mock.timers.tick(230);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(reads,['closed','replaced'].includes(mode)?2:3);
+    assert.equal(holds,mode==='listen'?1:0);
+    overlap.close();
+  }
+});
+
+test('classifying the address separately from the action leaves the transport with just three choices',async()=>{
+ for(const [token,action] of Object.entries({B:'keep',C:'keep',K:'keep',L:'listen',W:'listen',R:'reply'})){
+   const {overlap}=harness({answers:[token]});
+   overlap.close('turn');
+   assert.equal(await overlap.decide('turn',new AbortController().signal),action);
+ }
+});
+
+test('a clock-aligned offer can reopen a quiet keep but has no vote over the final meaning',async()=>{
+ for(const [result,expected] of [['K','keep'],['L','listen'],['R','reply']]){
+   const {overlap,sent}=harness({answers:['K',result]});
+   await overlap.observe('same sound',true);
+   overlap.close('same sound');
+   overlap.corroborate('stop');
+   assert.equal(await overlap.decide('same sound',new AbortController().signal),expected);
+   assert.equal(sent.length,2);
+ }
+});
+
+test('a side conversation after playout started cannot become the original question, even while V is still generating',()=>{
+  const position={responseId:'live',said:'先说第一点。',ahead:'接下来第二点。'};
+  const q={role:'user',content:'讲两点吧。'}, line={role:'assistant',content:'全文',playoutId:'live'};
+  const aside={role:'user',content:'“快过来”，他对姐姐说。'};
+  const map=new WeakMap([[aside,'live']]);
+  for(const history of [[q,line,aside],[q,aside],[q,aside,line]]){
+    const copy=structuredClone(history);
+    const {recent,choices}=overlapContext(history,position,null,map);
+    assert.deepEqual(recent.map(m=>m.role),['user','assistant','assistant']);
+    assert(recent[1].content.endsWith(position.said));
+    assert.equal(choices[0].原问题,q.content);
+    assert(recent[2].content.includes(JSON.stringify(aside.content)));
+    assert.deepEqual(history,copy);
+  }
+  const {choices}=overlapContext([q,line,aside],{...position,responseId:'other'},null,map);
+  assert.equal(choices[0].原问题,aside.content);
+});
+
+test('a confirmed local pause saves disposable probes without spending the one final decision',async()=>{
+  const reads=[];
+  const overlap=createOverlap({agentYield:true,openRoom:true,now:Date.now,previewHeld:()=>true,
+    position:{responseId:'one'},recent:[],choices:[],normalize:v=>v,report:()=>{},
+    chat:async function*({messages,tools}){reads.push(messages);assert.deepEqual(tools,[]);yield {type:'text',text:'R'};}});
+  await overlap.observe('等等');
+  await overlap.observe('等等，这是什么意思？',true);
+  assert.equal(reads.length,0);
+  overlap.close('等等，这是什么意思？');
+  overlap.corroborate('correction');
+  assert.equal(await overlap.decide('等等，这是什么意思？',new AbortController().signal),'reply');
+  assert.equal(reads.length,1);
+  assert.match(reads[0].at(-1).content,/这是什么意思/);
+});
+
+test('the last confirmed segment is shown once on revision, with unrelated turns and tool isolation intact',async()=>{
+  for(const mode of ['joined','fresh','adjacent','old','late-cue']){
+    const position={responseId:'playing',said:'原来的问题',ahead:'下半句'};
+    const earlier={role:'user',content:'开窗户吧'};
+    const prior={role:'user',content:'他只说了一句'};
+    const history=[{role:'user',content:'给我介绍一下'},earlier,prior];
+    const saved=structuredClone(history);
+    const active=new WeakMap([[prior,'playing'],[earlier,'playing']]);
+    const ctx=overlapContext(history,position,null,active);
+    const heard=[];
+    const o=createOverlap({...ctx,position,now:Date.now,agentYield:true,
+      chat:async function*({tools,messages}){
+        assert.deepEqual(tools,[]);
+        heard.push(messages);
+        yield {type:'text',text:heard.length===1?'L':'K'};
+      },report(){},normalize:x=>x});
+    const joined=mode==='joined';
+    const text=joined?'他只说了一句，等等':'等等';
+    await o.observe(text,true);
+    o.close(text);
+    o.reconcile(mode==='old'?earlier:prior,'等等',joined,['adjacent','old','late-cue'].includes(mode));
+    if(mode==='late-cue')o.corroborate('foreground');
+    const action=await o.decide(text,new AbortController().signal);
+    const review=!['old','fresh'].includes(mode);
+    assert.equal(action,review?'keep':'listen',mode);
+    assert.equal(heard.length,review?2:1);
+    const messages=heard.at(-1);
+    assert(messages.some(m=>m.content.includes(earlier.content)));
+    const raw=messages.some(m=>m.content.includes('连起来听到'));
+    assert.equal(raw,mode==='adjacent',mode);
+    assert.equal(messages.filter(m=>m.content.includes(prior.content)).length,1,mode);
+    assert(!messages.some(m=>m.role==='system' && m.content.includes(prior.content)));
+    assert.deepEqual(history,saved);
+  }
+});
+
+test('the model retains the final say even after a foreground pause',async()=>{
+  for (const kind of [null,'foreground','stop','correction']) {
+    for (const [token,expected] of Object.entries({B:'keep',K:'keep',C:'keep',R:'reply',W:'listen',L:'listen'})) {
+      const {overlap}=harness({answers:[token]});
+      if (kind) overlap.corroborate(kind);
+      overlap.close('音频片段');
+      assert.equal(await overlap.decide('音频片段',new AbortController().signal),expected,String(kind)+token);
+    }
+  }
 });

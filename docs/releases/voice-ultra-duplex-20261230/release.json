@@ -1,0 +1,47 @@
+{
+  "version": "voice-ultra-duplex.20261230.3",
+  "date": "2026-12-30",
+  "title": "Ultra 网页电话更容易插话了",
+  "status": "released",
+  "candidate": "e777b61fb9b6b0b6ed111862b2745f4fe46f453d",
+  "previousRunningCommit": "888957ee0397277648692b38cb6a9d8f4599406e",
+  "gatewayRestartRequired": false,
+  "scope": [
+    "web",
+    "devices"
+  ],
+  "nativeInstall": false,
+  "interruptionReplay": "candidate-only",
+  "validationGuide": "docs/duplex-interruptions.md",
+  "verifiedAt": "2026-12-30T10:55:17+08:00",
+  "sourceCommit": "033f64b3634e664d5b3a253e07bbb2ec547b18c1",
+  "mergePRs": [
+    509
+  ],
+  "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/52665670023",
+  "filesSha256": "c7aca71b2db13e3449e75120769e28f40ad219faff5ce0d3efff89234cb3a348",
+  "iosShellRevision": "019ee9d82270eeeabd86ca2a1f4325fc963f5fc8e83bf0ffd4053dcaf8de207a",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Wed 2026-12-30 10:54:30 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Wed 2026-12-30 10:54:40 CST"
+    }
+  },
+  "validation": [
+    "两个独立的代码审阅智能体分别复核了网页和服务端的修正，均通过。全量测试 3347 项、音响 96 项、发布 15 项、场景 3 项通过。",
+    "网页和设备服务在空闲时切换，均已开放接入。两个节点使用同一个发布包，包含 399 个文件。公网首页及 11 项资源核对通过，首页可见本版更新日志。",
+    "网页服务进程已选择新声学模型目录。正式服务账号通过两份模型的校验及离线推理测试。原有 Gateway 进程和配置保持不变。"
+  ],
+  "notVerified": [
+    "用户试拨的是私人网页 Candidate。审阅后修复了背景声判读、空判读、临时让话和过期清音计时，正式版没有重新实拨。配对数据不能当作正式版实测。",
+    "验收版与旧版时序都正确的 5 对回答中，按相同问题逐对比较，验收版从用户说完到开始回答的耗时差中位数为增加 820 毫秒。样本不足以推断每一轮的变化。",
+    "本次未发布原生安装包或固件，未做实体设备复测。回听仅限私人验收页。"
+  ]
+}

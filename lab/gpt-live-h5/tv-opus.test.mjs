@@ -79,3 +79,60 @@ test('a chunk is primed with what really came before it: the same reply\'s last 
   encoder.encode(first, 'a|');
   assert.notDeepEqual(encoder.encode(second, 'a|').packets[0], anotherReply.packets[0], 'the same reply goes on from its own audio');
 });
+
+test('the bootstrap and a separately loaded phone bundle share one download up to and after dial',async()=>{
+  const a=await import('./tv-opus.mjs?login'),b=await import('./tv-opus.mjs?engine');
+  const doc={baseURI:'https://fixture.invalid/voice/?entry=fixture#access=fixture'};
+  let count=0,resolve;
+  const wait=new Promise(r=>{resolve=r});
+  const entered=[];
+  const req=async(url,options)=>{
+    count++;
+    entered.push([url.href,options?.priority]);
+    return {ok:true,arrayBuffer:()=>wait};
+  };
+  const early=a.opusBytes(doc,req,true);
+  await new Promise(r=>setImmediate(r));
+  assert.equal(b.opusBytes(doc,req),early);
+  assert.deepEqual(entered,[['https://fixture.invalid/voice/assets/opus-0.1.1/decoder.wasm','low']]);
+  const bytes=new ArrayBuffer(320);
+  resolve(bytes);
+  assert.equal(await early,bytes);
+  assert.equal(await b.opusBytes(doc,req),bytes);
+  assert.equal(count,1);
+  await b.opusBytes({baseURI:doc.baseURI},req);
+  assert.equal(count,2);
+});
+
+test('a failed Opus hint never owns the next demand',async()=>{
+  const {opusBytes}=await import('./tv-opus.mjs');
+  for(const failure of [()=>{ throw Error('offline') },async()=>({ok:false}),
+    async()=>({ok:true,arrayBuffer:async()=>{throw Error('dropped')}})]){
+    const doc={baseURI:'https://fixture.invalid/'};
+    assert.equal(await opusBytes(doc,failure,true),null);
+    const good=new ArrayBuffer(1);
+    assert.equal(await opusBytes(doc,async()=>({ok:true,arrayBuffer:async()=>good})),good);
+  }
+});
+
+test('a complete HTTP response rejected by the decoder can be retried on the next call',async t=>{
+  const {mkdtemp,writeFile,mkdir,rm}=await import('node:fs/promises');
+  const {pathToFileURL}=await import('node:url');
+  const {join}=await import('node:path');
+  const {tmpdir}=await import('node:os');
+  const root=await mkdtemp(join(tmpdir(),'phone-opus-'));
+  const dir=join(root,'assets','opus-0.1.1');
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await mkdir(dir,{recursive:true});
+  await writeFile(join(dir,'decoder.mjs'),"export default ({wasmBinary})=>{if(!wasmBinary.byteLength)throw Error('empty');return {ok:true}}");
+  const {opusBytes,warmTvOpus}=await import('./tv-opus.mjs?response-failure-test');
+  const saved=Object.getOwnPropertyDescriptor(globalThis,'document');
+  t.after(()=>{if(saved)Object.defineProperty(globalThis,'document',saved);else delete globalThis.document;});
+  globalThis.document={baseURI:pathToFileURL(join(root,'index.html')).href};
+  let size=0;
+  const fetcher=t.mock.method(globalThis,'fetch',async()=>({ok:true,arrayBuffer:async()=>new ArrayBuffer(size++)}));
+  await opusBytes(document,fetch,true);
+  assert.equal(await warmTvOpus(),null);
+  assert.deepEqual(await warmTvOpus(),{ok:true});
+  assert.equal(fetcher.mock.callCount(),2);
+});
