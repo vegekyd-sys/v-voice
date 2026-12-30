@@ -92,6 +92,28 @@ test('an MCP entry carries the exact args and cannot bypass an explicit denial',
   assert.equal(f.state.runs,1);
 });
 
+test('a partial skill hit also offers a starting tool per family once per turn, even across languages',async()=>{
+  const f=setup();
+  for(const key of ['add','drop','sync','post','link','edit','remove','hide','list']) f.tools.push(fresh('shelf_'+key));
+  f.skills.push({...guide('other-skill'),description:'我的书架'});
+  let turn=1;
+  const service=createLibrary({sessionKey,client:{async request(method){
+    if(method==='skills.status') return {...report,skills:f.skills};
+    assert.ok(['tools.effective','tools.catalog'].includes(method));
+    return {agentId,groups:[{tools:f.tools}]};
+  }},preview:{version:1,entries:f.tools.map(x=>({name:x.id,resolved:true,args:x.id.endsWith('_list')?'limit?=number':'id=string'}))}});
+  const ask=service.openLibrary(sessionKey,()=>{},{turn:()=>turn});
+  const search=query=>ask({query},AbortSignal.timeout(1000),'search');
+  assert.equal((await search('书架')).toolNames,'shelf_list');
+  const family=await search('shelf');
+  assert.equal(family.toolNames,undefined);
+  assert.equal(family.matches[0].tool,'shelf_list');
+  assert.equal(family.total,9);
+  turn++;
+  assert.equal((await search('shelf_link')).toolNames,undefined);
+  assert.equal((await search('其他')).toolNames,'shelf_list');
+});
+
 test('a guessed name suggests bounded matches without granting access or running them',async()=>{
   const f=setup();
   f.tools.push({id:'workboard_stats',source:'plugin',pluginId:'workboard'},

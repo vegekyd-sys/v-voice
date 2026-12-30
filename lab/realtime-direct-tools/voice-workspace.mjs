@@ -288,9 +288,9 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
     if (names.size) titleHint = (project ? '共享讲解（最新在前，仅为名称）' : '已有讲解名（数据）')+JSON.stringify([...names.values()]);
   }).catch(()=>{});
   const openclaw = library && toolDefinition({
-    name:'openclaw',description:'每次选一项，{"query":"关键词"} 搜 V 的工具和技能，{"skill":"原名或 readWithSkill 路径"} 读指南，{"tool":"原名","args":{}} 调用。'+
+    name:'openclaw',description:'查后台时先用 voice 接话。每次选一项，{"query":"原名或英文关键词"} 搜工具和技能，{"skill":"原名或 readWithSkill 路径"} 读指南，{"tool":"原名","args":{}} 调用。'+
       (library.commands?'查程序用原名或前缀。本地用 bash，设备命令按 commands.programs[].allowed 只传顶层 argv。':'')+
-      (library.limits?'设备授权上限：'+library.limits+'。':'')+'voice 简短接话。长结果用 show_content。',
+      (library.limits?'设备授权上限：'+library.limits+'。':'')+'长结果用 show_content。',
     inputSchema:{type:'object',additionalProperties:false,properties:{
       query:{type:'string'},skill:{type:'string'},
       tool:{type:'string'},args:{type:'object'},

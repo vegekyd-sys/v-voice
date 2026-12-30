@@ -59,6 +59,14 @@ function soundex(name) {
   return key.padEnd(4,'0');
 }
 
+// Within an equally relevant family, prefer an entry that can be opened
+// without a resource ID. Preserve searchability of every other operation.
+function entryOrder(a,b) {
+  if (!a.tool || !b.tool) return 0;
+  const cost=x=>!x.hint ? 1 : !x.hint.resolved ? 2 : /(?:^|, )[\w.-]+=/u.test(x.hint.args)?1:0;
+  return cost(a)-cost(b) || a.tool.length-b.tool.length || a.tool.localeCompare(b.tool);
+}
+
 // Keyword ranking only runs after the model chooses to search. No matching
 // against speech, no automatic dispatch or extra model on a normal turn.
 function results(items,query,offset) {
@@ -75,17 +83,18 @@ function results(items,query,offset) {
     for (const w of words) n+=name.includes(w)?10:body.includes(w)?2:0;
     return n ? n+(x.hint?.resolved?3:0)+(name.includes(q)?50:0) : 0;
   }
-  const all=items.map(x=>[score(x),x]).filter(([n])=>n).sort(([a],[b])=>b-a);
+  const all=items.map(x=>[score(x),x]).filter(([n])=>n).sort(([a,x],[b,y])=>b-a || entryOrder(x,y));
   const rows=all.slice(offset,offset+6).map(([,x])=>describe(x,x.tool?.toLowerCase()===q));
   return {matches:rows,total:all.length,...(offset+rows.length<all.length && {next:offset+rows.length})};
 }
 
 // A voice transcript may be in a different language than a plugin's
-// description. Offer a small sample of its registered names only on a miss.
+// description. A partial hit in another skill can mask an entire family.
 // Prefer one short, complete identifier per family. Never infer an action.
 function alternatives(items) {
   const seen=new Set(), names=[];
-  for (const name of items.map(x=>x.tool??x.skill).sort((a,b)=>a.length-b.length)) {
+  for (const {tool,skill} of [...items].sort((a,b)=>a.tool?entryOrder(a,b):a.skill.length-b.skill.length)) {
+    const name=tool??skill;
     const [family]=name.toLowerCase().split(/[-_. ]/u);
     if (seen.has(family) || name.length>32) continue;
     seen.add(family);
@@ -212,9 +221,11 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
       }
     }
     const suggest=(miss || weak || !hits.total) && !offset;
+    const broad=!offset && term!=='*' && !relevant?.length &&
+      !hits.matches.some(x=>(x.tool??x.skill).toLowerCase()===term);
     return {ok:true,...accessInfo,...hits,...(!t||!s?{partial:true}:{}),
       ...(suggest && s?.length && {skillNames:alternatives(s)}),
-      ...(suggest && t?.length && {toolNames:alternatives(t)})};
+      ...((suggest || broad) && t?.length && {toolNames:alternatives(t)})};
   }
 
   // A miss may be a display name or a guessed identifier. Return choices
@@ -282,11 +293,17 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
       if (commands && !handlers) return;
       const exec=commands?.forCall(handlers);
       const dispatch=gatewayCalls({client,scope,enter,turn:handlers?.turn});
+      let suggestedTurn=Symbol();
       const invoke=async (input,signal,callId)=>{
         const start=now();
+        const turn=handlers?.turn?.();
         signal.throwIfAborted();
         const result=await execute(input,signal,callId,exec,dispatch).catch(()=>unavailable);
         signal.throwIfAborted();
+        if (result.toolNames && input?.query) {
+          if (suggestedTurn===turn) delete result.toolNames;
+          else suggestedTurn=turn;
+        }
         const program=input?.argv?.[0];
         audit({callId,operation:input?.query?'search':input?.skill?'guide':'invoke',ok:result.ok,
           ...(program && result.ok && {program}),...(result.status && {status:result.status}),
