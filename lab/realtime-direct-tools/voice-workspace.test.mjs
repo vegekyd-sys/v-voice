@@ -388,6 +388,7 @@ test('X reads just the completed leading voice string while code is still stream
   assert.equal(await first.promise,spoken);
   await assert.rejects(stat(box.folder+'/work/test'),e=>e.code==='ENOENT');
   assert.match(h.requests[0].messages[0].content,/先用一句短话/);
+  assert.match(h.requests[0].messages[0].content,/收尾只补/);
   assert.doesNotMatch(h.requests[0].messages[0].content,/继续同一件事或重试时写空字符串/);
   rest.resolve();
   await wait(()=>h.spoken.length===2 && !h.workspace.busy);
@@ -550,7 +551,7 @@ test('a failed lookup after an empty search gets an answer instead of ten more t
   await wait(()=>h.spoken.length===1 && !h.workspace.busy);
   assert.equal(h.requests.length,3);
   assert.deepEqual(h.requests[2].tools,[]);
-  assert.deepEqual(h.requests[2].messages.at(-1),{role:'system',content:'工具阶段已结束，本轮仅支持语音回复。'});
+  assert.deepEqual(h.requests[2].messages.at(-1),{role:'system',content:'工具阶段已结束，本轮仅支持语音回复。接着上句话讲新结果或卡在哪儿。前面说过的不用再总结。'});
   assert.equal(h.requests[2].messages.at(-2).role,'tool');
   assert.match(h.requests[2].messages.at(-2).content,/找不到这份指南/);
   h.say('再看一下。');

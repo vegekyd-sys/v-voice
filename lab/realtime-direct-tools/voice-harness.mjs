@@ -132,7 +132,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
         // earlier invocation. Describe the current step only on this
         // terminal request. Keep the tool receipts and history intact.
         const providerMessages=done && workspace.openclaw
-          ? [...messages,{role:'system',content:'工具阶段已结束，本轮仅支持语音回复。'}] : messages;
+          ? [...messages,{role:'system',content:'工具阶段已结束，本轮仅支持语音回复。接着上句话讲新结果或卡在哪儿。前面说过的不用再总结。'}] : messages;
         return {providerMessages,tools:done ? [] : config.tools.filter(offered).map(workspace.adapt)};
       },
       onChunk(_,event) {

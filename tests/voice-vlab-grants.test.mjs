@@ -113,6 +113,21 @@ test('only the server can identify this call and a JSON result omits private rou
   assert.equal((await a.run({tool:fake.id})).status,'unknown');
 });
 
+test('a busy lease stays unsubmitted for the rest of the turn, then checks again',async()=>{
+  let attempts=0;
+  const a=lab({enter:async()=>{if (++attempts===1) throw Error('busy');return ()=>{};}});
+  for (let i=0;i<2;i++) {
+    const result=await a.run({tool:fake.id});
+    assert.equal(result.submission,'not-submitted');
+    assert.equal(result.retryable,false);
+    assert.match(result.error,/未排队/);
+  }
+  assert.deepEqual([attempts,a.calls.length],[1,0]);
+  a.turn=2;
+  assert.equal((await a.run({tool:fake.id})).ok,true);
+  assert.deepEqual([attempts,a.calls.length],[2,1]);
+});
+
 test('interruption before entering the Gateway does not consume a submission or leak a lease',async()=>{
   let released=0;
   const controller=new AbortController();

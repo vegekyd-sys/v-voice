@@ -114,6 +114,11 @@ function receipt(reply,name) {
 
 export function gatewayCalls({client,scope,enter,turn}) {
   const submit=writeLedger();
+  // A lease is shared by all native tools. Keep the refusal local to
+  // this caller turn. Later requests still check live admission.
+  let busyTurn;
+  const busy={ok:false,status:'not-started',submission:'not-submitted',retryable:false,
+    error:'测试环境正忙，本次未提交，也未排队。不会自动重试。'};
   return async (name,values,signal,separate=false)=>{
     let args;
     try {
@@ -124,9 +129,10 @@ export function gatewayCalls({client,scope,enter,turn}) {
     return submit(name,args,current,async()=>{
       const cancelled={ok:false,status:'not-started',submission:'not-submitted',error:'已取消，未提交。'};
       if (signal.aborted) return cancelled;
+      if (current!=null && busyTurn===current) return busy;
       let release;
       try {release=await enter();}
-      catch {return {ok:false,status:'not-started',submission:'not-submitted',error:'VLab 正在集成，未提交。'};}
+      catch {busyTurn=current;return busy;}
       try {
         if (signal.aborted) return cancelled;
         const payload=args.sessionKey==='current'?{...args,sessionKey:scope.sessionKey}:args;
