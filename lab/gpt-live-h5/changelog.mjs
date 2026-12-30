@@ -1,8 +1,9 @@
 // Private development builds only. Excluded from the public VOICE_UPDATES feed.
 export const VOICE_D_LIBRARY_UPDATE = {
-  version:'voice-d-company-tools.20261230.17',date:'2026-12-30',
+  version:'voice-d-company-tools.20261230.18',date:'2026-12-30',
   title:'在电话里按需使用 V 的工具（Candidate D）',status:'candidate-validation',
   items:[
+    '电话里可以直接让 V 查任务看板、查会话。V 按需找后台工具，每次操作都由 OpenClaw 核对权限，遇到需要批准的步骤会停下来。',
     '电话里改口或插话时，V 会结合你刚说完的话和之前讲到的位置，判断该停下来听还是接着讲。',
     '宽屏上边读文档边听讲解时，配图和笔记会排在文档旁边。图片没加载出来，正文和链接也能正常阅读。',
     'V 在查资料、写文档或生成视频时，对话下方会轻轻写出当前进展。手机讲解页也能看到，随时可以接着聊。',

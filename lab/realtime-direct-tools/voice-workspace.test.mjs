@@ -661,7 +661,8 @@ test('two distinct unsubmitted validation receipts allow correction while failur
     let calls=0;
     box.library=async()=>++calls===3?{ok:true,result:'ok'}:{ok:false,retryable:true,
       submission:submitted?'unknown':'not-submitted',error:'option '+calls};
-    const attempt=n=>tool('action'+n,'openclaw',{tool:'exec',args:{argv:['print','layout',String(n)]}});
+    box.library.commands=true;
+    const attempt=n=>tool('action'+n,'openclaw',{argv:['print','layout',String(n)]});
     const h=await phone(t,box,[attempt(1),attempt(2),...submitted?[]:[attempt(3)],reply('收到了。')]);
     h.say('排个版。');
     await wait(()=>h.spoken.length && !h.workspace.busy);

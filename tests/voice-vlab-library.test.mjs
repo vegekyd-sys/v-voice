@@ -26,7 +26,7 @@ function setup({socket,delay}={}) {
     assert.equal(input.agentId,agentId);
     if (method==='tools.effective') {
       await delay;
-      return {agentId,groups:[{tools:structuredClone(tools)}]};
+      return {agentId:state.effectiveAgent??agentId,groups:[{tools:structuredClone(tools)}]};
     }
     assert.equal(method,'tools.invoke');
     state.runs++;
@@ -38,63 +38,58 @@ function setup({socket,delay}={}) {
   return {tools,skills,service,calls,audit,state,run:(input,signal=new AbortController().signal)=>execute(input,signal,'tool-id')};
 }
 
-test('a new Gateway public read needs no Voice definition, is scoped and is rechecked',async()=>{
+test('a new plugin with no catalog metadata, local grant or preview uses the real RPC contract',async()=>{
   const f=setup();
   assert.throws(()=>f.service.openLibrary('foreign'));
+  f.state.catalog=[];
   assert.equal((await f.run({query:'books'})).total,0);
-  f.tools.push(fresh('new_book_lookup'));
-  f.state.time+=61000;
-  const discovered=await f.run({query:'book'});
-  assert.equal(discovered.matches[0].tool,'new_book_lookup');
-  assert.equal(discovered.matches[0].callable,true);
-  const input={tool:'new_book_lookup',args:{query:'private words'}};
+  f.tools.push({id:'new_book_lookup',source:'plugin',pluginId:'books'});
+  const input={tool:'new_book_lookup',args:{query:'private words',items:[{enabled:false}]}};
   assert.equal((await f.run(input)).result.text,'found');
-  assert.deepEqual(f.calls.at(-1),['tools.invoke',{sessionKey,agentId,name:input.tool,args:input.args}]);
+  const discovered=await f.run({query:'book'});
+  assert.equal(discovered.matches[0].gateway,'check');
+  const [method,{idempotencyKey,...params}]=f.calls.find(([name])=>name==='tools.invoke');
+  assert.equal(method,'tools.invoke');assert.ok(idempotencyKey);
+  assert.deepEqual(params,{sessionKey,agentId,name:input.tool,args:input.args});
   assert.doesNotMatch(JSON.stringify(f.audit),/private words|found/);
   for(const key of ['agentId','confirm','sessionKey','callerId','approval','accessToken','method']){
     const b=await f.run({...input,[key]:true});
     assert.equal(b.ok,false);
   }
-  for(const args of [{confirm:true},{approval:true},{role:'admin'},{elevated:true},{sessionKey:'new'},{nested:{token:'test'}},{command:'read'},{constructor:'x'}])
+  for(const args of [{confirm:true},{approval:true},{sessionKey:'new'},{nested:{gatewayToken:'test'}},
+    {callerId:'x'},{gatewayUrl:'other'},{constructor:'x'},JSON.parse('{"__proto__":{"senderIsOwner":true}}')])
     assert.equal((await f.run({...input,args})).ok,false);
-  f.tools[0].risk='high';
+  f.tools.length=0;
   assert.equal((await f.run(input)).ok,false);
   assert.equal(f.state.runs,1);
   assert.equal(f.state.leases,f.state.released);
 });
 
-test('the web group alone grants no phone access, a declared read needs no adapter',async()=>{
+test('a tool with no risk metadata and a tool requesting approval are both adjudicated by OpenClaw',async()=>{
   const f=setup();
-  f.state.group='web';
-  const next={id:'web_archive',source:'core'};
-  f.tools.push(...['web_search','web_fetch'].map(id=>({id,source:'core'})),next);
-  const names=async()=> (await f.run({query:'*'})).matches.filter(t=>t.callable).map(t=>t.tool);
-  assert.deepEqual(await names(),['web_search','web_fetch']);
-  assert.equal((await f.run({tool:next.id})).ok,false);
-  assert.equal(f.state.leases,0);
-  Object.assign(next,{risk:'low',tags:['public','read-only']});
-  f.state.time+=61000;
-  assert.deepEqual(await names(),['web_search','web_fetch',next.id]);
-  assert.equal((await f.run({tool:next.id,args:{query:'public'}})).ok,true);
-  assert.equal(f.state.runs,1);
+  f.tools.push({id:'web_archive',source:'core'}, {...fresh('write_report'),risk:'high'});
+  const a=await f.run({tool:'web_archive'});
+  assert.equal(a.ok,true);
+  f.state.answer={ok:false,error:{code:'requires_approval'}};
+  const b=await f.run({tool:'write_report'});
+  assert.equal(b.status,'approval');
+  assert.equal(f.state.runs,2);
+  assert.equal(f.calls.at(-1)[1].confirm,undefined);
 });
 
-test('an effective-only map does not bypass an explicit or ambiguous catalog decision',async()=>{
+test('an MCP entry carries the exact args and cannot bypass an explicit denial',async()=>{
   const f=setup();
-  const map={id:'v_map',source:'mcp',pluginId:'node-mcp'};
-  f.tools.push(map);
+  f.tools.push({id:'v_map',source:'mcp',pluginId:'node-mcp'});
   f.state.catalog=[];
-  const enabled=async()=> (await f.run({query:map.id})).matches[0].callable;
-  assert.equal(await enabled(),true);
-  for (const list of [[{...map,risk:'high'}],[map,map],[{...map,pluginId:'unrelated'}]]) {
-    f.state.catalog=list;
-    assert.equal((await f.run({tool:map.id,args:{action:'find',query:'museum',near:'Shanghai'}})).ok,false);
-    assert.equal(f.state.leases,0);
-  }
-  f.state.catalog=[];
-  map.risk='high';
-  f.state.time+=61000;
-  assert.equal(await enabled(),false);
+  f.state.answer={ok:false,error:{code:'not_found',message:'do not log this'}};
+  const input={tool:'v_map',args:{action:'find',query:'museum',near:'Shanghai'}};
+  const result=await f.run(input);
+  assert.equal(result.status,'denied');
+  assert.deepEqual(f.calls.at(-1)[1].args,input.args);
+  assert.doesNotMatch(JSON.stringify(result),/do not log/);
+  f.tools[0].pluginId='unrelated';
+  assert.equal((await f.run(input)).ok,false);
+  assert.equal(f.state.runs,1);
 });
 
 test('a guessed name suggests bounded matches without granting access or running them',async()=>{
@@ -111,8 +106,8 @@ test('a guessed name suggests bounded matches without granting access or running
   const mixed=await f.run({query:'weekly',skill:'weekly-review'});
   assert.equal(mixed.ok,false);
   assert.match(mixed.error,/"skill":"原名"/);
-  assert.equal((await f.run({query:'后台会话状态'})).matches[0].tool,'session_status');
-  assert.equal(f.service.openLibrary(sessionKey).quick,'session_status, workboard_stats');
+  assert.equal((await f.run({query:'session_status'})).matches[0].tool,'session_status');
+  assert.equal(f.service.openLibrary(sessionKey).quick,undefined);
   assert.equal(f.state.runs,0);
   assert.equal(f.state.leases,0);
 });
@@ -157,7 +152,7 @@ test('transcribed Latin names offer catalogue choices only, never aliases for ex
   m=await f.run({tool:'workbord'});
   assert.equal(m.ok,false);
   assert.equal(m.similarNames[0].tool,'workboard_stats');
-  assert.equal((await f.run({query:'Rupert'})).similarNames[0].callable,false);
+  assert.equal((await f.run({query:'Rupert'})).similarNames[0].gateway,'check');
   assert.equal(f.state.leases,0);
   assert.equal(f.state.runs,0);
   f.skills.length=0;
@@ -184,9 +179,8 @@ test('no implicit privileges, current-session overrides, private receipts or fak
   f.tools.push({id:'workboard_stats',source:'plugin',pluginId:'workboard'});
   f.tools.push({id:'v_map',source:'mcp',pluginId:'node-mcp'});
   await f.run({query:'*'});
-  for (const input of [{tool:'read'},{tool:'message'},{tool:'exec'},{tool:'session_status',args:{model:'change'}},
-    {tool:'get_goal',args:{sessionKey:'other'}},{tool:'workboard_stats',args:{board:'other'}},
-    {tool:'v_map',args:{action:'find',near:'x',query:'y',at:{lat:1,lng:1}}},{tool:'v_map',args:{action:'find',query:'cafe'}},
+  for (const input of [{tool:'message',confirm:true},{tool:'exec',argv:['device']},
+    {tool:'session_status',args:{sessionKey:'other'}},{tool:'get_goal',args:{callerId:'other'}},
     {query:'read',tool:'session_status'},{query:'*',offset:-1},{skill:'../read'},null])
     assert.equal((await f.run(input)).ok,false);
   assert.equal(f.state.runs,0);
@@ -199,7 +193,7 @@ test('no implicit privileges, current-session overrides, private receipts or fak
   assert.doesNotMatch(JSON.stringify(stats),/private/);
   for(const answer of [{ok:false},{ok:true,output:{isError:true}},{ok:true,output:{details:{error:'no'}}}]){
     f.state.answer=answer;
-    assert.equal((await f.run({tool:'session_status'})).ok,false);
+    assert.equal((await f.service.openLibrary(sessionKey,()=>{})({tool:'session_status'},AbortSignal.timeout(500),'new')).ok,false);
   }
   assert.equal(f.state.leases,f.state.released);
   await f.service.authorizeMedia(sessionKey);
@@ -208,22 +202,21 @@ test('no implicit privileges, current-session overrides, private receipts or fak
   await assert.rejects(f.service.authorizeMedia(sessionKey));
 });
 
-test('mis-scoped or ambiguous declarations never grant rights, including after a warm lookup',async()=>{
+test('a foreign or ambiguous effective inventory cannot dispatch; catalog failure only disables local integrations',async()=>{
   const f=setup();
-  f.tools.push({id:'exec',source:'core'},{id:'process',source:'core'},fresh('public_read'),
-    {...fresh('bad_tags'),tags:'not-public-not-read-only'});
+  f.tools.push({id:'exec',source:'core'},{id:'process',source:'core'},fresh('public_read'));
   await f.run({query:'*'});
   await f.service.authorizeMedia(sessionKey);
-  assert.equal((await f.run({tool:'bad_tags'})).ok,false);
-  f.state.catalog=structuredClone(f.tools);
-  f.tools.shift();
-  await assert.rejects(f.service.authorizeMedia(sessionKey));
-  f.state.catalog.push(fresh('public_read'));
+  f.tools.push(fresh('public_read'));
   assert.equal((await f.run({tool:'public_read'})).ok,false);
-  f.state.catalog.pop();
-  f.state.catalogAgent='foreign';
+  f.tools.pop();
+  f.state.effectiveAgent='foreign';
   assert.equal((await f.run({tool:'public_read'})).ok,false);
   assert.equal(f.state.runs,0);
+  f.state.effectiveAgent=agentId;
+  f.state.catalogAgent='foreign';
+  await assert.rejects(f.service.authorizeMedia(sessionKey));
+  assert.equal((await f.run({tool:'public_read'})).ok,true);
 });
 
 test('only model-visible, eligible, unique, in-scope instructions can be selected',()=>{
@@ -257,7 +250,8 @@ test('a guide admits its own linked Markdown only, including paged sections and 
   await writeFile(main,linkText+' colour_match private_data [palette](../colours/SKILL.md) [other](../staff/SKILL.md)');
   const paired=await f.run({skill:'design'});
   assert.deepEqual(paired.relatedSkills,['colours']);
-  assert.deepEqual(paired.callable.map(item=>item.tool),['colour_match']);
+  assert.deepEqual(paired.relatedTools.map(item=>[item.tool,item.gateway]),[
+    ['colour_match','check'],['private_data','check']]);
   assert.equal(f.state.runs,0);
   const skill=info.readWithSkill[0];
   const first=await f.run({skill});

@@ -109,7 +109,7 @@ function priorLookup(content) {
     const r=JSON.parse(content);
     if (r.guide || r.matches || r.skillNames) return JSON.stringify({
       ok:r.ok,skill:r.skill,reference:r.reference,next:r.next,
-      matches:r.matches?.map(({tool,skill,callable})=>({tool,skill,callable})),
+      matches:r.matches?.map(({tool,skill,gateway})=>({tool,skill,gateway})),
     });
   } catch {}
   return content;

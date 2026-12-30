@@ -59,9 +59,16 @@ function parse(rule,argv) {
 // barrier while an earlier write's fate is unresolved, never a receipt key.
 // Keep no command bodies in the ledger. Each call gets its own ledger.
 export function writeLedger() {
-  const receipts=new Map(),tails=new Map();
-  return (operation,input,turn,start)=>{
+  const receipts=new Map(),tails=new Map(),finished=new Map();
+  return (operation,input,turn,start,{perTurn=false}={})=>{
     const key=createHash('sha256').update(JSON.stringify([operation,input])).digest('hex');
+    // Native tools include reads and writes without effect metadata. A
+    // later user turn can ask for fresh data. An in-flight or uncertain
+    // submission stays pinned across turns. Device writes stay call-scoped.
+    if (perTurn && finished.has(key) && finished.get(key)!==turn) {
+      receipts.delete(key);
+      finished.delete(key);
+    }
     if (receipts.has(key)) return receipts.get(key);
     const lane=JSON.stringify([operation,turn??key]);
     const previous=tails.get(lane);
@@ -74,6 +81,7 @@ export function writeLedger() {
     receipts.set(key,pending);
     tails.set(lane,pending);
     void pending.then(result=>{
+      if (perTurn && started && result?.ok) finished.set(key,turn);
       if (!started || result?.submission==='not-submitted' || result?.status==='offline')
         receipts.delete(key);
       if (tails.get(lane)===pending && !['unknown','partial'].includes(result?.status)) tails.delete(lane);

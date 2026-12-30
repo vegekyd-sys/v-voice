@@ -4,7 +4,7 @@ import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {commandRegistry,ownerCommandServer} from '../scripts/candidate/vlab-commands.mjs';
-import {gatewayGrants} from '../scripts/candidate/vlab-grants.mjs';
+import {argumentHints} from '../scripts/candidate/vlab-native.mjs';
 import {imageAddress,illustrated,pictureBatch} from '../scripts/candidate/vlab-attachments.mjs';
 import {verifiedLauncher} from '../scripts/candidate/vlab-receipts.mjs';
 import {createLibrary} from '../scripts/candidate/vlab-tools.mjs';
@@ -12,8 +12,6 @@ import {createLibrary} from '../scripts/candidate/vlab-tools.mjs';
 const agentId='makaron',sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
 const signal=()=>AbortSignal.timeout(5000);
 const fake={id:'inventory_lookup',source:'plugin',pluginId:'store'};
-const policy={...fake,usage:'Return stock for a shelf',inputs:{shelf:'id',unit:['box','piece']},required:['shelf'],
-  result:{stock:{path:'rows',as:'count'}}};
 function lab(settings={}) {
   const runtime=['exec','process'].map(id=>({id,source:'core'}));
   const web=['web_search','web_fetch'].map(id=>({id,source:'core'}));
@@ -32,41 +30,90 @@ function lab(settings={}) {
     return state.answer;
   }};
   const service=createLibrary({client,sessionKey,enter:async()=>()=>{},...settings});
-  const open=()=>service.openLibrary(sessionKey,row=>logs.push(row),{turn:()=>1});
+  const open=()=>service.openLibrary(sessionKey,row=>logs.push(row),{turn:()=>state.turn??1});
   const run=open();
   return Object.assign(state,{logs,calls,open,run:(input)=>run(input,signal(),'job')});
 }
 
-test('server policy exposes a newly admitted plugin through the same directory, never through its name alone',async()=>{
-  const input={tool:fake.id,args:{shelf:'A',unit:'box'}};
-  assert.equal((await lab().run(input)).ok,false);
-  assert.throws(()=>gatewayGrants([policy,policy]));
-  assert.throws(()=>gatewayGrants([{...policy,result:{private:{path:'constructor',as:'text'}}}]));
-  const a=lab({grants:gatewayGrants([policy])});
+test('live permissions, not an old preview, control new plugins and changed approvals',async()=>{
+  const preview={version:1,entries:[{name:fake.id,resolved:false}]};
+  const a=lab({preview});
   const hit=(await a.run({query:fake.id})).matches[0];
-  assert.equal(hit.callable,true);assert.match(hit.description,/shelf=id/);
-  for (const args of [{},{shelf:'x',unit:'bad'},{shelf:'y',admin:true},{shelf:'../file'}])
-    assert.equal((await a.run({...input,args})).ok,false);
-  assert.deepEqual(await a.run(input),{ok:true,result:{stock:2}});
+  assert.equal(hit.gateway,'unavailable');
+  const input={tool:fake.id,args:{shelf:'A',units:[{size:5,fields:['count','age']}]}};
+  assert.deepEqual((await a.run(input)).result,{rows:[{},{}]});
+  assert.deepEqual(a.calls[0].args,input.args);
+  assert.equal(a.calls[0].sessionKey,sessionKey);
+  assert.equal(a.calls[0].confirm,undefined);
   assert.doesNotMatch(JSON.stringify(a.logs),/private|shelf/);
   a.tools[0].pluginId='different';
   assert.equal((await a.run(input)).ok,false);
-  a.tools[0]={...fake};a.catalog[0].risk='high';
-  assert.equal((await a.run(input)).ok,false);
-  a.catalog[0]={...fake};a.tools.shift();
+  a.tools[0]={...fake};a.tools.shift();
   assert.equal((await a.run(input)).ok,false);
   assert.equal(a.calls.length,1);
+  assert.equal(argumentHints({...preview,entries:[...preview.entries,...preview.entries]}).size,0);
 });
 
-test('Gateway writes deduplicate by typed payload, including a lost receipt',async()=>{
-  const a=lab({grants:gatewayGrants([{...policy,write:true}])});
-  const ask=shelf=>a.run({tool:fake.id,args:{shelf}});
-  await Promise.all([ask('A'),ask('A'),ask('B')]);
+test('even a positive preview cannot authorize, approve or cause a retry',async()=>{
+  const a=lab({preview:{version:1,entries:[{name:fake.id,resolved:true,args:'shelf=string'}]}});
+  const hit=(await a.run({query:fake.id})).matches[0];
+  assert.equal(hit.gateway,'available');assert.equal(hit.args,'shelf=string');
+  const invoke=shelf=>a.run({tool:fake.id,args:{shelf}});
+  a.answer={ok:false,requiresApproval:true,error:{message:'private'}};
+  const approval=await invoke('a');
+  assert.equal(approval.status,'approval');
+  assert.doesNotMatch(JSON.stringify(approval),/private/);
+  await invoke('a');
+  assert.equal(a.calls.length,1);
+  a.answer={ok:false,error:{code:'forbidden'}};
+  assert.equal((await invoke('b')).status,'denied');
   assert.equal(a.calls.length,2);
+  assert.equal(a.calls.some(p=>Object.hasOwn(p,'confirm')),false);
+});
+
+test('Gateway submissions deduplicate normalized payloads, including a lost receipt',async()=>{
+  const a=lab();
+  const ask=(shelf,n=1)=>a.run({tool:fake.id,args:{shelf,n}});
+  await Promise.all([ask('A'),a.run({tool:fake.id,args:{n:1,shelf:'A'}}),ask('B')]);
+  assert.equal(a.calls.length,2);
+  assert.notEqual(a.calls[0].idempotencyKey,a.calls[1].idempotencyKey);
   a.answer={ok:true,output:{details:{}}};
   assert.equal((await ask('C')).status,'unknown');
   assert.equal((await ask('C')).status,'unknown');
+  assert.equal((await ask('D')).status,'unknown');
   assert.equal(a.calls.length,3);
+  a.turn=2;
+  assert.equal((await ask('C')).status,'unknown');
+  a.answer={ok:true,output:{details:{rows:[{}]}}};
+  assert.equal((await ask('A')).result.rows.length,1);
+  assert.equal(a.calls.length,4);
+});
+
+test('only the server can identify this call and a JSON result omits private routing data',async()=>{
+  const a=lab({preview:{version:1,entries:[{name:fake.id,resolved:true,args:'sessionKey=string'}]}});
+  const hit=(await a.run({query:fake.id,argv:[]})).matches[0];
+  assert.equal(hit.args,'sessionKey=current');
+  for (const bad of [{session_key:'other'},{sessionKey:'other'},{nested:{sessionKey:'current'}}])
+    assert.equal((await a.run({tool:fake.id,args:bad})).ok,false);
+  assert.equal(a.calls.length,0);
+  const value={sessionKey,results:[{count:7,api_key:'private',endpoint:'internal',file:'/srv/user/secret'}]};
+  a.answer={ok:true,output:{content:[{type:'text',text:JSON.stringify(value)}]}};
+  const res=await a.run({tool:fake.id,args:{sessionKey:'current'}});
+  assert.equal(a.calls[0].args.sessionKey,sessionKey);
+  assert.deepEqual(JSON.parse(res.result.text),{results:[{count:7}]});
+  a.answer={ok:true,output:{details:{status:'error',reason:'internal'}}};
+  assert.equal((await a.run({tool:fake.id})).status,'unknown');
+});
+
+test('interruption before entering the Gateway does not consume a submission or leak a lease',async()=>{
+  let released=0;
+  const controller=new AbortController();
+  const a=lab({enter:async()=>{controller.abort();return ()=>released++;}});
+  const ask=a.open();
+  await assert.rejects(ask({tool:fake.id},controller.signal,'first'),{name:'AbortError'});
+  assert.deepEqual([released,a.calls.length],[1,0]);
+  assert.equal((await ask({tool:fake.id},signal(),'next')).ok,true);
+  assert.deepEqual([released,a.calls.length],[2,1]);
 });
 
 test('image input rejects indirect paths and private or ambiguous destinations before any download',async()=>{
@@ -109,7 +156,7 @@ test('cancelling an image batch never waits for a stuck provider or submits a pa
   controller.abort();
   await assert.rejects(work,{name:'AbortError'});
 });
-const publish=body=>({tool:'exec',args:{argv:['publisher','publish','--title','Report','--input',body]}});
+const publish=body=>({argv:['publisher','publish','--title','Report','--input',body]});
 async function setup(t) {
   const root=await mkdtemp(join(tmpdir(),'vp-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
@@ -148,7 +195,7 @@ async function setup(t) {
 test('a different CLI can publish a staged image, verify its own new resource and discard the file',async t=>{
   const {run,state,root,logs}=await setup(t);
   assert.match((await run({skill:'unregistered'})).error,/未/);
-  assert.match((await run({query:'publish'})).exec.programs[0].allowed[0],/image:/);
+  assert.match((await run({query:'publish'})).commands.programs[0].allowed[0],/image:/);
   const one=await run(publish(content));
   assert.deepEqual(one,{ok:true,result:{link:'https://example.org/report/fresh'},proof:{text:true,pictures:1}});
   assert.deepEqual(await run(publish(content)),one);

@@ -51,15 +51,15 @@ function library(commands) {
   return Object.assign(a,{open,service,ask:input=>invoke(input,signal(),'test')});
 }
 const argv=['printer','send','--title','Private notes','--body','Hello\nworld'];
-const call=argv=>({tool:'exec',args:{argv}});
+const call=argv=>({argv});
 
 test('new binary named by a live skill is discoverable and executable with no Voice tool schema',async t=>{
   const a=library(await commandRegistry([await install(t)]));
   assert.equal(a.service.openLibrary(sessionKey,()=>{}),undefined);
   assert.throws(()=>a.service.openLibrary('foreign',()=>{},{}));
   const hit=await a.ask({query:'atlas-print'});
-  assert.equal(hit.exec.programs[0].program,'printer');
-  assert.equal(hit.exec.tool,'exec');
+  assert.equal(hit.commands.programs[0].program,'printer');
+  assert.ok(hit.commands.argv);
   const result=await a.ask(call(argv));
   assert.deepEqual(result,{ok:true,result:{'data.title':'Private notes','data.size':11,'data.role':'lab','data.isolated':true}});
   assert.doesNotMatch(JSON.stringify(a.logs),/Private notes|Hello|internal/);
@@ -78,7 +78,7 @@ test('command grants reject authority fields, shell input, disguised file access
   const grant=await install(t);
   const a=library(await commandRegistry([grant],async()=>{calls++;return {ok:true,raw:{}};}));
   for (const input of [
-    {tool:'exec',args:{command:'printer send'}},{tool:'exec',args:{argv,env:{HOME:'/'}}},
+    {argv,tool:'exec'},{argv,env:{HOME:'/'}},
     {...call(argv),sessionKey:'foreign'},call([...argv,'--as','someone']),call([...argv,'--title','test']),
     call(['sh','-c','other']),call(['printer','undeclared','--help']),call([grant.program,...argv.slice(1)]),
     call([...argv,'--output','x']),call([...argv,'--profile','other']),call(['printer','send']),
@@ -144,7 +144,7 @@ test('only a known non-submission is retryable, even when a queued write loses i
 });
 
 test('search and fetch use the registered OpenClaw provider with a busy lab, and lose access on live denial',async()=>{
-  let allowed=true,calls=0;
+  let allowed=true,calls=0,attempts=0,submissions=0;
   const provider={id:'example',createTool:()=>({execute:async ({query})=>{
     calls++;
     return {query,results:[{title:'reference',url:'https://example.com'}]};
@@ -152,26 +152,32 @@ test('search and fetch use the registered OpenClaw provider with a busy lab, and
   const plugin={register(api){api.registerWebSearchProvider(provider);api.registerWebFetchProvider(provider);}};
   const providers=webProviders(plugin,{web_search:'example',web_fetch:'example'});
   const connect=async()=>shell(async(method,input)=>{
+    if (method==='tools.invoke') submissions++;
     if (method==='tools.catalog') return {agentId,groups:groups()};
     assert.equal(method,'tools.effective');
     assert.equal(input.sessionKey,sessionKey);
     return {agentId,groups:allowed?groups():[]};
   });
-  const lab=await labGateway({port:24993,sessionKey,token:'test',lookups:true,library:'test',projects:{},connect,lease:offline,providers});
+  const lease=async()=>{attempts++;throw Error('busy');};
+  const lab=await labGateway({port:24993,sessionKey,token:'test',lookups:true,library:'test',projects:{},connect,lease,providers});
   const lookup=()=>lab.request('tools.invoke',{agentId,sessionKey,name:'web_search',args:{query:'example'}});
   const r=await lookup();
   assert.equal(r.output.details.externalContent.untrusted,true);
   assert.deepEqual(JSON.parse(r.output.content[0].text),r.output.details);
   const ask=lab.openLibrary(sessionKey,()=>{});
   const q={tool:'web_search',args:{query:'example'}};
-  assert.ok((await ask(q,signal(),'search')).ok);
+  // The standard web operation can work while the shared lab is busy.
+  // An explicit OpenClaw invocation must still go to the Gateway.
+  assert.equal(attempts,0);
+  assert.equal((await ask(q,signal(),'search')).submission,'not-submitted');
+  assert.deepEqual([attempts,submissions],[1,0]);
   for (const url of ['http://example.com','https://127.0.0.1','https://user@example.com','https://[::1]/','https://a.local/']) {
     assert.equal((await ask({tool:'web_fetch',args:{url}},signal(),'fetch')).ok,false);
   }
   allowed=false;
   assert.equal((await lookup()).ok,false);
   assert.equal((await ask(q,signal(),'search')).ok,false);
-  assert.equal(calls,2);
+  assert.equal(calls,1);
   lab.stop();
 });
 
@@ -268,7 +274,7 @@ test('a newly discovered local dependency runs only through the isolated termina
   const reply=await a.ask({query:'printer'});
   assert.equal(reply.matches[0].skill,skill.name);
   assert.deepEqual(reply.bash.programs,['printer']);
-  assert.equal(reply.exec,undefined);
+  assert.equal(reply.commands,undefined);
   assert.equal((await a.ask(call(argv))).ok,false);
   a.enabled=false;
   const after=await a.ask({query:'printer'});
@@ -292,8 +298,8 @@ test('grant scope is visible with the skill, on help and on refusal without laun
   const grant=await install(t);
   const a=library(await commandRegistry([grant],()=>assert.fail('help must not invoke this account')));
   const hit=await a.ask({query:'atlas-print'});
-  const offered=hit.exec.programs[0];
-  assert.match(hit.scope,/仅能执行/u);
+  const offered=hit.commands.programs[0];
+  assert.match(hit.scope,/commands\.programs\[\]\.allowed/u);
   assert.deepEqual(offered.allowed,['send --title text --body markdown']);
   assert.doesNotMatch(JSON.stringify(hit),/--as|--profile/);
   const help=await a.ask(call(['printer','send','--help']));
@@ -345,7 +351,7 @@ test('an exact project CLI lookup works without a matching skill or a new host p
   assert.deepEqual(asked,[]);
   const hit=await a.ask({query:bin});
   assert.deepEqual(hit.bash.programs,[bin]);
-  assert.equal(hit.exec,undefined);
+  assert.equal(hit.commands,undefined);
   assert.equal(hit.skillNames,undefined);
   assert.match(hit.bash.usage,/无网络/);
   assert.equal((await a.ask(call([bin,'--help']))).ok,false);

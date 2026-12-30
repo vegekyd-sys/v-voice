@@ -5618,7 +5618,7 @@ for (const state of ['image','video','cli','revoked','foreign']) test('D owner c
    if(state==='foreign')assert.equal(handlers,undefined);
    if(state!=='cli')return;
    assert.equal(key,sessionKey);
-   return (input,signal,id)=>handlers.media(input.args.argv,signal,id);
+   return Object.assign((input,signal,id)=>handlers.media(input.argv,signal,id),{commands:true});
   },
   async authorizeMedia(key){checks.push(key);if(state==='revoked') throw Error('已撤回');},
   async request(method){
@@ -5640,8 +5640,8 @@ for (const state of ['image','video','cli','revoked','foreign']) test('D owner c
    chat:scriptedUltra(createUltraChat,async function*(r){
     requests.push(r);
     if(requests.length===1 && state!=='foreign'){
-     if(state==='cli')yield {type:'tools',calls:[{id:'art',name:'openclaw',args:{voice:'',tool:'exec',
-       args:{argv:['makaron','video','create','--video-model','catalog-choice','--script','纸雕红狐狸']}}}]};
+     if(state==='cli')yield {type:'tools',calls:[{id:'art',name:'openclaw',args:{voice:'',
+       argv:['makaron','video','create','--video-model','catalog-choice','--script','纸雕红狐狸']}}]};
      else yield {type:'tools',calls:[{id:'art',name:'create_visual',args:{voice:'',kind:state==='video'?'video':'image',prompt:'纸雕红狐狸',...(assets&&{images:['p1']})}}]};
     }else yield {type:'text',text:'收到。'};
    }),async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}}

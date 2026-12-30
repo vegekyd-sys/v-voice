@@ -189,7 +189,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
                 corrections.add(reason);
                 progress=true;
               } else failed=true;
-            } else if (result.matches?.length!==0 || result.bash?.programs?.length || result.exec?.programs?.length) {
+            } else if (result.matches?.length!==0 || result.bash?.programs?.length || result.commands?.programs?.length) {
               const key=JSON.stringify(result);
               if (seenLookups.has(key)) failed=true;
               else progress=true;

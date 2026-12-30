@@ -352,8 +352,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         ...(Number.isFinite(event.ms)&&{ms:Math.max(0,Math.round(event.ms))}),
         ...(event.operation==='search'&&Number.isSafeInteger(event.matchCount)&&{matchCount:event.matchCount}),
         ...(event.operation==='search'&&Number.isSafeInteger(event.localCount)&&event.localCount>=0&&{localCount:event.localCount}),
-        ...(event.operation==='invoke'&&event.name==='exec'&&event.ok===true&&typeof event.program==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,78}$/u.test(event.program)&&{program:event.program}),
-        ...(event.operation==='invoke'&&event.ok===false&&['offline','denied','not-started','unknown','failed'].includes(event.status)&&{status:event.status}),
+        ...(event.operation==='invoke'&&['exec','device_command'].includes(event.name)&&event.ok===true&&typeof event.program==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,78}$/u.test(event.program)&&{program:event.program}),
+        ...(event.operation==='invoke'&&event.ok===false&&['offline','denied','approval','not-started','unknown','failed'].includes(event.status)&&{status:event.status}),
         ...(event.operation!=='search'&&event.ok===true&&typeof event.name==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,78}$/u.test(event.name)&&{name:event.name})});
     }
     // (Refused before submitting: the material check found the thing named missing, or the board found a reference wrong.)
