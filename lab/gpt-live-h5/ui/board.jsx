@@ -1448,10 +1448,11 @@ function Sheet({scene, app, visible, spoken, loadPhoto, enlarge, caption = '', w
   const view = {galleries, lesson: scene.lesson, focus, ahead: new Set(spoken?.ahead ?? []), loadPhoto, enlarge, place: {id: choice, choose: id => setChosen({id, focus, at: Date.now(), serial: scene.serial})}, cards: placeCards(scene),
     assets: works?.assets ?? null, photos: works?.photos ?? null, picked: works?.picked ?? '', pick: works?.pick, shown: works?.shown, act: works?.act, autoSound: works?.autoSound, film: works?.film, inline: works?.inline, title: scene.title,
     canvas: scene.canvas === true, pins: scene.canvas ? scene.pins ?? [] : [], pin: scene.canvas && spoken && spoken.pin >= 0 ? scene.pins?.[spoken.pin] ?? null : null};
-  // With the canvas, a print that is the page's only picture is shown large: it is what V is talking about.
-  // (A 3D model leads its page as a hero print does, and takes that place: a photograph beside it is a small one.)
+  // A lone print can lead the canvas, but never reserve a column for a missing image.
+  // Keep a live report in place as illustrations arrive. The print can still carry pins.
   const modelled = scene.blocks.some(block => block.t === 'model');
-  const hero = scene.canvas && !modelled ? heroPhoto(scene) : null;
+  const print = scene.canvas && !modelled ? heroPhoto(scene) : null;
+  const hero = print && !missing.has(print.query) && !app?.renderDocument ? print : null;
   // Only the page V is on follows the voice, and only up and down inside the page: scrollIntoView
   // also scrolled the strip of pages sideways, to whichever page last had a focus, while the board
   // brought the view back to V's page; on a phone the view swung between two pages (11/14).
@@ -1534,7 +1535,7 @@ function Sheet({scene, app, visible, spoken, loadPhoto, enlarge, caption = '', w
     const paper = block.tone ?? PAPER[block.t];
     if (block.t === 'photo') return (
       <figure key={key} className="board-block board-photo" data-type="photo" data-edit={scene.edits?.[block.id]} data-size={block === hero ? 'wide' : 'small'} data-hero={block === hero || undefined} data-ink={String(!view.ahead.has(block.id))} style={{'--tilt': block === hero ? '0deg' : tilt(key, 3) + 'deg'}}>
-        <Photo block={block} loadPhoto={loadPhoto} enlarge={enlarge} view={block === hero ? view : null} onMissing={() => setMissing(old => new Set(old).add(block.query))} />
+        <Photo block={block} loadPhoto={loadPhoto} enlarge={enlarge} view={block === print ? view : null} onMissing={() => setMissing(old => new Set(old).add(block.query))} />
       </figure>
     );
     const View = RENDER[block.t];

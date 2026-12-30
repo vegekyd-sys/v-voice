@@ -1,8 +1,9 @@
 // Private development builds only. Excluded from the public VOICE_UPDATES feed.
 export const VOICE_D_LIBRARY_UPDATE = {
-  version:'voice-d-company-tools.20261230.13',date:'2026-12-30',
+  version:'voice-d-company-tools.20261230.14',date:'2026-12-30',
   title:'在电话里按需使用 V 的工具（Candidate D）',status:'candidate-validation',
   items:[
+    '宽屏上边读文档边听讲解时，配图和笔记会排在文档旁边。图片没加载出来，正文和链接也能正常阅读。',
     'V 在查资料、写文档或生成视频时，对话下方会轻轻写出当前进展。手机讲解页也能看到，随时可以接着聊。',
     '需要多等一会儿时，V 可以顺口提一句新发现。结果先到了就直接回答，连续的小步骤也不会在屏幕上来回闪。',
     '电话里可以按需查找 V 的工具和技能，查网页、模型和报价。项目内的命令可以按全名或前缀查找，语音识别改变大小写也能提示原名。',

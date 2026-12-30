@@ -2450,7 +2450,7 @@ button.board-work-this:focus-visible { outline: 3px solid #ae4774; outline-offse
 .board-body[data-lay="side"]:is([data-lead], :has(> .board-block[data-type="stage"])) { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); grid-auto-flow: row dense; align-items: start; }
 .board-body[data-lay="side"]:is([data-lead], :has(> .board-block[data-type="stage"])) > :is(.board-block[data-type="stage"], .board-block[data-type="model"], .board-photo[data-hero]) { grid-column: 1; grid-row: 1 / span 6; }
 .board-body[data-lay="side"]:is([data-lead], :has(> .board-block[data-type="stage"])) > :not([data-type="stage"], [data-type="model"], [data-hero], .board-pointer) { grid-column: 2; max-width: 100%; width: auto; justify-self: stretch; }
-.board-body[data-lay="side"]:is([data-lead], :has(> .board-block[data-type="stage"])) > .board-row { grid-template-columns: minmax(0, 1fr); }
+.board-body[data-lay="side"]:is([data-lead], [data-widget], :has(> .board-block[data-type="stage"])) > .board-row { grid-template-columns: minmax(0, 1fr); }
 .board-body[data-lay="side"] .board-photo[data-hero] .board-print { max-height: calc(var(--room, 100vh) * .74); }
 /* Wide but upright: the picture takes the top, and the written blocks stand two abreast under it. */
 .board-body[data-lay="top"]:is([data-lead], :has(> .board-block[data-type="stage"])) { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
@@ -3139,7 +3139,9 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-body[data-widget] .board-block[data-repeat] > .board-h { display:none; }
 .board .board-body[data-widget] > .board-widget {
   position:relative; display:grid; align-content:center; gap:8px; grid-column:1 / -1;
-  margin:0 auto; width:100%; max-width:680px; min-width:0; --paper-h:clamp(240px,calc(var(--room,480px) - 246px),410px);
+  /* A stage or model gives its neighbours auto width. Auto margins would
+     collapse an inline-size container there instead of letting it stretch. */
+  margin:0; justify-self:center; width:100%; max-width:680px; min-width:0; --paper-h:clamp(240px,calc(var(--room,480px) - 246px),410px);
 }
 .board .board-body[data-widget="solo"] > .board-widget { --paper-h:clamp(240px,calc(var(--room,480px) - 104px),450px); }
 .board-widget .board-h { margin:0; padding:0 5px; font:600 19px/1.35 var(--hand); color:var(--ink); overflow-wrap:anywhere; }
@@ -3198,7 +3200,8 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board .board-body[data-widget="with-notes"][data-lay="side"]:not([data-lead]):not(:has([data-type="stage"])) {
   grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:20px; align-items:start;
 }
-.board .board-body[data-widget="with-notes"][data-lay="side"]:not([data-lead]):not(:has([data-type="stage"])) > .board-widget { grid-column:1; grid-row:1 / span 8; align-self:center; --paper-h:clamp(290px,calc(var(--room,480px) - 155px),430px); }
+.board .board-body[data-widget="with-notes"][data-lay="side"]:not([data-lead]):not(:has([data-type="stage"])) > .board-widget { grid-column:1; grid-row:1 / span 8; --paper-h:clamp(290px,calc(var(--room,480px) - 155px),430px); }
+.board-body[data-lay="side"] > .board-widget[data-state] { align-self:center; }
 .board .board-body[data-widget="with-notes"][data-lay="side"]:not([data-lead]):not(:has([data-type="stage"])) > :not(.board-widget,.board-pointer) { grid-column:2; }
 @media (prefers-reduced-motion:reduce) {
   .board .board-widget-draft path, .board-widget-paper[data-reading]::after { animation:none; }

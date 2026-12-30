@@ -10,6 +10,8 @@ const ui = await build({
   stdin: {resolveDir: dir, loader: 'jsx', contents: `
     import {createRoot} from 'react-dom/client';
     import {Board} from './ui/board.jsx';
+    import {createCallView} from './call-view.mjs';
+    import {renderMarkdown} from './markdown.mjs';
     const root = createRoot(document.querySelector('main'));
     const canvas = document.createElement('canvas');
     canvas.width = 400; canvas.height = 300;
@@ -21,6 +23,16 @@ const ui = await build({
       serial: double ? 2 : 1, rev: ++rev, focus: '', title: '三张图片',
       blocks: [gallery('a'), double ? gallery('b') : note],
     }} />);
+    const scene = {serial: 3, canvas: true, title: '讲解', blocks: [note], focus: ''};
+    const view = createCallView({board: scene});
+    view.boardEvent({action: 'document', id: 'doc', markdown: '## 讲解资料\\n\\nhttps://example.invalid/doc/abcdefghijklmnopqrstuvwxyz'}, () => {}, 0, renderMarkdown);
+    window.report = query => {
+      const blocks = [note, {id: 'list', t: 'list', items: [{id: 'first', h: '第一步'}]}];
+      if (query === 'stage') blocks.push({id: 'pitch', t: 'stage', items: [], edges: []});
+      else if (query) blocks.push({id: 'photo', t: 'photo', query});
+      root.render(<Board app={view.get().boardApp} scene={{...scene, rev: ++rev, blocks}}
+        loadPhoto={key => key === 'found' ? photo : null} />);
+    };
   `},
   bundle: true, write: false, jsx: 'automatic', define: {'process.env.NODE_ENV': '"production"'},
 });
@@ -69,6 +81,27 @@ try {
       assert.equal(zoom, wide, 'returning to the original panel restores the original zoom');
     }
     console.log(width, height, result);
+  }
+  // An illustration can arrive or fail after a report has already been shown.
+  // With inline-size containment an auto-sized sidebar used to measure 0 px.
+  const widths = await page.evaluate(async () => {
+    const main = document.querySelector('main');
+    main.style.width = '1328px';
+    main.style.height = '1080px';
+    const result = [];
+    for (const kind of ['', 'found', 'missing', 'stage']) {
+      window.report(kind);
+      for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+      const paper = main.querySelector('.board-document');
+      const rect = paper.getBoundingClientRect();
+      result.push([kind, rect.width, rect.left, !!main.querySelector('.board-photo')]);
+    }
+    return result;
+  });
+  for (const [kind, width, left, photo] of widths) {
+    assert.equal(photo, kind === 'found');
+    assert.ok(width >= (kind === 'stage' ? 440 : 640), JSON.stringify(widths));
+    if (kind !== 'stage') assert.equal(left, widths[0][2], 'the report stays in its original column');
   }
   assert.deepEqual(errors, []);
 } finally {
