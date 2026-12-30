@@ -577,7 +577,21 @@ test('a public catalog alone does not enable the standalone Public phone',async 
   assert.equal((await f.request('/voice/?phone=public')).status,401);
 });
 
-test('the personal H5 dial keeps Ultra workspace tools when the browser supports live video', async t => {
+test('a trial link cannot turn a regular service into X or confer a workspace',async t=>{
+  const directVoice={
+    models:()=>['ultra','x'].map(id=>({id,label:id,available:true,nativeTransport:'gateway-relay'})),
+    reserve(){assert.fail('an ineligible request reached the project');},dispose(){}
+  };
+  assert.throws(()=>createLiveH5Server({directVoice,defaultModel:'x',gateway:{}}),/Invalid default/);
+  const f=await fixture(t,{directVoice,defaultModel:'ultra'});
+  const cookie=await f.visitor();
+  const status=await (await f.request('/voice/api/status?model=x',cookie)).json();
+  assert.equal(status.defaultModel,'ultra');
+  assert.equal(status.models.some(m=>m.id==='x'),false);
+  assert.equal((await f.request('/voice/api/session',cookie,{model:'x',workspaceOwner:true})).status,403);
+});
+
+test('the personal H5 dial offers X beside default Ultra and keeps workspace tools when the browser supports live video', async t => {
   const wsModule=await import('ws');
   const {createDirectVoiceService}=await import('../realtime-direct-tools/session.mjs');
   const requests=[], frames=[];
@@ -588,13 +602,15 @@ test('the personal H5 dial keeps Ultra workspace tools when the browser supports
       chat:scriptedUltra(createUltraChat,async function* (req){requests.push(req);
         yield requests.length===1 ? {type:'tools',calls:[{id:'widget',name:'show_app',args:{action:'open',title:'互动',html:'<button>试试</button>'}}]} : {type:'text',text:'好。'};}),
       async speak(_, {onPcm}){onPcm(Buffer.alloc(4800,1));}}});
-  const f=await fixture(t,{directVoice,director:async()=>assert.fail('video must not start'),defaultModel:'ultra'});
+  const f=await fixture(t,{directVoice,director:async()=>assert.fail('video must not start'),defaultModel:'ultra',candidateRelease:{label:'test'}});
   const cookie=await f.visitor();
   const status=await (await f.request('/voice/api/status',cookie)).json();
   assert.equal(status.improvLive,true);
   assert.equal(status.defaultModel,'ultra');
   assert.equal(status.webDialVersion,2);
-  const query=new URLSearchParams({model:status.defaultModel,dialVersion:status.webDialVersion,improvLive:'1'});
+  assert.deepEqual(status.models.filter(m=>['ultra','x'].includes(m.id)&&m.available).map(m=>m.label),['Ultra','X']);
+  assert.equal((await f.request('/voice/api/session',cookie,{model:'x',nativeRuntimeVersion:1})).status,403);
+  const query=new URLSearchParams({model:'x',dialVersion:status.webDialVersion,improvLive:'1'});
   const socket=new wsModule.WebSocket('ws://127.0.0.1:'+f.bridge.server.address().port+'/voice/api/dial?'+query,
     {origin,headers:{host:new URL(origin).host,cookie}});
   t.after(()=>socket.terminate());

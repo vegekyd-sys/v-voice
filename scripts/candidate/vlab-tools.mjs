@@ -13,7 +13,7 @@ const records=r=>(r.groups??[]).flatMap(g=>g.tools.map(t=>({...t,group:g.id})));
 const catalogOptions={agentId:'makaron',includePlugins:true};
 const refusal={ok:false,error:'本电话未开放此操作。目录或指南不能授予权限。'};
 const invalid={ok:false,status:'invalid-input',submission:'not-submitted',retryable:true,
-  error:'未执行。每次只选一项。检索用 {"query":"关键词"}，读指南用 {"skill":"原名"}，调用用 {"tool":"原名","args":{}}，设备命令用 {"argv":["程序名", "参数"]}。分页才加 offset。'};
+  error:'参数格式有误，未执行。请删去其余字段再试。每次只选一项。检索用 {"query":"关键词"}，读指南用 {"skill":"原名"}，调用用 {"tool":"原名","args":{}}，设备命令用 {"argv":["程序名", "参数"]}。分页才加 offset。'};
 const unavailable={ok:false,status:'unavailable',error:'本次未取得可用结果，不能当作成功。'};
 // The live inventory is the source of names. A plugin needs no declaration
 // in Voice, even when its catalog omits the risk, tag or plugin description.
@@ -241,7 +241,7 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
   async function missing(name) {
     const {matches,skillNames,toolNames,similarNames,bash,commands,deviceNames}=await search(name,0,true);
     return matches?.length || skillNames || toolNames || similarNames || bash || commands || deviceNames ?
-      {ok:false,error:'名称未命中，未执行。可选项见下。',matches,skillNames,toolNames,similarNames,
+      {ok:false,status:'not-found',error:'名称未命中，未执行。可选项见下。',matches,skillNames,toolNames,similarNames,
         ...(bash && {bash}),...(commands && {commands}),...(deviceNames && {deviceNames})} : refusal;
   }
 
@@ -252,7 +252,9 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
     input={...input};
     const selectors=['query','skill','tool','argv'];
     for (const k of selectors) if (input[k]==='') delete input[k];
-    if (word(input.query)) {
+    // Restrict this relaxation to reads. A nonempty read selector stays
+    // present, so no amount of placeholder removal can dispatch a write.
+    if (word(input.query) || (typeof input.skill==='string' && input.skill.trim())) {
       for (const k of [...selectors,'offset','args','separate']) if (input[k]===null || input[k]==='') delete input[k];
       if (Array.isArray(input.argv) && !input.argv.some(a=>a!=='')) delete input.argv;
     }
@@ -270,10 +272,15 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
       const {matches,commands,deviceNames,bash}=await search(query,0);
       return {...invalid,status:'mixed-query',matches,commands,deviceNames,bash};
     }
-    if (selectors.filter(k=>Object.hasOwn(input,k)).length!==1) return invalid;
-    if (typeof skill==='string' && skill.length<=225 && only(input,['skill','offset'])) {
-      const [name,...parts]=skill.split('/');
+    if (typeof skill==='string' && skill.length<=225) {
+      const [name,...parts]=skill.trim().split('/');
       if (!word(name)) return invalid;
+      if (!only(input,['skill','offset'])) {
+        if (!only(input,[...selectors,'args','separate','offset'])) return invalid;
+        const {matches,commands,deviceNames}=await search(name,0);
+        return {...invalid,status:'mixed-guide',matches,commands,deviceNames,
+          error:'指南和其他参数混在一起，未执行。只传 {"skill":"查到的原名"}，查程序用法单独传 {"argv":["程序名","--help"]}。'};
+      }
       const eligible=await skills();
       const entry=eligible.find(s=>s.skill===name);
       if (!entry) return parts.length ? refusal : missing(name);
@@ -292,6 +299,7 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
         ...(relatedTools.length && {relatedTools}),...(related.length && {relatedSkills:related}),
         ...(links && {readWithSkill:links.map(path=>name+'/'+path)})};
     }
+    if (selectors.filter(k=>Object.hasOwn(input,k)).length!==1) return invalid;
     if (Array.isArray(input.argv) && only(input,['argv','separate']) && exec &&
         (input.separate===undefined || input.separate===true)) {
       // OpenClaw rechecks the live session and any device grant itself.

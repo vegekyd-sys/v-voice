@@ -123,6 +123,7 @@ test('a guessed name suggests bounded matches without granting access or running
   assert.equal(miss.ok,false);
   assert.equal(miss.matches[0].tool,'workboard_stats');
   const partial=await f.run({skill:'weekly'});
+  assert.equal(partial.status,'not-found');
   assert.equal(partial.matches[0].skill,'weekly-review');
   assert.match(partial.skillNames,/weekly-review/);
   const mixed=await f.run({query:'weekly',skill:'weekly-review'});
@@ -266,6 +267,15 @@ test('a guide admits its own linked Markdown only, including paged sections and 
   f.skills.push(guide('design'));
   const info=await f.run({skill:'design'});
   assert.deepEqual(info.readWithSkill,['design/parts/official/SKILL.md']);
+  assert.deepEqual(await f.run({skill:' design ',query:null,argv:[''],tool:null,args:null,offset:null,separate:null}),info);
+  for (const extra of [{tool:'write'},{argv:['write','now']},{args:{send:true}}]) {
+    const refused=await f.run({skill:'design',...extra});
+    assert.equal(refused.status,'mixed-guide');
+    assert.equal(refused.submission,'not-submitted');
+    assert.equal(refused.matches[0].skill,'design');
+    assert.equal(refused.guide,undefined);
+    assert.equal(f.state.runs,0);
+  }
   f.skills.push(guide('colours'),{...guide('staff'),disabled:true});
   f.tools.push(fresh('colour_match'),{...fresh('private_data'),risk:'high'});
   f.state.time+=61000;

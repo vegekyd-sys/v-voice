@@ -17,7 +17,8 @@ class UltraAdapter extends OpenAIBaseChatCompletionsTextAdapter {
   }
   // Join split names by index before the SDK opens a call. A name can
   // start with a real tool's name and still be unknown. Text stays live.
-  async *joinNames(stream, preparing) {
+  async *joinNames(stream, preparing, speak) {
+    let lead = '';
     const names = new Map(), pending = [], prefixes = new Map();
     for await (const chunk of stream) {
       const choice = chunk.choices?.[0], calls = choice?.delta?.tool_calls;
@@ -26,6 +27,22 @@ class UltraAdapter extends OpenAIBaseChatCompletionsTextAdapter {
           if (!fn?.name || index == null) continue;
           if (!names.has(index)) names.set(index, fn);
           else { names.get(index).name += fn.name; delete fn.name; }
+        }
+        // Read only a complete leading JSON string from the first call.
+        // Large code/file arguments can take seconds. The caller needn't
+        // wait for those bytes, but they never reach the speech parser.
+        if (speak) for (const {index, function: fn} of calls) {
+          if (index!==0 || !fn?.arguments) continue;
+          lead += fn.arguments.slice(0,512-lead.length);
+          const match=/^\s*\{\s*"voice"\s*:\s*("(?:[^"\\\u0000-\u001f]|\\.)*")\s*[,}]/u.exec(lead);
+          if (match) {
+            const name=names.get(0)?.name;
+            const field=this.schemas.find(t=>t.function.name===name)?.function.parameters?.properties?.voice;
+            let opening;
+            try { opening=JSON.parse(match[1]).trim(); } catch { /* defer malformed input to the SDK */ }
+            if (field && opening) speak({type:'tool-opening',field,opening});
+          }
+          if (match || lead.length===512) { speak=null; break; }
         }
         // A component can be written directly or in the workspace before
         // open(path). Only preview writes to the component directory. Never
@@ -48,7 +65,7 @@ class UltraAdapter extends OpenAIBaseChatCompletionsTextAdapter {
     }
   }
   processStreamChunks(stream, options, state) {
-    return super.processStreamChunks(this.joinNames(stream, this.preparing), options, state);
+    return super.processStreamChunks(this.joinNames(stream, this.preparing, this.opening), options, state);
   }
 }
 
@@ -221,6 +238,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
     };
     slot.busy=true;
     slot.voice=voice;
+    if (workspace.openclaw) adapter.opening=item=>output?.enqueue(item);
     if (workspace.app) adapter.preparing=reading=>output?.enqueue({type:'app-draft',show() {
       if (slot.voice===voice && !stop.aborted && !(reading && discardDraft)) discardDraft=workspace.preparing(reading);
     }});
@@ -256,7 +274,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
         discardDraft?.();
         slot.busy=false;
         slot.voice=null;
-        adapter.preparing=null;
+        adapter.preparing=adapter.opening=null;
         if (slot!==workspace) await host.close();
       }
     }

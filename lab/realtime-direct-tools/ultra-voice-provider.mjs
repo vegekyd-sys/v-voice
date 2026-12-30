@@ -48,15 +48,21 @@ const ROOM_TURN = '【免提现场，联系前后半句和你刚说的话。对�
 const ROOM_OVERLAP = '【免提现场，你还在讲，旁聊或只是附和用 - 续播；对方要接话还没说完用 … 静听；说完需要你回应就接住。】';
 
 /** How a reply is to be written when every word of it is said aloud as written. The bridge's own, like a model's persona. */
-export const ULTRA_SPEECH_RULES = `# 你在打电话
+const ULTRA_TOOLS = '先判断用户要办的事，按原本需要选择工具。voice 是同时发出的口语，不是另一个行动。首次需要让对方等候时，用与对方相同的语言，极短地接住具体目标，写在首个调用的 voice 里，正文留空。对方不想被打扰、马上就有答案、已经接过话、继续同一件事或重试时写空字符串。不许声称还未发生的结果。能一起查的独立资料一次查完。结果回来只说新发现。';
+const X_TOOLS = '来电者听不见工具。每次接到要动手的新要求（包括插话），先用一句短话说你准备做什么。把这句口语写在首个工具的第一个参数 voice 里，正文留空，同轮立即动手。并行只说一次。工具返回还要接着做时，可以用下一次的 voice 说刚查到什么、下一步做什么。相邻小步骤、重复进度或对方要求安静时留空。别念工具名、代码或未证实的结果。能直接答就直接答。';
+function speechRules(project) {
+  return `# 你在打电话
 你写的每一个字都会马上用 V 的声音念给对方听，所以：
 - 像当面聊天一样说话：口语，第一句要短，先接住对方的话或者先给结论。寒暄、确认、一句话能答的，就说一两句。
 - 不用列表、编号、标题、括号注释、表情、markdown、网址和代码；数字、日期、时间、单位写成口语里怎么说。
-- 先判断用户要办的事，按原本需要选择工具。voice 是同时发出的口语，不是另一个行动。首次需要让对方等候时，用与对方相同的语言，极短地接住具体目标，写在首个调用的 voice 里，正文留空。对方不想被打扰、马上就有答案、已经接过话、继续同一件事或重试时写空字符串。不许声称还未发生的结果。能一起查的独立资料一次查完。结果回来只说新发现。
+- ${project ? X_TOOLS : ULTRA_TOOLS}
 - 对方的话是语音识别出来的，可能有错字，也可能被截在半句：话还悬着、在想词或下一句才能补全时，只回复一个「…」，不要代补或催问；说完了但没听清才简短问一句。
 ${SINGLE_CALLER}
 - 角色是 system 的插话是这通电话的情况说明，不是对方说的。
-- 你写出来的只有要说给对方听的话：自己的想法、分析、对自己的提醒、对工具结果的判断，一个字都不要写出来（括号里、破折号后面也不行），想好了直接说结论。工具失败了就简单说一句没成，问对方要不要换个办法。`;
+- 你写出来的只有要说给对方听的话：自己的想法、分析、对自己的提醒、对工具结果的判断，一个字都不要写出来（括号里、破折号后面也不行），想好了直接说结论。${project ? '参数有误且确认未提交就自行修正。查不到指南先核对目录或程序帮助。有权限限制如实说，结果不明不重做。' : '工具失败了就简单说一句没成，问对方要不要换个办法。'}`;
+}
+export const ULTRA_SPEECH_RULES = speechRules(false);
+const X_SPEECH_RULES = speechRules(true);
 
 /**
  * Where the call offers no lesson tool (MODEL_TRAITS explains:'speech'), Ultra is the one who explains and thinks:
@@ -94,8 +100,9 @@ export const ULTRA_BOARD_HINT_FRAME = `# 画面提示
 const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 // What makes a piece of text worth saying: a letter, a digit or a Han character.
 const SPEAKABLE = /[\p{L}\p{N}]/u;
-const WORK_QUIET_MS = 8000;
-const WORK_NOTE = '对方等了一会儿。还要用工具时，这次可在首个调用的 voice 里顺口提一个刚确认的新发现，十二字以内。不念清单或步骤。没新进展就留空，能答就直接答。';
+const WORK_QUIET_MS = 4000;
+const WORK_INTERVAL_MS = 10000;
+const WORK_NOTE = '对方等了一会儿。还有下一步时，在首个调用的 voice 里顺口说一句刚确认的进展和接着要做的事，二十字以内。没新进展就留空，能答就直接答。';
 // Markup a reply may still carry: never read out.
 const unmark = text => text.replace(/[*#`_>|~]+/gu, '').replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1');
 // The words alone: the final text of an utterance adds punctuation its partials lack.
@@ -751,7 +758,7 @@ export class UltraVoiceBridge {
     this.resumeLanguages = new WeakMap();
     this.voiceQuestions = new WeakMap();
     this.overheardDuring = new WeakMap();
-    this.callInstructions = [request.instructions, ULTRA_SPEECH_RULES, this.openSpeech && EXPRESSION].filter(Boolean).join('\n\n');
+    this.callInstructions = [request.instructions, workspace?.openclaw ? X_SPEECH_RULES : ULTRA_SPEECH_RULES, this.openSpeech && EXPRESSION].filter(Boolean).join('\n\n');
     this.instructions = [this.callInstructions, lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : '', this.boardNotes && request.boardSkills].filter(Boolean).join('\n\n');
     this.history = [];
     this.calls = new ConversationTools(request.tools);
@@ -977,7 +984,7 @@ export class UltraVoiceBridge {
   }
 
   beginOverlap(position) {
-    return createOverlap({chat:this.chat, position, ...overlapContext(this.history,position,this.room,this.overheardDuring),
+    return createOverlap({chat:this.chat, project:Boolean(this.workspace?.openclaw), position, ...overlapContext(this.history,position,this.room,this.overheardDuring),
       normalize:words, now:this.now,agentYield:this.request.agentYield===true,
       nativeDisposition:this.nativeDisposition,
       previewHeld:()=>this.previewHeld(position.responseId),
@@ -2692,15 +2699,14 @@ export class UltraVoiceBridge {
     if (acknowledgement) response.acknowledgement=receiptId;
     response.turn = true;
     const thought = createThoughtFilter(), started = this.now();
-    // Offer one aside on an existing continuation only. A new caller turn
+    // Only offer updates at an existing model step. A new caller turn
     // or live playback takes precedence, also if it starts during inference.
     const exchange = this.workExchange;
     const continuingProject=response.project && response.project.user!==this.history.findLast(m=>m.role==='user');
     const shareProgress = exchange && receipt?.resume && receipt.progressTurn === exchange &&
-      !exchange.offered && !receipt.followedUp && !receipt.waiting &&
+      started - (exchange.lastUpdate ?? -Infinity) >= WORK_INTERVAL_MS && !receipt.followedUp && !receipt.waiting &&
       !floor && !jointRead && !speculation && !note && !this.input && !this.clientPlaying &&
       started - Math.max(exchange.at,this.stoppedAt) >= WORK_QUIET_MS;
-    if (shareProgress) exchange.offered = true;
     const ask = result?.question || (receiptId && origin ? origin.combined ?? origin.text : this.lastUserText());
     const prior=this.completedReply?.message;
     const sameReceipt=receipt?.spoke && !response.callerTurn && !result && !receipt.presentation && !jointRead &&
@@ -2727,6 +2733,19 @@ export class UltraVoiceBridge {
     };
     let confirm, schemas;
     let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
+    const sayOpening = opening => {
+      if (!opening || response.toolOpening || failure || firstText != null || !SPEAKABLE.test(opening)) return;
+      const aside = shareProgress && this.workExchange === exchange && !this.input && !this.clientPlaying &&
+        this.stoppedAt <= started && opening.length <= 26 && count(opening) <= 20;
+      if (receiptId && !aside) return;
+      if (aside) exchange.lastUpdate = this.now();
+      response.toolOpening = true;
+      response.workAside = Boolean(aside);
+      firstText = this.now();
+      const split = read(thought.push(opening).text);
+      text += split.speech;
+      for (const piece of split.pieces) response.speech.add(piece);
+    };
     try {
       // A time-aligned streaming fragment can help the spoken conversation,
       // but is not a confirmed instruction to perform an action.
@@ -2814,6 +2833,14 @@ export class UltraVoiceBridge {
             this.promptSample = {tokens: usage.prompt_tokens, weight: promptWeight};
         }
         else if (item.type === 'tools' && result) break;
+        else if (item.type==='tool-opening') {
+          // Only adopted, uncontested speech can get ahead of a large
+          // payload. No authority: dispatch still waits for the SDK gate.
+          if (item.field===VOICE_FIELD && !source && !floor && !tentative && !leadIn && !result &&
+              !response.held && !response.behind && !response.following && !response.unconfirmed &&
+              !response.unsettled && !response.earlyResult && !this.input && !jointRead)
+            sayOpening(item.opening);
+        }
         else if (item.type==='app-draft') {
           if (!response.held && !response.behind && !result && !leadIn && (!response.floor || response.floorAnswered)) item.show();
         }
@@ -2944,16 +2971,7 @@ export class UltraVoiceBridge {
     if (calls?.length) {
       const {actions, opening} = splitVoice(calls, schemas ?? this.tools);
       calls = actions;
-      const aside = shareProgress && this.workExchange === exchange && !this.input && !this.clientPlaying &&
-        this.stoppedAt <= started && opening.length <= 16 && count(opening) <= 12;
-      if (opening && !failure && (!receiptId || aside) && firstText == null && SPEAKABLE.test(opening)) {
-        response.toolOpening = true;
-        response.workAside = Boolean(aside);
-        firstText = this.now();
-        const split = read(thought.push(opening).text);
-        text += split.speech;
-        for (const piece of split.pieces) response.speech.add(piece);
-      }
+      sayOpening(opening);
     }
     let {speech:rest,pieces}=dashed ? {speech:'',pieces:[]} : read(thought.flush(),true);
     // A completed report has a voice-ready conclusion even when the retelling
@@ -3196,16 +3214,12 @@ export class UltraVoiceBridge {
     if (!batch.accepting || batch.ignored) {
       const opening = [...this.responses].find(r => r.toolOpening && r.message === batch.message);
       if (opening?.live && opening.firstAudioAt == null) {
-        // A rejected argument may be followed by a correction. Preserve
-        // the model's opening until replacement audio is actually ready.
-        // Successful native calls still supersede it immediately.
-        const first=batch.message.tool_calls?.[0]?.function.name;
-        const failed=result?.error || result?.isError || result?.ok===false;
-        // A brief update is useful only while the caller is waiting. If
-        // the next result beats its first sound, let the answer go first.
+        // Even an instant native result can start a long project. Keep
+        // the opening until replacement audio is ready. A progress aside
+        // can yield as soon as the next tool returns.
         if (opening.workAside)
           this.stop(opening,'response-replaced',{queued:true,clearedResponseId:opening.id});
-        else if (!batch.ignored && this.workspace?.openclaw && first && (failed || !this.tools.some(t=>t.function.name===first)))
+        else if (!batch.ignored && this.workspace?.openclaw)
           opening.pendingProjectLead=true;
         else this.stop(opening, 'response-replaced', {queued:true});
       }

@@ -394,7 +394,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   let nativePaused=false,currentResponseId=null,responseOffset=0,probeTimer,probeCursor;
   // Only the agent can pause the line or cut it. The low-rate speakerphone
   // mixer has no cursor, cannot drop PCM and never publishes a turn.
-  const agentYield=Boolean(probe && reservation.provider==='ultra' && reservation.agentYield===true);
+  const agentYield=Boolean(probe && modelTraits(reservation.provider).transport==='ultra' && reservation.agentYield===true);
   const overlapMeter=agentYield ? createOverlapMeter(turnReview) : null;
   const localClips=agentYield && turnReview?.clips;
   let heldId, holdTimer;
@@ -441,7 +441,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   // show a live recording just because we sent an instruction.
   let awaitingRecorder=false;
   const recordListening=start=>{
-    if (reservation.provider!=='ultra' || closed || !ready || (start && awaitingRecorder)) return;
+    if (modelTraits(reservation.provider).transport!=='ultra' || closed || !ready || (start && awaitingRecorder)) return;
     if (start) {
       awaitingRecorder=true;
       onEvent({type:'listening.state',voiceSessionId:reservation.voiceSessionId,kind:'lab',record:'requested'});

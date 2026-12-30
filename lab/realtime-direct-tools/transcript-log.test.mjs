@@ -749,6 +749,17 @@ test('on-demand catalog records hit counts and approved identifiers, no queries 
  assert(!JSON.stringify(rows).includes('SECRET'));
 });
 
+test('catalog failures keep a bounded reason only, never the query, selector or raw error',async t=>{
+ const f=await fixture(t);f.created();
+ for (const status of ['invalid-input','mixed-query','mixed-guide','not-found','unavailable','SECRET'])
+   assert(f.log.audit({type:'tool.library',voiceSessionId:'v1',callId:'demo',operation:status==='mixed-query'?'search':'guide',
+     status,ok:false,name:'SECRET',query:'SECRET',error:'SECRET'}));
+ await f.log.close();
+ const rows=(await f.rows()).filter(row=>row.type==='tool.library');
+ assert.deepEqual(rows.map(r=>r.status),['invalid-input','mixed-query','mixed-guide','not-found','unavailable',undefined]);
+ assert(!JSON.stringify(rows).includes('SECRET'));
+});
+
 test('acoustic offers expose aggregate timing only on Ultra',async t=>{
  const f=await fixture(t); f.created('v1','ultra');f.created('v2');
  const event={type:'call.provider-status',stage:'ultra-acoustic',voiceSessionId:'v1',ms:570,

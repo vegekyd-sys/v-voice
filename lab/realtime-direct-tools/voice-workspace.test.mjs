@@ -31,7 +31,9 @@ async function phone(t, box, steps, withWorkspace = true, display) {
   const workspace = withWorkspace ? voiceWorkspace(box.socket,box.folder,display,undefined,box.library,box.activity) : undefined;
   const chat = scriptedUltra(createUltraChat, async function* (req) {
     requests.push(req);
-    yield await steps.shift() ?? reply('完成。');
+    const step=await steps.shift();
+    if (step?.[Symbol.asyncIterator]) yield* step;
+    else yield step ?? reply('完成。');
   });
   const b = new UltraVoiceBridge({
     instructions:'单元测试', tools:box.tools??[{name:'current_time'}],inputSampleRate:16000,
@@ -339,7 +341,7 @@ test('a failed or superseded draft clears only its own cue and never executes a 
   assert.equal((await h.workspace.app.execute({action:'open',html:'大'.repeat(22000)})).shown,false);
 });
 
-test('a long lookup can share one finding on the next step, without an extra request or persistent prompt',async t=>{
+test('a long lookup can share a finding on the next step, without an extra request or persistent prompt',async t=>{
   const box=await sandbox(t), progress=[], last=Promise.withResolvers();
   let now=100;
   box.activity=workspaceActivity(event=>progress.push(event));
@@ -359,10 +361,61 @@ test('a long lookup can share one finding on the next step, without an extra req
   last.resolve(reply('可以直接用。'));
   await wait(()=>h.spoken.length===2 && progress.at(-1)?.stage==='end');
   assert.deepEqual(h.spoken,['找到一份说明。','可以直接用。']);
-  assert.deepEqual(h.requests.map(r=>r.messages.some(m=>m.role==='system' && m.content.includes('刚确认的'))),[false,true,false,false]);
+  assert.deepEqual(h.requests.map(r=>r.messages.some(m=>m.role==='system' && m.content.includes('刚确认的'))),[false,true,false,true]);
   assert.deepEqual(progress.map(e=>e.stage),['catalog','guide','end']);
   assert.equal(new Set(progress.map(e=>e.callId)).size,1);
   assert.doesNotMatch(JSON.stringify(progress),/private|lookup|manual/);
+});
+
+test('X reads just the completed leading voice string while code is still streaming, and waits to execute', async t=>{
+  const box=await sandbox(t), first=Promise.withResolvers(), rest=Promise.withResolvers(), native=[];
+  const spoken='我先写个小例子。';
+  box.library=async()=>({ok:true});
+  box.beforeAudio=text=>first.resolve(text);
+  box.tools=[{name:'select_voice',parameters:{type:'object',properties:{voice:{type:'string'}}}}];
+  box.receiver=call=>{native.push(call.args);return {ok:true};};
+  const chunk=(id,name,value)=>({type:'tools',calls:[{id,name,arguments:value}]});
+  async function* write(){
+    yield chunk('save','write_','{"voi');
+    yield chunk(undefined,'file','ce":"我先写个小例子。","path":"work/test","content":"');
+    await rest.promise;
+    yield chunk(undefined,undefined,'PRIVATE"}');
+  }
+  const h=await phone(t,box,[write(),tool('native','select_voice',{voice:'PRIVATE'}),reply('好了。')]);
+  h.say('写个例子。');
+  t.after(()=>rest.resolve());
+  await wait(()=>h.spoken.length);
+  assert.equal(await first.promise,spoken);
+  await assert.rejects(stat(box.folder+'/work/test'),e=>e.code==='ENOENT');
+  assert.match(h.requests[0].messages[0].content,/先用一句短话/);
+  assert.doesNotMatch(h.requests[0].messages[0].content,/继续同一件事或重试时写空字符串/);
+  rest.resolve();
+  await wait(()=>h.spoken.length===2 && !h.workspace.busy);
+  assert.deepEqual(native,[{voice:'PRIVATE'}]);
+  assert.equal(await readFile(box.folder+'/work/test','utf8'),'PRIVATE');
+  assert.deepEqual(h.spoken,[spoken,'好了。']);
+  assert.equal(h.requests[1].messages.filter(m=>m.content===spoken).length,1);
+});
+
+test('X can give a second update after another long step, without extra requests or talking over the caller',async t=>{
+  const box=await sandbox(t);
+  let now=100, calls=0;
+  box.library=async()=>{
+    calls++;
+    await wait(()=>h.spoken.join('').split('。').length>calls);
+    now+=calls===1 ? 5000 : 11000;
+    return {ok:true,guide:'page '+calls};
+  };
+  const h=await phone(t,box,[
+    tool('go','openclaw',{voice:'我先查一下。',query:'subject'}),
+    tool('one','openclaw',{voice:'找到两份，我先核对第一份。',skill:'one'}),
+    tool('two','openclaw',{voice:'第一份能用，我再看另一份。',skill:'two'}),reply('都能用。')]);
+  h.b.now=()=>now;
+  h.say('帮我看看两份资料。');
+  await wait(()=>h.spoken.includes('都能用。'));
+  assert.equal(h.spoken.join(''),'我先查一下。找到两份，我先核对第一份。第一份能用，我再看另一份。都能用。');
+  assert.equal(h.requests.length,4);
+  assert.equal(calls,3);
 });
 
 test('a long aside is skipped whole and a quick result retires an unheard short aside',async t=>{
@@ -378,7 +431,7 @@ test('a long aside is skipped whole and a quick result retires an unheard short 
   };
   const h=await phone(t,box,[
     tool('query-1','openclaw',{query:'one'}),
-    tool('read-1','openclaw',{skill:'one',voice:'这段进度过长，不应该挡住正式答案。'}),reply('第一份好了。'),
+    tool('read-1','openclaw',{skill:'one',voice:'这段进度实在是太长了，不应该挡住用户正等着听的正式答案。'}),reply('第一份好了。'),
     tool('query-2','openclaw',{query:'two'}),
     tool('read-2','openclaw',{skill:'two',voice:'有新发现。'}),reply('第二份好了。')]);
   h.b.now=()=>now;
@@ -637,10 +690,10 @@ test('a D floor decision cannot publish a speculative command; the full agent ca
   }
 });
 
-test('a native argument rejection in the project does not cancel the greeting during a correction',async t=>{
+for (const success of [false,true]) test('a quick native receipt cannot silence the X opening, success='+success,async t=>{
   const box=await sandbox(t),lead=Promise.withResolvers(),answer=Promise.withResolvers();
   box.tools=[{name:'local_action',parameters:{type:'object',properties:{}}}];
-  box.receiver=()=>({error:'invalid arguments'});
+  box.receiver=()=>success?{ok:true}:{error:'invalid arguments'};
   box.library=async()=>({ok:true});
   box.beforeAudio=text=>text.includes('看看')?lead.promise:undefined;
   const h=await phone(t,box,[tool('bad','local_action',{voice:'我看看。'}),

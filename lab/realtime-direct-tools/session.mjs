@@ -116,6 +116,7 @@ import {GeminiLiveBridge, GEMINI_LIVE_MODEL, GEMINI_LIVE_VOICE, GEMINI_LIVE_VOIC
 import {PROJECT_RULES,WORKSPACE_RULES,voiceWorkspace,workspaceActivity,workspaceDisplay} from './voice-workspace.mjs';
 import {UltraVoiceBridge, ULTRA_MODEL} from './ultra-voice-provider.mjs';
 
+const isUltra=id=>modelTraits(id).transport==='ultra';
 const isGptLive=id=>modelTraits(id).transport==='gpt-live';
 export const DIRECT_MODELS = [
   {id:'seeduplex',label:'豆包 SeedDuplex',model:'1.2.6.1',voice:'xiaohe'},
@@ -128,6 +129,7 @@ export const DIRECT_MODELS = [
   // Ultra (the lesson writer's model) answering every turn, with streaming ASR and V's voice from TTS
   // (ultra-voice-provider.mjs). Listed only where it is configured (`ultra`).
   {id:'ultra',label:'Ultra',model:ULTRA_MODEL,voice:'xiaohe',optIn:true},
+  {id:'x',label:'X',model:ULTRA_MODEL,voice:'xiaohe',optIn:true},
 ];
 // A household speaker has no screen. Keep the shared policy, but never offer a
 // display it cannot provide; long results stay spoken summaries.
@@ -368,8 +370,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   const liveVideo=id=>modelTraits(id).videoInput==='h264'&&gptLive?.video12===true;
   const liveConfigured=id=>typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function'&&
     (id==='gpt-live-12'?gptLive.enabled12===true:gptLive.enabled11!==false);
-  const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):isGptLive(id)?liveConfigured(id):id==='ultra'?Boolean(ultra?.chat&&ultra?.speak&&(ultra.asrKey||typeof ultra.createAsr==='function')):id==='grok'&&Boolean(apiKeys.grok);
-  const models=()=>DIRECT_MODELS.filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(m.id==='ultra'&&ultra?.model?{model:ultra.model}:{}),...((m.id==='ultra'&&apiKeys.seedrealtime)||liveVideo(m.id)?{directVision:true}:{}),...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(isGptLive(m.id)?{model:m.id==='gpt-live-11'?(gptLive?.model??m.model):m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:isGptLive(m.id)?'subscription':'api',
+  const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):isGptLive(id)?liveConfigured(id):isUltra(id)?Boolean((!modelTraits(id).workspace || ultra?.workspaceSocket) && ultra?.chat&&ultra?.speak&&(ultra.asrKey||typeof ultra.createAsr==='function')):id==='grok'&&Boolean(apiKeys.grok);
+  const models=()=>DIRECT_MODELS.filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(isUltra(m.id)&&ultra?.model?{model:ultra.model}:{}),...((isUltra(m.id)&&apiKeys.seedrealtime)||liveVideo(m.id)?{directVision:true}:{}),...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(isGptLive(m.id)?{model:m.id==='gpt-live-11'?(gptLive?.model??m.model):m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:isGptLive(m.id)?'subscription':'api',
     ...(liveVideo(m.id)&&gptLive.videoApiKey?{billing:'hybrid',videoBilling:'api',audioBilling:'subscription',videoVoice:'selected'}:{}),nativeTransport:'gateway-relay'}));
   const current=s=>Boolean(s)&&!s.closed&&sessions.get(s.id)===s;
   // Every stored lesson uses the same goal engine.
@@ -810,13 +812,15 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     if(!configured(model))throw Error(`${spec.label} 尚未配置语音凭据`);
     // (Doubao: the caller's own choice on a phone page. An entry that sends none keeps the default, and so does a
     // speaker or a robot: a device record's `voice` may name another model's voice and was never applied to Doubao.)
-    const selectedVoice=model===GEMINI_LIVE_MODEL&&surface==='phone'?geminiLiveVoice(voice??spec.voice):model==='seedrealtime'&&surface==='phone'?seedRealtimeVoice(voice??spec.voice):model==='grok'?grokVoice(voice):isGptLive(model)&&voice!==undefined&&voice!==null?gptLiveVoice(voice):(model==='seeduplex'&&surface==='phone'||model==='ultra')&&voice!==undefined&&voice!==null?seeduplexVoice(voice):spec.voice;
+    const selectedVoice=model===GEMINI_LIVE_MODEL&&surface==='phone'?geminiLiveVoice(voice??spec.voice):model==='seedrealtime'&&surface==='phone'?seedRealtimeVoice(voice??spec.voice):model==='grok'?grokVoice(voice):isGptLive(model)&&voice!==undefined&&voice!==null?gptLiveVoice(voice):(model==='seeduplex'&&surface==='phone'||isUltra(model))&&voice!==undefined&&voice!==null?seeduplexVoice(voice):spec.voice;
     const publicVoice=Boolean(unidentified&&callGateway?.publicVoice===true);
     if(unidentified){
       sessionBound=true;actorScoped=true;replyTarget=null;callReportFactory=null;inputPolicy='native';
       if(!publicVoice)callGateway={async request(){throw Error('当前通话没有账号工具权限');}};
     }
     const workspaceSocket=workspaceOwner&&ownerMedia&&surface==='phone'&&modelTraits(model).workspace&&!registeredPhone&&!groupPhone&&!speaker&&!unidentified&&!actorScoped&&!publicVoice&&!nativeRuntimeVersion&&!sessionBound&&!teachLesson&&!lessonGuest?ultra?.workspaceSocket:undefined;
+    // An unavailable or ineligible X dial never degrades to a different model.
+    if (modelTraits(model).workspace && !workspaceSocket) throw Error('这个入口未开放 X');
     const s={workspaceSocket,improv:surface==='phone'&&!unidentified&&!actorScoped&&!nativeRuntimeVersion?improv:null,mediaScope:ownerMedia?{...mediaAccountScope(sessionKey,nativeChatId),owner:true}:mediaAccountScope(sessionKey,nativeChatId),unidentified,publicVoice,toolIdentity:!unidentified&&actorScoped&&sessionBound?toolIdentity:undefined,callerIdentity:unidentified?undefined:callerIdentity,id:randomUUID(),ticket:randomBytes(32).toString('base64url'),model,providerModel:spec.model,liveVideo:liveVideo(model)&&!unidentified&&surface==='phone',voice:selectedVoice,sessionKey,sessionBound,gateway:callGateway,actorScoped,agentId,closed:false,epoch:0,pending:new Map(),localCleanups:new Set(),seen:new Map(),processes:new Set(),ending:null,assistantText:'',audioSequence:0,presentation:{revision:0,documents:new Map(),pending:new Map()},contentWaiters:new Map(),surface,display:surface!=='speaker',inputSampleRate,speaker:surface==='speaker'?speaker:null};
     Object.assign(s,{responseActive:false,playing:false,userSpeaking:false,lastUserAt:0,lastProgressAt:0,narrationBusyUntil:0,narrations:0,progress:null,toolOwners:new Map(),retiredBridges:new Set(),teachLesson:teachLesson??null,lessonGuest:Boolean(lessonGuest),openClass,transferClass});
     // The call stays in its group. Only the phone invocation is bound to
@@ -2384,7 +2388,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       const generation=wrap?null:s.providerGeneration=(s.providerGeneration??0)+1;
       const owned={...request,instructions};
       for(const [key,value]of Object.entries(owned))if(key.startsWith('on')&&typeof value==='function')owned[key]=wrap?wrap(key,value):(...args)=>{if(current(s)&&generation===s.providerGeneration)return value(...args);};
-      if(s.model==='ultra')return ultraBridge(owned);
+      if(isUltra(s.model))return ultraBridge(owned);
       if(s.model===GEMINI_LIVE_MODEL)return new GeminiLiveBridge(owned,{createWebSocket,apiKey:apiKeys.geminiLive,voice:s.voice,resume:s.resume,thinkingLevel:geminiThinking});
       if(onSeeduplex)return new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,profile:{...SEED_REALTIME_PROFILE,speaker:s.voice},resume:s.resume});
       if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});

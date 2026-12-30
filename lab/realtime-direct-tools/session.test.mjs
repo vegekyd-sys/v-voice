@@ -4737,7 +4737,7 @@ test('live delivery replaces pacing cues while leaving identity and account boun
 
 for (const shown of [true,false]) test('D reports the interactive display receipt without a second card, shown='+shown,async t=>{
  const messages=[], receipts=[];
- const f=await fixture(undefined,'ultra',{
+ const f=await fixture(undefined,'x',{
   workspaceOwner:true,ownerMedia:true,
   projectReceipt:ids=>{receipts.push(ids);return {shown};},
   ultra:{workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,
@@ -4957,15 +4957,16 @@ for (const model of ['grok','seeduplex']) test(model + ' passes a named lesson t
  assert.equal(f.client.sent.filter(e=>e.type==='lesson.transfer'&&e.from===f.reservation.voiceSessionId).length,1);
 });
 
-for (const [profile,options,allowed] of [
+for (const [profile,options,allowed,ultraOnly] of [
  ['fixed',{ownerMedia:true, workspaceOwner:true}, true],
+ ['Ultra on the same owner entry',{ownerMedia:true,workspaceOwner:true}, false,true],
  ['media only',{ownerMedia:true}, false],
  ['other entry',{ownerMedia:true, workspaceOwner:true,sessionBound:true}, false],
  ['actor',{ownerMedia:true,workspaceOwner:true,sessionBound:true,actorScoped:true}, false],
  ['unidentified',{ownerMedia:true,workspaceOwner:true,unidentified:true}, false],
 ]) test('only an authenticated owner gets a workspace: '+profile, async t=>{
  const requests=[];
- const f=await fixture(undefined,'ultra',{...options,ultra:{
+ const f=await fixture(undefined,allowed?'x':'ultra',{...options,ultra:{
    workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,
    createAsr(){return {connect:async()=>{},append(){},close(){}};},
    chat:scriptedUltra(createUltraChat, async function* (r){requests.push(r);yield {type:'text',text:'你好。'};}),
@@ -4974,6 +4975,9 @@ for (const [profile,options,allowed] of [
  t.after(()=>f.service.dispose());
  f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'你好。'})),false);
  await until(()=>requests.length>0);
+ if (!allowed && !ultraOnly) {
+   await assert.rejects(f.service.reserve({model:'x',sessionKey:'test',...options}),/未开放 X/);
+ }
  const names=requests[0].tools.map(tool=>tool.function.name);
  assert.equal(names.includes('bash'),allowed);
  assert.equal(names.includes('write_file'),allowed);
@@ -4987,7 +4991,7 @@ for (const [profile,options,allowed] of [
 
 test('the VLab project describes its own authority and leaves normal account policy alone',()=>{
   const normal=directInstructions([], '', 'ultra');
-  const test=directInstructions([], '', 'ultra',{workspace:true,sharedProject:true});
+  const test=directInstructions([], '', 'x',{workspace:true,sharedProject:true});
   assert.match(normal,/feishu_calendar/);
   assert.doesNotMatch(normal,/VLab|show_app|\/workspace/);
   assert.doesNotMatch(test,/feishu_calendar|lark_read|openclaw_agent_control|send_task_updates|飞书日程/);
@@ -4996,7 +5000,7 @@ test('the VLab project describes its own authority and leaves normal account pol
   assert.match(test,/openclaw.*权限/);
   for(const key of ['VLab','旁人','/workspace','work/','3D','show_app','shown=true','cancel_task','end_call']) assert.ok(test.includes(key),key);
   assert.ok(test.length < normal.length);
-  const read=directInstructions([], '最近项目回执', 'ultra',{workspace:true,sharedProject:true});
+  const read=directInstructions([], '最近项目回执', 'x',{workspace:true,sharedProject:true});
   assert.match(read,/最近项目回执/);
   for(const opt of [{sessionBound:true,workspace:true},{unidentified:true,workspace:true},{}])
     assert.doesNotMatch(directInstructions([], '', 'ultra',{...opt,sharedProject:true}),/VLab/);
@@ -5582,7 +5586,7 @@ test('the D project sends a single static sheet, retaining history and waiting f
   }
  };
  const markdown='# 产量报告\n\n|日期|产量|\n|---|---|\n|周二|8|';
- const f=await fixture(undefined,'ultra',{gateway,workspaceOwner:true,ownerMedia:true,autoContentAck:false,
+ const f=await fixture(undefined,'x',{gateway,workspaceOwner:true,ownerMedia:true,autoContentAck:false,
   ultra:{workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,
    createAsr(){return {connect:async()=>{},append(){},close(){}};},
    chat:scriptedUltra(createUltraChat,async function*(r){
@@ -5623,7 +5627,7 @@ test('D reports ongoing call work ahead of a stale backend snapshot and only res
    throw Error('unexpected RPC '+method);
   }
  };
- const f=await fixture(undefined,'ultra',{gateway,sessionKey,workspaceOwner:true,ownerMedia:true,ultra:{
+ const f=await fixture(undefined,'x',{gateway,sessionKey,workspaceOwner:true,ownerMedia:true,ultra:{
   workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,toolWaitMs:5,
   createAsr(o){asr=o;return {connect:async()=>{},append(){},close(){}};},
   chat:scriptedUltra(createUltraChat,async function*(r){
@@ -5682,7 +5686,7 @@ for (const state of ['image','video','cli','revoked','foreign']) test('D owner c
    throw Error('unexpected RPC '+method);
   }
  };
- const f=await fixture(undefined,'ultra',{gateway,sessionKey,workspaceOwner:true,ownerMedia:true,assets,
+ const f=await fixture(undefined,'x',{gateway,sessionKey,workspaceOwner:true,ownerMedia:true,assets,
   mediaCli:{sessionAccounts:true,forCall:async({scope})=>{
    assert.equal(scope.owner,true);
    return {execute:async (command,signal,options)=>{

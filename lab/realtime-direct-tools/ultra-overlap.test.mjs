@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createOverlap,overlapContext} from './ultra-overlap.mjs';
 
-function harness({openRoom=true,paused=true,agentYield=false,answers=[],normalize=v=>v}={}) {
+function harness({project=false,openRoom=true,paused=true,agentYield=false,answers=[],normalize=v=>v}={}) {
   let tick=0;
   const sent=[],resumed=[],reports=[];
-  const overlap=createOverlap({openRoom,agentYield,paused:()=>paused,
+  const overlap=createOverlap({project,openRoom,agentYield,paused:()=>paused,
     chat:async function*({messages,tools}) {
       assert.deepEqual(tools,[]);
       assert.match(messages[0].content,/插话/u);
@@ -209,11 +209,20 @@ test('a quiet, complete listen decision is not requested twice',async()=>{
   assert.equal(sent.length,1);
 });
 
+test('Ultra keeps its released question and does not spend another read on punctuation',async()=>{
+  const {overlap,sent}=harness({agentYield:true,normalize:v=>v.replace('。',''),answers:['L']});
+  await overlap.observe('等等',true);
+  overlap.close('等等。');
+  assert.equal(await overlap.decide('等等。',new AbortController().signal),'listen');
+  assert.equal(sent.length,1);
+  assert.match(sent[0],/听到的这句话属于哪类/);
+});
+
 test('a revised final cannot lose its turn to a normalized quiet listen, settled or racing',async()=>{
   const normalize=v=>v.replace(/[\s\p{P}\p{S}]/gu,'');
   for (const racing of [false,true]) {
     const draft=Promise.withResolvers(),final=Promise.withResolvers();
-    const {overlap,sent}=harness({agentYield:true,normalize,answers:[draft.promise,final.promise]});
+    const {overlap,sent}=harness({project:true,agentYield:true,normalize,answers:[draft.promise,final.promise]});
     const reviewing=overlap.observe('等等 还剩多少',true);
     if (!racing) {draft.resolve('L');await reviewing;}
     const text='等等，还剩多少？';
@@ -227,7 +236,7 @@ test('a revised final cannot lose its turn to a normalized quiet listen, settled
     assert.equal(await decision,'reply');
   }
   for (const [token,expected] of [['K','keep'],['R','reply']]) {
-    const {overlap,sent}=harness({agentYield:true,normalize,answers:[token]});
+    const {overlap,sent}=harness({project:true,agentYield:true,normalize,answers:[token]});
     await overlap.observe('这边',true);
     overlap.close('这边。');
     assert.equal(await overlap.decide('这边。',new AbortController().signal),expected);
@@ -239,7 +248,7 @@ test('yielding to an unfinished speaker cannot consume the real end of their tur
   for (const [first, final, quiet, expected] of [
     ['L','R',false,'reply'], ['L','L',false,'listen'], ['L','R',true,'listen'], ['R','L',false,'listen']
   ]) {
-    const {overlap,sent}=harness({agentYield:true,answers:[first,final]});
+    const {overlap,sent}=harness({project:true,agentYield:true,answers:[first,final]});
     await overlap.observe('the same audio',quiet);
     overlap.close('the same audio');
     assert.equal(await overlap.decide('the same audio',new AbortController().signal),expected);
