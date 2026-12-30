@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createOverlap,overlapContext} from './ultra-overlap.mjs';
 
-function harness({openRoom=true,paused=true,agentYield=false,answers=[]}={}) {
+function harness({openRoom=true,paused=true,agentYield=false,answers=[],normalize=v=>v}={}) {
   let tick=0;
   const sent=[],resumed=[],reports=[];
   const overlap=createOverlap({openRoom,agentYield,paused:()=>paused,
@@ -12,7 +12,7 @@ function harness({openRoom=true,paused=true,agentYield=false,answers=[]}={}) {
       sent.push(messages.at(-1).content);
       yield {type:'text',text:await (answers.shift()??'U')};
     },now:()=>tick, recent:[],position:{responseId:'answer'},choices:[],
-    normalize:v=>v, resume:id=>{resumed.push(id);return true;},
+    normalize, resume:id=>{resumed.push(id);return true;},
     report:(...args)=>reports.push(args)});
   return {sent,resumed,reports,overlap,advance:ms=>{tick+=ms;}};
 }
@@ -209,6 +209,32 @@ test('a quiet, complete listen decision is not requested twice',async()=>{
   assert.equal(sent.length,1);
 });
 
+test('a revised final cannot lose its turn to a normalized quiet listen, settled or racing',async()=>{
+  const normalize=v=>v.replace(/[\s\p{P}\p{S}]/gu,'');
+  for (const racing of [false,true]) {
+    const draft=Promise.withResolvers(),final=Promise.withResolvers();
+    const {overlap,sent}=harness({agentYield:true,normalize,answers:[draft.promise,final.promise]});
+    const reviewing=overlap.observe('等等 还剩多少',true);
+    if (!racing) {draft.resolve('L');await reviewing;}
+    const text='等等，还剩多少？';
+    await overlap.observe(text,true); // updates latest, no extra request
+    overlap.close(text);
+    const decision=overlap.decide(text,new AbortController().signal);
+    assert.equal(sent.length,2);
+    assert.ok(sent[1].includes(text));
+    if (racing) {draft.resolve('W');await reviewing;}
+    final.resolve('R');
+    assert.equal(await decision,'reply');
+  }
+  for (const [token,expected] of [['K','keep'],['R','reply']]) {
+    const {overlap,sent}=harness({agentYield:true,normalize,answers:[token]});
+    await overlap.observe('这边',true);
+    overlap.close('这边。');
+    assert.equal(await overlap.decide('这边。',new AbortController().signal),expected);
+    assert.equal(sent.length,1);
+  }
+});
+
 test('yielding to an unfinished speaker cannot consume the real end of their turn',async()=>{
   for (const [first, final, quiet, expected] of [
     ['L','R',false,'reply'], ['L','L',false,'listen'], ['L','R',true,'listen'], ['R','L',false,'listen']
@@ -220,7 +246,7 @@ test('yielding to an unfinished speaker cannot consume the real end of their tur
     assert.equal(sent.length,quiet ? 1 : 2);
     if(sent.length===2) {
       assert.match(sent[0],/插话还在变化/u);
-      assert.match(sent[1],/听到的这句话属于哪类/u);
+      assert.match(sent[1],/按整句话说完后该做的事选择/u);
     }
   }
 });
