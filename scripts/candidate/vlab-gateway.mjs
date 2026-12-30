@@ -43,7 +43,7 @@ async function acquire(socketPath) {
   }
 }
 
-export async function labGateway({port,token,sessionKey,projects,leaseSocket,lookups=false,library,labMedia,providers,commands,findPicture,preview,
+export async function labGateway({port,token,sessionKey,projects,leaseSocket,lookups=false,library,canvas,preview,
   connect=connectGatewayClient,lease=()=>acquire(leaseSocket)}) {
   if (port !== 24993 || !token || !/^agent:makaron:explicit:vlab-dev-voice-d-[a-z0-9-]{1,60}$/u.test(sessionKey))
     throw Error('Expected isolated VLab Gateway');
@@ -82,27 +82,21 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
       finish(t,'error',null,e.code==='STALE'?'你已修改过这个版本，后台草稿已保留，未覆盖当前讲解。':'后台草稿未能发布，原版保留。');
     }
   }
-  const client = await connect({url:'ws://127.0.0.1:24993',token,scopes:['operator.read','operator.write'],
-    caps:[],subscribeSessions:false,onEvent});
-  // Discover once at service startup. The real Gateway rechecks permission
-  // on every invocation. The lab memory index isn't project-scoped. Use
-  // the mounted files for project recall, never the account-wide index.
+  // Same fixed, server-authenticated owner transport as Voice. No client
+  // identity, token, capabilities or permission flags supplied by the model.
+  const client = await connect({url:'ws://127.0.0.1:24993',token,subscribeSessions:false,onEvent});
+  // These typed shortcuts belong to the shared phone UI (including Ultra).
+  // X's openLibrary uses the full live directory independently.
   const reads=new Set();
   if (lookups) {
     const catalog=await client.request('tools.catalog',{agentId:'makaron',includePlugins:true},{timeoutMs:15000});
     for (const group of catalog.groups??[]) for (const {id} of group.tools??[])
       if (id==='web_search' || id==='web_fetch') reads.add(id);
   }
-  const directory=library && createLibrary({client,sessionKey,socket:library,enter,providers,commands,findPicture,preview});
+  const directory=library && createLibrary({client,sessionKey,enter,preview});
   async function lookup({agentId,sessionKey:target,name,args}) {
     if (agentId!=='makaron' || target!==sessionKey || !reads.has(name)) throw Error('Lookup not allowed');
     const checked=validateTool(name,args);
-    // A stateless provider has its own credentials, no shared session
-    // mutation and no dependency on another developer's integration lease.
-    if (providers?.has(name)) {
-      try { return await directory.lookup(name,checked); }
-      catch { return {ok:false,error:{code:'LOOKUP_UNAVAILABLE',message:'本次查询未取得结果。'}}; }
-    }
     const release=await enter();
     try {
       const r=await client.request('tools.invoke',{agentId,sessionKey,name,args:checked},{timeoutMs:25000});
@@ -169,7 +163,7 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
   }
   return {
     labSession:sessionKey, openProject:projects.openProject,readProjectAsset:projects.readAsset,
-    ...(library && {openLibrary:directory.openLibrary,authorizeMedia:directory.authorizeMedia,labMedia}),
+    ...(library && {openLibrary:directory.openLibrary,labMedia:canvas?.(directory.request)}),
     projectStatus,
     projectReceipt({voiceSessionId,callId,runId}) {
       const t=tasks.get(runId);

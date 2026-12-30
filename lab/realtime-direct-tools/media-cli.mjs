@@ -161,12 +161,13 @@ const mediaUrl=(result,kind)=>{
     }catch{}
   }return null;
 };
-export function createVoiceMediaCli({environment=process.env,accounts,binary='makaron',baseDirectory=environment.TMPDIR??os.tmpdir(),maxBytes=128*1024,timeoutMs=120000,pollIntervalMs=2000,completeMedia=true,catalog,cliVideoTimeoutMs=timeoutMs}={}) {
-  if ((!accounts && !environment.MAKARON_API_KEY) || (environment.MAKARON_URL && environment.MAKARON_URL !== 'https://www.makaron.app')) return null;
+export function createVoiceMediaCli({environment=process.env,accounts,native,binary='makaron',baseDirectory=environment.TMPDIR??os.tmpdir(),maxBytes=128*1024,timeoutMs=120000,pollIntervalMs=2000,completeMedia=true,catalog,cliVideoTimeoutMs=timeoutMs}={}) {
+  if (!native && ((!accounts && !environment.MAKARON_API_KEY) || (environment.MAKARON_URL && environment.MAKARON_URL !== 'https://www.makaron.app'))) return null;
   const env=Object.fromEntries(['PATH','LANG','LC_ALL'].filter(k=>environment[k]).map(k=>[k,environment[k]]));
   env.PATH=[path.dirname(process.execPath),env.PATH].filter(Boolean).join(path.delimiter);
-  return {sessionAccounts:Boolean(accounts),...(catalog && {prepare:argv=>mediaCommandFromArgv(argv,catalog)}),
+  return {sessionAccounts:Boolean(native||accounts),...(catalog && {prepare:argv=>mediaCommandFromArgv(argv,catalog)}),
     forCall:async({scope,register,authorize}={})=>{
+    if (native && !scope?.owner) throw Error('Missing owner binding');
     if (accounts && !scope) throw Error('通话没有已确认的 Makaron 会话绑定');
     const directory=await fs.realpath(await fs.mkdtemp(path.join(baseDirectory,'voice-media-')));await fs.chmod(directory,0o700);
     const files=new Map(),tasks=new Map(),requests=new Map(),turnRequests=new Map(),lastPoll=new Map(),active=new Map(),latest=new Map(),savedFiles=new Map();let tail=Promise.resolve();
@@ -176,7 +177,7 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
       if(verb==='create'){
         const file=path.resolve(directory,flags.image);
         if(savedFiles.has(file))return savedFiles.get(file);
-        if(!files.has(file)||await fs.realpath(file)!==file||(await fs.lstat(file)).isSymbolicLink())throw Error('只能保存本通话生成的文件');
+        if(!files.has(file)||!native && (await fs.realpath(file)!==file||(await fs.lstat(file)).isSymbolicLink()))throw Error('只能保存本通话生成的文件');
         account=files.get(file);
         argv[argv.indexOf('--image')+1]=file;
       }
@@ -189,13 +190,16 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
         if(wait) argv.push('--wait');
       }
       if (!account) {
-        account=accounts ? await accounts.resolve(scope,chat=>register(chat,signal)) : {key:environment.MAKARON_API_KEY};
+        account=native ? {owner:true} : accounts ? await accounts.resolve(scope,chat=>register(chat,signal)) : {key:environment.MAKARON_API_KEY};
         await authorize?.();
       }
       signal?.throwIfAborted();
-      const outputFile=verb==='edit'?path.join(directory,randomUUID()+'.png'):null;
+      const outputFile=verb==='edit'?path.join(native?'/tmp':directory,randomUUID()+'.png'):null;
       if(outputFile)argv.push('--out',outputFile);
-      const result=await new Promise((resolve,reject)=>{
+      // A Gateway-backed canvas receives only the final media receipt.
+      // The same call ledger and presentation logic work without a local key.
+      const result=native ? await native({argv,signal,remainingMs,outputFile,onStart:()=>onStart?.({verb,argv})})
+        : await new Promise((resolve,reject)=>{
         let output='',bytes=0,failure,killTimer;
         // (HOME is this call's own directory, so the CLI's once-a-day npm update check never finds its cache and ran,
         // up to 0.4 s, before every command; its notice is no use to a caller either.)
@@ -228,7 +232,13 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
         // CLI chooses the extension from actual MIME bytes, regardless of --out.
         // Admit only this submission's random stem, never paths from tool text.
         const stem=path.basename(outputFile,'.png');
-        for(const name of await fs.readdir(directory)){
+        if(native){
+          const name=result.imageName;
+          if(name && new RegExp('^'+stem+'(?:-[1-9][0-9]?)?\\.(?:png|jpg|jpeg|webp)$','u').test(name)){
+            const file=path.join('/tmp',name);
+            files.set(file,account);result.content[0].text+='\nImage file: '+file;
+          }
+        } else for(const name of await fs.readdir(directory)){
           if(!new RegExp('^'+stem+'(?:-[1-9][0-9]?)?\\.(?:png|jpg|jpeg|webp)$','u').test(name))continue;
           const file=path.join(directory,name),stat=await fs.lstat(file);
           if(stat.isFile()&&!stat.isSymbolicLink()){files.set(file,account);result.content[0].text+='\nImage file: '+file;}
@@ -272,7 +282,7 @@ export function createVoiceMediaCli({environment=process.env,accounts,binary='ma
             // The current image API returns bytes. Store them once inside the
             // original operation; the model sees only the final media URL.
             if(!savedFiles.has(file))savedFiles.set(file,execute(`makaron create --image ${quote(file)} --title 'Voice 图片'`,signal,Math.max(1,deadline-Date.now())));
-            const stat=await fs.stat(file).catch(()=>null);
+            const stat=native?null:await fs.stat(file).catch(()=>null);
             Object.assign(timings,{bytes:stat?.size,format:path.extname(file).slice(1).toLowerCase()});
             result=await savedFiles.get(file);
             timings.storeMs=result.details?.ms;

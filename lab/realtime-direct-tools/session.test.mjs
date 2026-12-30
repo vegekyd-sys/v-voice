@@ -4997,8 +4997,8 @@ test('the VLab project describes its own authority and leaves normal account pol
   assert.doesNotMatch(test,/feishu_calendar|lark_read|openclaw_agent_control|send_task_updates|飞书日程/);
   assert.ok(normal.includes(VOICE_OPERATION_CONSENT_POLICY));
   assert.match(test,/询问、假设.*不授权/);
-  assert.match(test,/openclaw.*权限/);
-  for(const key of ['VLab','旁人','/workspace','work/','3D','show_app','shown=true','cancel_task','end_call']) assert.ok(test.includes(key),key);
+  assert.match(test,/OpenClaw 会话权限/);
+  for(const key of ['VLab','旁人','openclaw','Skill','3D','show_app','shown=true','cancel_task','end_call']) assert.ok(test.includes(key),key);
   assert.ok(test.length < normal.length);
   const read=directInstructions([], '最近项目回执', 'x',{workspace:true,sharedProject:true});
   assert.match(read,/最近项目回执/);
@@ -5617,10 +5617,11 @@ test('D reports ongoing call work ahead of a stale backend snapshot and only res
  let asr,started=0;
  const gateway={
   labSession:sessionKey,projectStatus:()=>({ok:true,active:false,status:'completed',summary:'old job'}),
-  openLibrary:()=>Object.assign(({argv})=>{
-   if(argv.at(-1)==='--help')return {ok:true,result:'long manual '.repeat(150)};
+  openProject:()=>({project:'projects/voice-d-test',attach(){},list:async()=>[],close(){}}),
+  openLibrary:()=>Object.assign(({args})=>{
+   if(args.command.endsWith('--help'))return {ok:true,result:'long manual '.repeat(150)};
    started++;return job.promise;
-  },{commands:true}),
+  },{native:true}),
   async request(method){
    if(method==='tools.catalog')return {groups:[]};
    if(method==='chat.history')return {messages:[]};
@@ -5628,12 +5629,12 @@ test('D reports ongoing call work ahead of a stale backend snapshot and only res
   }
  };
  const f=await fixture(undefined,'x',{gateway,sessionKey,workspaceOwner:true,ownerMedia:true,ultra:{
-  workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,toolWaitMs:5,
+  nativeWorkspace:true,asrKey:'fixture',speculateMs:0,toolWaitMs:5,
   createAsr(o){asr=o;return {connect:async()=>{},append(){},close(){}};},
   chat:scriptedUltra(createUltraChat,async function*(r){
    requests.push(r);
-   if(requests.length===1)yield {type:'tools',calls:[{id:'help',name:'openclaw',args:{voice:'',argv:['printer','--help']}}]};
-   else if(requests.length===2)yield {type:'tools',calls:[{id:'write',name:'openclaw',args:{voice:'',argv:['printer','make']}}]};
+   if(requests.length===1)yield {type:'tools',calls:[{id:'help',name:'openclaw',args:{voice:'',tool:'exec',args:{command:'printer --help'}}}]};
+   else if(requests.length===2)yield {type:'tools',calls:[{id:'write',name:'openclaw',args:{voice:'',tool:'exec',args:{command:'printer make'}}}]};
    else if(requests.length===3)yield {type:'tools',calls:[{id:'where',name:'openclaw_agent_control',args:{voice:'',mode:'status',text:'做完了吗'}}]};
    else yield {type:'text',text:requests.length===4?'还在做。':'做好了。'};
   }),async speak(text,{onPcm}){spoken.push(text);onPcm(Buffer.alloc(4800,1));}
@@ -5648,6 +5649,7 @@ test('D reports ongoing call work ahead of a stale backend snapshot and only res
  say('请做好表格。',0);
  assert(await until(()=>started===1));
  assert.match(JSON.stringify(requests[1].messages),/long manual/);
+ assert(!requests[0].tools.some(t=>['bash','stop_command','read_file','write_file'].includes(t.function.name)));
  say('做完了吗？',1200);
  assert(await until(()=>spoken.length));
  const status=requests[3];
@@ -5656,7 +5658,7 @@ test('D reports ongoing call work ahead of a stale backend snapshot and only res
  const receipt=JSON.parse(status.messages.find(m=>m.tool_call_id==='where').content);
  assert.equal(receipt.source,'call');
  assert.equal(receipt.active,true);
- assert.deepEqual(receipt.steps,['use']);
+ assert.deepEqual(receipt.steps,['run']);
  assert.doesNotMatch(JSON.stringify(receipt),/old job/);
  job.resolve({ok:true,proof:{text:true}});
  assert(await until(()=>spoken.length===2));
@@ -5666,20 +5668,14 @@ test('D reports ongoing call work ahead of a stale backend snapshot and only res
  assert(requests.at(-1).tools.some(t=>t.function.name==='openclaw'));
 });
 
-for (const state of ['image','video','cli','revoked','foreign']) test('D owner creation keeps the structured fast path without shell access: '+state, async t=>{
+for (const state of ['image','video','revoked','foreign']) test('X canvas keeps references on the bound call and respects Gateway refusal: '+state, async t=>{
  const requests=[],commands=[],checks=[];
  const assets=state==='image'?(await import('../gpt-live-h5/board-assets.mjs')).createAssetShelf():undefined;
  if(assets)assets.share=async()=>({url:'https://example.test/fox.jpg'});
  const sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
  const gateway={
   labSession:state==='foreign'?'other':sessionKey,
-  openLibrary(key,_,handlers){
-   if(state==='foreign')assert.equal(handlers,undefined);
-   if(state!=='cli')return;
-   assert.equal(key,sessionKey);
-   return Object.assign((input,signal,id)=>handlers.media(input.argv,signal,id),{commands:true});
-  },
-  async authorizeMedia(key){checks.push(key);if(state==='revoked') throw Error('已撤回');},
+  openLibrary(){},
   async request(method){
    if(method==='tools.catalog')return {groups:[]};
    if(method==='chat.history')return {messages:[]};
@@ -5690,7 +5686,8 @@ for (const state of ['image','video','cli','revoked','foreign']) test('D owner c
   mediaCli:{sessionAccounts:true,forCall:async({scope})=>{
    assert.equal(scope.owner,true);
    return {execute:async (command,signal,options)=>{
-     if(state==='cli')options.onStart({verb:'video create',argv:mediaArgv(command)});
+     checks.push(sessionKey);
+     if(state==='revoked')throw Error('OpenClaw 已撤回');
      commands.push(command);return {isError:false,media:{kind:state,url:'https://example.test/art'}};
    }};
   }},
@@ -5699,9 +5696,7 @@ for (const state of ['image','video','cli','revoked','foreign']) test('D owner c
    chat:scriptedUltra(createUltraChat,async function*(r){
     requests.push(r);
     if(requests.length===1 && state!=='foreign'){
-     if(state==='cli')yield {type:'tools',calls:[{id:'art',name:'openclaw',args:{voice:'',
-       argv:['makaron','video','create','--video-model','catalog-choice','--script','纸雕红狐狸']}}]};
-     else yield {type:'tools',calls:[{id:'art',name:'create_visual',args:{voice:'',kind:state==='video'?'video':'image',prompt:'纸雕红狐狸',...(assets&&{images:['p1']})}}]};
+     yield {type:'tools',calls:[{id:'art',name:'create_visual',args:{voice:'',kind:state==='video'?'video':'image',prompt:'纸雕红狐狸',...(assets&&{images:['p1']})}}]};
     }else yield {type:'text',text:'收到。'};
    }),async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}}
  });
@@ -5721,20 +5716,12 @@ for (const state of ['image','video','cli','revoked','foreign']) test('D owner c
  assert.ok(visual.description.length<120);
  assert.deepEqual(checks,[sessionKey]);
  const answer=requests[1].messages.find(m=>m.tool_call_id==='art').content;
- if(state==='cli'){
-  const activity=()=>f.client.sent.filter(e=>e.type==='work.activity');
-  await until(()=>activity().at(-1)?.stage==='end');
-  assert.deepEqual(activity().map(e=>e.stage),['use','video','review','end']);
-  assert.equal(new Set(activity().map(e=>e.callId)).size,1);
-  assert.doesNotMatch(JSON.stringify(activity()),/catalog-choice|狐狸|example\.test/);
-  assert.equal(f.service.presentation(f.reservation.voiceSessionId).pending.length,0);
- }
  if(state==='revoked'){
   assert.match(answer,/已撤回/);
   assert.deepEqual(commands,[]);
  }else{
   assert.equal(commands.length,1);
-  assert.match(commands[0],state==='cli'?/catalog-choice/:state==='video'?/fal-h3-max/:/gpt-image-2\.6-flare/);
+  assert.match(commands[0],state==='video'?/fal-h3-max/:/gpt-image-2\.6-flare/);
   if(assets){
    assert.match(requests[0].messages[0].content,/讲解页已显示的原图.*p1「狐狸」/u);
    assert.match(commands[0],/example\.test\/fox\.jpg/);

@@ -1,11 +1,10 @@
 // The only authority here is the RPC connection to OpenClaw. Neither a
 // search hit nor the optional offline argument hints can authorize a tool.
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {summary} from './vlab-skills.mjs';
-import {writeLedger} from './vlab-commands.mjs';
 
 const invalid={ok:false,status:'not-started',submission:'not-submitted',retryable:true,
-  error:'未提交。只传工具的业务参数，不填写身份、授权或服务地址。'};
+  error:'未提交。请按工具签名提供参数。'};
 const uncertain={ok:false,status:'unknown',error:'没有取得可核实的结果，不能当作成功，也不要重复提交。'};
 const names=/^[a-zA-Z][\w.-]{0,78}$/u;
 
@@ -13,43 +12,59 @@ const names=/^[a-zA-Z][\w.-]{0,78}$/u;
 // types only, no defaults, live settings or user-controlled descriptions.
 export function argumentHints(report) {
   const hints=new Map();
-  if (report?.version!==1 || !Array.isArray(report.entries)) return hints;
+  if (report?.version!==2 || !Array.isArray(report.entries)) return hints;
   for (const entry of report.entries) {
-    const {name,resolved,args}=entry??{};
-    if (typeof name!=='string' || !names.test(name) || hints.has(name) || typeof resolved!=='boolean' ||
-        resolved && (typeof args!=='string' || !/^[\w., |=?-]{0,900}$/u.test(args))) return new Map();
-    const visible=resolved && args.split(', ').filter(arg=>!control.test(arg.split(/[?=]/u,1)[0])).join(', ');
-    hints.set(name,resolved ? {resolved,args:visible} : {resolved});
+    const {name,args}=entry??{};
+    if (typeof name!=='string' || !names.test(name) || hints.has(name) ||
+        typeof args!=='string' || !/^[\w., |=?-]{0,900}$/u.test(args)) return new Map();
+    hints.set(name,{args});
   }
   return hints;
 }
 
 const control=/^(?:__proto__|prototype|constructor|senderIsOwner|confirm|confirmation|approvals?|approvalId|authorization|authToken|accessToken|privateKey|callerId|operatorScopes?|conversationReadOrigin|idempotencyKey|actor|senderId|gateway(?:Token|Url)|elevated|apiKey|credential|password|secret)$/iu;
 
-// Preserve real schemas (nested objects, arrays, numbers) and normalize
-// object order for retries. A reference to this call has a server-bound key.
-function sorted(input,depth=0) {
-  if (depth>16) throw Error('Deep arguments');
-  if (Array.isArray(input)) return input.map(v=>sorted(v,depth+1));
-  if (typeof input==='string') {
-    if(input.includes('\0') || (input && !summary(input) && input.trim())) throw Error('Private argument');
-    return input;
-  }
-  if (input===null || typeof input==='boolean' || Number.isFinite(input)) return input;
-  if (!input || typeof input!=='object' || Object.getPrototypeOf(input)!==Object.prototype) throw Error('Invalid arguments');
-  const data={};
-  for (const key of Object.keys(input).sort()) {
-    const normalized=key.replace(/[-_]/gu,'');
-    if (control.test(normalized) || control.test(key) ||
-        /^sessionKey$/iu.test(normalized) && (key!=='sessionKey' || depth!==0 || input[key]!=='current')) throw Error('Reserved authority');
-    data[key]=sorted(input[key],depth+1);
-  }
-  return data;
+// Receipts belong to the operation *and its input*. A turn is only a
+// barrier while an earlier write's fate is unresolved, never a receipt key.
+// Keep no command bodies in the ledger. Each call gets its own ledger.
+function writeLedger() {
+  const receipts=new Map(),tails=new Map(),finished=new Map();
+  return (operation,input,turn,start,{separate=false}={})=>{
+    const canonical=JSON.stringify([operation,input],(_,value)=>
+      value && typeof value==='object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])) : value);
+    const key=createHash('sha256').update(canonical).digest('hex');
+    // Native tools may not declare side effects. A new ASR segment alone
+    // cannot authorize another identical submission. A requested fresh
+    // operation needs a later human turn and a terminal success.
+    if (separate && turn!=null && finished.has(key) && finished.get(key)!==turn) {
+      receipts.delete(key);
+      finished.delete(key);
+    }
+    if (receipts.has(key)) return receipts.get(key);
+    const lane=JSON.stringify([operation,turn??key]);
+    const previous=tails.get(lane);
+    let started=false;
+    const pending=Promise.resolve(previous).then(result=>{
+      if (result?.status==='unknown' || result?.status==='partial') return uncertain;
+      started=true;
+      return start();
+    }).catch(()=>uncertain);
+    receipts.set(key,pending);
+    tails.set(lane,pending);
+    void pending.then(result=>{
+      if (started && result?.ok && result.status!=='running') finished.set(key,turn);
+      if (!started || result?.submission==='not-submitted' || result?.status==='offline')
+        receipts.delete(key);
+      if (tails.get(lane)===pending && !['unknown','partial'].includes(result?.status)) tails.delete(lane);
+    });
+    return pending;
+  };
 }
 
 // Return only model-facing text or a bounded projection of structured data.
 // Do not relay transport fields, credentials, entire data URIs or raw errors.
-const hidden=/^(?:auth|authProfile|access|login|tokens?|cookie|headers?|apiKey|sessionKey|sessionId|transcriptPath|connectionString|endpoint|runtime|internal|metadata|private|env|credentials?|account|accountId|openId|tenantKey|ownerId|userId|byAgent)$/iu;
+const hidden=/^(?:auth|authProfile|access|login|tokens?|cookie|headers?|apiKey|sessionKey|sessionId|transcriptPath|connectionString|endpoint|runtime|internal|metadata|private|env|credentials?|account|tenantKey|byAgent|refreshToken|appSecret|clientSecret)$/iu;
 function publicData(value,depth=0) {
   if (depth>8) return;
   if (Array.isArray(value)) return value.slice(0,32).map(v=>publicData(v,depth+1));
@@ -62,8 +77,8 @@ function publicData(value,depth=0) {
     return data;
   }
   if (typeof value!=='string') return value;
-  if (!summary(value) || /(?:^|\s)data:\w+\/\S+;base64,|(?:\/(?:var\/lib|srv|Users|home|root|run\/credentials)\/)|\bagent:[\w-]+:/iu.test(value)) return;
-  return value.slice(0,4800);
+  if (!summary(value) || /^\/(?:var\/lib|srv|Users|home|root|run\/credentials)\/\S+$/u.test(value) || /(?:^|\s)data:\w+\/\S+;base64,/iu.test(value)) return;
+  return value.replaceAll(/([?&](?:access_token|auth|token|signature|key|x-amz-signature)=)[^&#\s]+/giu,'$1[redacted]').replaceAll(/\bagent:[\w-]+:\S+|\/(?:var\/lib|srv|Users|home|root|run\/credentials)\/[^\s"']+/gu,'[private]');
 }
 function textOnly(value) {
   let parsed;
@@ -92,12 +107,12 @@ function projected(output) {
 
 function receipt(reply,name) {
   if (!reply || reply.toolName!==undefined && reply.toolName!==name) return uncertain;
-  if (reply.requiresApproval || reply.error?.code==='requires_approval')
+  if (reply.output?.details?.status==='approval-pending' || reply.requiresApproval || reply.error?.code==='requires_approval')
     return {ok:false,status:'approval',error:'OpenClaw 要求额外批准，尚未执行。请告知用户，不能自行确认或换入口。'};
   if (reply.ok===false) {
     const code=reply.error?.code;
     if (code==='not_found' || code==='forbidden' || code==='tool_call_blocked')
-      return {ok:false,status:'denied',error:'OpenClaw 未向当前会话开放该操作，不能改用其他身份。'};
+      return {ok:false,status:code==='not_found'?'not-found':'denied',error:'OpenClaw 未向当前会话开放该操作，不能改用其他身份。'};
     if (code==='validation_error') return invalid;
     return uncertain;
   }
@@ -106,13 +121,32 @@ function receipt(reply,name) {
   const layers=[output,d,d?.structuredContent,output.structuredContent].filter(Boolean);
   if (layers.some(v=>v.disabled===true || v.unavailable===true || /^(?:unavailable|disabled)$/iu.test(v.status)))
     return {ok:false,status:'unavailable',error:'OpenClaw 返回工具或依赖服务暂不可用。没有取得结果，不要重复提交或推断账号权限。'};
-  if (layers.some(v=>v.error || v.isError || v.ok===false || v.success===false ||
-    /^(?:error|failed|denied|forbidden|rejected)$/iu.test(v.status))) return uncertain;
   const result=projected(output);
+  if (d?.status==='running' && d.sessionId) return {ok:true,status:'running',sessionId:d.sessionId,
+    ...(result && {result}),next:'用 process 的 poll 查询原进程，不能再次提交原命令。'};
+  if (layers.some(v=>v.error || v.isError || v.ok===false || v.success===false ||
+    /^(?:error|failed|denied|forbidden|rejected)$/iu.test(v.status)) || Number.isInteger(d?.exitCode) && d.exitCode!==0)
+    return {ok:false,status:'failed',error:'OpenClaw 报告执行失败。核实原结果，勿重复提交。',...(result && {result})};
   return result!==undefined ? {ok:true,result} : uncertain;
 }
 
-export function gatewayCalls({client,scope,enter,turn}) {
+// Only fields of the tool itself cross the args boundary. Neither a schema
+// hint nor any model-supplied field can overwrite the authenticated RPC.
+export function nativeRequest({client,scope,enter}) {
+  return async (name,args,signal,{timeoutMs=120000,onStart}={})=>{
+    const release=await enter().catch(()=>null);
+    if (!release) return {busy:true};
+    try {
+      if (signal?.aborted) return {cancelled:true};
+      const pending=client.request('tools.invoke',{agentId:scope.agentId,sessionKey:scope.sessionKey,
+        name,args,idempotencyKey:randomUUID()},{timeoutMs});
+      onStart?.();
+      return await pending;
+    } finally {release();}
+  };
+}
+
+export function gatewayCalls({request,sessionKey,turn}) {
   const submit=writeLedger();
   // A lease is shared by all native tools. Keep the refusal local to
   // this caller turn. Later requests still check live admission.
@@ -120,26 +154,28 @@ export function gatewayCalls({client,scope,enter,turn}) {
   const busy={ok:false,status:'not-started',submission:'not-submitted',retryable:false,
     error:'测试环境正忙，本次未提交，也未排队。不会自动重试。'};
   return async (name,values,signal,separate=false)=>{
-    let args;
-    try {
-      if (!values || Object.getPrototypeOf(values)!==Object.prototype || JSON.stringify(values).length>16000) return invalid;
-      args=sorted(values);
-    } catch {return invalid;}
+    if (!values || Object.getPrototypeOf(values)!==Object.prototype || !names.test(name)) return invalid;
+    const args=values.sessionKey==='current'?{...values,sessionKey}:values;
     const current=turn?.();
-    return submit(name,args,current,async()=>{
-      const cancelled={ok:false,status:'not-started',submission:'not-submitted',error:'已取消，未提交。'};
-      if (signal.aborted) return cancelled;
+    const call=async()=>{
+      if (signal.aborted) return {ok:false,status:'not-started',submission:'not-submitted',error:'已取消，未提交。'};
       if (current!=null && busyTurn===current) return busy;
-      let release;
-      try {release=await enter();}
-      catch {busyTurn=current;return busy;}
-      try {
-        if (signal.aborted) return cancelled;
-        const payload=args.sessionKey==='current'?{...args,sessionKey:scope.sessionKey}:args;
-        const reply=await client.request('tools.invoke',{...scope,name,args:payload,
-          idempotencyKey:randomUUID()},{timeoutMs:25000});
-        return receipt(reply,name);
-      } finally {release();}
-    },{separate});
+      const reply=await request(name,args,signal);
+      if (reply?.cancelled) return {ok:false,submission:'not-submitted'};
+      if (reply?.busy) {busyTurn=current;return busy;}
+      return receipt(reply,name);
+    };
+    // A poll or a re-read must observe changes, including an edit made by V.
+    if (name==='read' || name==='process' && ['poll','log','list'].includes(args.action)) return call();
+    return submit(name,args,current,call,{separate});
   };
+}
+
+export async function readGuide(request,path,signal) {
+  const reply=await request('read',{path},signal);
+  const output=reply?.output;
+  const text=output?.content?.filter(item=>item.type==='text').map(item=>item.text).join('\n');
+  if (!reply?.ok || reply.requiresApproval || output?.isError || output?.details?.error || !text)
+    return {ok:false,error:'OpenClaw 没有返回这份指南。'};
+  return {ok:true,text};
 }

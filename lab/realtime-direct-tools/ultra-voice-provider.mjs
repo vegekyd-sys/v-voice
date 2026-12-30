@@ -114,7 +114,8 @@ const count = text => Array.from(words(text)).length;
 function priorLookup(content,call) {
   try {
     const r=JSON.parse(content);
-    if (r.ok && typeof r.result==='string' && JSON.parse(call.function.arguments).argv?.at(-1)==='--help')
+    const input=JSON.parse(call.function.arguments);
+    if (r.ok && input.tool==='exec' && /(?:^|\s)--help\s*$/u.test(input.args?.command))
       return JSON.stringify({ok:true,help:'已读，按需重查。'});
     if (r.guide || r.matches || r.skillNames) return JSON.stringify({
       ok:r.ok,skill:r.skill,reference:r.reference,next:r.next,

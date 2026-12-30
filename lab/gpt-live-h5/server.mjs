@@ -1904,11 +1904,10 @@ export async function startVoicePhone({connectCandidate,modelStandby} = {}) {
     const token = String(config.gateway.auth.token).replace(/\$\{([^}]+)\}/gu, (_, key) => process.env[key] ?? "");
     const { connectGatewayClient } = await import("../../lib/gateway-client.mjs");
     if (process.env.VOICE_LAB_SESSION && !connectCandidate) throw Error('Missing VLab transport');
-    if (connectCandidate && (!process.env.VOICE_CANDIDATE_RELEASE_FILE || !process.env.VOICE_WORKSPACE_SOCKET))
+    if (connectCandidate && (!process.env.VOICE_CANDIDATE_RELEASE_FILE || !process.env.VOICE_LAB_SESSION))
       throw Error('An isolated Candidate and workspace are required');
     let photos=null;
-    gateway = connectCandidate ? await connectCandidate({port:config.gateway.port,token,
-      findPicture:(...args)=>photos?.find(...args)}) : await connectGatewayClient({url:`ws://127.0.0.1:${config.gateway.port}`,token,
+    gateway = connectCandidate ? await connectCandidate({port:config.gateway.port,token}) : await connectGatewayClient({url:`ws://127.0.0.1:${config.gateway.port}`,token,
       getToken:async()=>{
         const latest=JSON.parse(await readFile(configPath,"utf8"));
         return String(latest.gateway.auth.token).replace(/\$\{([^}]+)\}/gu,(_,key)=>process.env[key]??"");
@@ -2059,7 +2058,8 @@ export async function startVoicePhone({connectCandidate,modelStandby} = {}) {
         python:process.env.VOICE_ULTRA_SEGMENTATION_PYTHON || process.env.VOICE_SPEAKER_PYTHON,
       } : null;
       return {room,recorder,turnEar,
-        ...(process.env.VOICE_CANDIDATE_RELEASE_FILE && process.env.VOICE_WORKSPACE_SOCKET ? {workspaceSocket:process.env.VOICE_WORKSPACE_SOCKET} : {}),
+        ...(connectCandidate && gateway.openLibrary && gateway.openProject ? {nativeWorkspace:true} :
+          process.env.VOICE_CANDIDATE_RELEASE_FILE && process.env.VOICE_WORKSPACE_SOCKET ? {workspaceSocket:process.env.VOICE_WORKSPACE_SOCKET} : {}),
         agentFloor:process.env.VOICE_ULTRA_AGENT_FLOOR==='1',agentYield:process.env.VOICE_ULTRA_AGENT_YIELD!=='0',chat:route.chat,iphoneChat,model:route.model,speak,speech3,...asr,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
     })():null;
     const conversation={traitsFor,floorJudge,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0'};

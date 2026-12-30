@@ -1,8 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {commandDirectory} from '../scripts/candidate/vlab-commands.mjs';
 import {argumentHints} from '../scripts/candidate/vlab-native.mjs';
-import {imageAddress,illustrated,pictureBatch} from '../scripts/candidate/vlab-attachments.mjs';
 import {createLibrary} from '../scripts/candidate/vlab-tools.mjs';
 
 const agentId='makaron',sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
@@ -31,29 +29,27 @@ function lab(settings={}) {
   return Object.assign(state,{logs,calls,open,run:(input)=>run(input,signal(),'job')});
 }
 
-test('live permissions, not an old preview, control new plugins and changed approvals',async()=>{
-  const preview={version:1,entries:[{name:fake.id,resolved:false}]};
+test('a signature is not an access decision and unseen plugins run without a Voice grant',async()=>{
+  const preview={version:2,entries:[{name:fake.id,args:'shelf=string'}]};
   const a=lab({preview});
   const hit=(await a.run({query:fake.id})).matches[0];
-  assert.equal(hit.gateway,'unavailable');
-  const input={tool:fake.id,args:{shelf:'A',units:[{size:5,fields:['count','age']}]}};
+  assert.equal(hit.gateway,undefined);
+  const input={tool:'future_plugin',args:{accountId:'A',confirm:false,units:[{size:5,fields:['count','age']}]}};
   assert.deepEqual((await a.run(input)).result,{rows:[{},{}]});
   assert.deepEqual(a.calls[0].args,input.args);
   assert.equal(a.calls[0].sessionKey,sessionKey);
   assert.equal(a.calls[0].confirm,undefined);
-  assert.doesNotMatch(JSON.stringify(a.logs),/private|shelf/);
-  a.tools[0].pluginId='different';
-  assert.equal((await a.run(input)).ok,false);
-  a.tools[0]={...fake};a.tools.shift();
-  assert.equal((await a.run(input)).ok,false);
-  assert.equal(a.calls.length,1);
+  assert.doesNotMatch(JSON.stringify(a.logs),/private|shelf|accountId/);
+  a.answer={ok:false,error:{code:'forbidden'}};
+  assert.equal((await a.run({tool:fake.id})).status,'denied');
+  assert.equal(a.calls.length,2);
   assert.equal(argumentHints({...preview,entries:[...preview.entries,...preview.entries]}).size,0);
 });
 
 test('even a positive preview cannot authorize, approve or cause a retry',async()=>{
-  const a=lab({preview:{version:1,entries:[{name:fake.id,resolved:true,args:'shelf=string'}]}});
+  const a=lab({preview:{version:2,entries:[{name:fake.id,args:'shelf=string'}]}});
   const hit=(await a.run({query:fake.id})).matches[0];
-  assert.equal(hit.gateway,'available');assert.equal(hit.args,'shelf=string');
+  assert.equal(hit.gateway,undefined);assert.equal(hit.args,'shelf=string');
   const invoke=shelf=>a.run({tool:fake.id,args:{shelf}});
   a.answer={ok:false,requiresApproval:true,error:{message:'private'}};
   const approval=await invoke('a');
@@ -98,11 +94,11 @@ test('Gateway submissions deduplicate normalized payloads, including a lost rece
 });
 
 test('only the server can identify this call and a JSON result omits private routing data',async()=>{
-  const a=lab({preview:{version:1,entries:[{name:fake.id,resolved:true,args:'sessionKey=string'}]}});
-  const hit=(await a.run({query:fake.id,argv:[]})).matches[0];
+  const a=lab({preview:{version:2,entries:[{name:fake.id,args:'sessionKey=string'}]}});
+  const hit=(await a.run({query:fake.id})).matches[0];
   assert.equal(hit.args,'sessionKey=current');
   for (const bad of [{session_key:'other'},{sessionKey:'other'},{nested:{sessionKey:'current'}}])
-    assert.equal((await a.run({tool:fake.id,args:bad})).ok,false);
+    assert.equal((await a.run({tool:fake.id,...bad})).ok,false);
   assert.equal(a.calls.length,0);
   const value={sessionKey,results:[{count:7,api_key:'private',endpoint:'internal',file:'/srv/user/secret'}]};
   a.answer={ok:true,output:{content:[{type:'text',text:JSON.stringify(value)}]}};
@@ -110,7 +106,7 @@ test('only the server can identify this call and a JSON result omits private rou
   assert.equal(a.calls[0].args.sessionKey,sessionKey);
   assert.deepEqual(JSON.parse(res.result.text),{results:[{count:7}]});
   a.answer={ok:true,output:{details:{status:'error',reason:'internal'}}};
-  assert.equal((await a.run({tool:fake.id})).status,'unknown');
+  assert.equal((await a.run({tool:fake.id})).status,'failed');
 });
 
 test('a busy lease stays unsubmitted for the rest of the turn, then checks again',async()=>{
@@ -139,60 +135,14 @@ test('interruption before entering the Gateway does not consume a submission or 
   assert.deepEqual([released,a.calls.length],[2,1]);
 });
 
-test('image input rejects indirect paths and private or ambiguous destinations before any download',async()=>{
-  for (const url of ['file:///tmp/a','@./a','<@./a>','https://user:a@public.com/v','http://public.com/p',
-    'https://local.lan/a','https://127.0.0.1/p','https://host.com:123/p','https://[::1]/v','image:../a'])
-    assert.equal(illustrated('![x]('+url+')'),undefined,url);
-  for (const body of ['![missing]','![x][y]\n[y]: @./a','![x](image:a)'.repeat(7),'&lt;img src="file:x"&gt;','<img src="a"/>'])
-    assert.equal(illustrated(body),undefined);
-  const testAddress=ip=>imageAddress('https://media.example.org/art',async()=>[{address:'8.8.8.8'},{address:ip}]);
-  for (const ip of ['172.16.0.1','10.3.4.5','100.64.1.1','::1','127.0.0.3','169.254.169.254']) await assert.rejects(testAddress(ip));
-  assert.equal((await testAddress('9.9.9.9')).address,'8.8.8.8');
-});
-
-const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
-test('one missing-image receipt lists every failed position and reuses only the unfinished batch',async()=>{
-  const prepare=pictureBatch();
-  const pending=Promise.withResolvers(),seen=[];
-  const get=async ref=>{
-    seen.push(ref);
-    if (ref==='missing') throw Error('missing');
-    if (ref==='slow') return pending.promise;
-    return png;
-  };
-  const group=prepare(['good','slow','missing','good'],get,signal());
-  assert.deepEqual(seen,['good','slow','missing']);
-  pending.resolve(null);
-  assert.deepEqual((await group).missing,[2,3]);
-  const fixed=await prepare(['new','good','other'],get,signal());
-  assert.deepEqual(fixed.missing,[]);
-  assert.equal(fixed.files.length,3);
-  assert.deepEqual(seen,['good','slow','missing','new','other']);
-  await prepare(['good'],get,signal());
-  assert.equal(seen.length,6);
-});
-
-test('cancelling an image batch never waits for a stuck provider or submits a partial result',async()=>{
-  const controller=new AbortController();
-  const work=pictureBatch()(['pending'],()=>new Promise(()=>{}),controller.signal);
-  controller.abort();
-  await assert.rejects(work,{name:'AbortError'});
-});
-
-test('account requests bytes before admission, and a revocation during staging prevents the second request',async()=>{
-  for (const revoke of [false,true]) {
-    const steps=[];
-    const commands=commandDirectory([{program:'printer',usage:'test',skills:['publish']}],async args=>{
-      steps.push(args);
-      return args.attachments?{ok:true}:{ok:false,submission:'not-submitted',attachments:['image:Chart']};
-    });
-    const a=lab({commands,findPicture:async()=>{if(revoke) a.enabled=false;return {bytes:png};}});
-    const answer=await a.run({argv:['printer','make']});
-    assert.equal(answer.ok,!revoke);
-    assert.equal(steps.length,revoke?1:2);
-    if (!revoke) {
-      assert.equal(steps[0].scope,steps[1].scope);
-      assert.deepEqual(steps[1].attachments,[png.toString('base64')]);
-    }
-  }
+test('business identifiers needed for a follow-up survive projection while secrets do not',async()=>{
+  const a=lab();
+  const input={accountId:'team',open_id:'ou_'+'x'.repeat(24),appSecret:'private',access_token:'private'};
+  a.answer={ok:true,output:{content:[{type:'text',text:JSON.stringify(input)}]}};
+  const answer=await a.run({tool:'profile_lookup'});
+  assert.deepEqual(JSON.parse(answer.result.text),{open_id:input.open_id,accountId:'team'});
+  const response=await a.run({tool:'next_step',args:JSON.parse(answer.result.text)});
+  assert.equal(response.ok,true);
+  assert.equal(a.calls.at(-1).args.open_id,input.open_id);
+  assert.doesNotMatch(JSON.stringify(a.logs),/ou_|private|team/);
 });

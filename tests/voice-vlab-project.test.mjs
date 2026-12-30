@@ -127,7 +127,8 @@ async function transport(t,overrides={}) {
     lease:async()=>()=>releases++,
     connect:async options=>{
       assert.equal(options.url,'ws://127.0.0.1:24993');
-      assert.deepEqual(options.scopes,['operator.read','operator.write']);
+      assert.equal(options.scopes,undefined); // use the existing Voice account defaults
+      assert.equal(options.caps,undefined);
       assert.equal(options.subscribeSessions,false);
       onEvent=options.onEvent;
       return {ready:true,request:async(method,params)=>{
@@ -360,4 +361,33 @@ test('a file belongs to a displayed revision, survives redial and never replaces
   await writeFile(path,'changed contents');
   assert.equal((await other.app.execute(open)).shown,false);
   assert.equal((await readdir(dir)).length,2);
+});
+
+test('native X has one executor and reopens a workspace page with an immutable asset and no sandbox',async t=>{
+  const folder=await realpath(await mkdtemp(join(tmpdir(),'vx-')));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  const dir=join(folder,'widgets'),work=join(folder,'work');
+  await Promise.all([mkdir(dir),mkdir(work)]);
+  const pages=sharedProjects({dir,project,assets:join(folder,'assets'),work});
+  const phone=id=>voiceWorkspace(undefined,'/workspace',
+    {request:async()=>({shown:true}),close(){}},pages.openProject(id),Object.assign(async()=>({ok:true}),{native:true}));
+  const w=phone('call1');
+  await w.ready;
+  assert.equal(w.plugin,undefined);
+  assert.equal(w.cancel,undefined);
+  assert.match(w.context(),/projects\/voice-d-test\/work/);
+  await writeFile(join(work,'index.html'),'<button>go</button>');
+  await writeFile(join(work,'music.mp3'),Buffer.from('ID3'.padEnd(100)));
+  await symlink(join(work,'index.html'),join(work,'link.html'));
+  assert.equal((await w.app.execute({action:'open',path:'work/link.html'})).shown,false);
+  const receipt=await w.app.execute({action:'open',title:'Preview',path:project+'/work/index.html',asset:project+'/work/music.mp3'});
+  assert.equal(receipt.shown,true);
+  assert.match(receipt.path,/^projects\/voice-d-test\/widgets\/Preview-/u);
+  assert.match(receipt.asset,/\.mp3$/u);
+  assert.equal((await w.app.execute({action:'open',path:receipt.path,asset:'work/../private'})).shown,false);
+  w.close();
+  const other=phone('call2');
+  await other.ready;
+  assert.equal((await other.app.execute({action:'open',title:'Preview'})).asset,receipt.asset);
+  other.close();
 });

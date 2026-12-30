@@ -7,7 +7,7 @@ import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
 import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,visualImages,SHORT_CALL_EXEC_ROUTE,withShortPrompt,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
 import {SELF_IMAGE,ASSET_POLICY,ASSET_CONTEXT_EMPTY,asksOnlyToFind} from '../gpt-live-h5/board-assets.mjs';
 import {mediaAccountScope} from './media-accounts.mjs';
-import {mediaArgv,cameraEdit,mediaCommandFromArgv} from './media-cli.mjs';
+import {mediaArgv,cameraEdit} from './media-cli.mjs';
 import {scriptOf,withScript} from './media-script.mjs';
 import {createMediaTurnRecovery} from './media-turn-recovery.mjs';
 import {DISCUSSION_NONE,DISCUSSION_NUDGE,OWN_ANSWER_CHARS,THINKING_ACK,THINKING_AGAIN,THINKING_NOTE,THINKING_QUIET,createDiscussionWatch,discussionContext} from './discussion.mjs';
@@ -370,7 +370,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   const liveVideo=id=>modelTraits(id).videoInput==='h264'&&gptLive?.video12===true;
   const liveConfigured=id=>typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function'&&
     (id==='gpt-live-12'?gptLive.enabled12===true:gptLive.enabled11!==false);
-  const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):isGptLive(id)?liveConfigured(id):isUltra(id)?Boolean((!modelTraits(id).workspace || ultra?.workspaceSocket) && ultra?.chat&&ultra?.speak&&(ultra.asrKey||typeof ultra.createAsr==='function')):id==='grok'&&Boolean(apiKeys.grok);
+  const workspaceSource=ultra?.nativeWorkspace || ultra?.workspaceSocket;
+  const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):isGptLive(id)?liveConfigured(id):isUltra(id)?Boolean((!modelTraits(id).workspace || workspaceSource) && ultra?.chat&&ultra?.speak&&(ultra.asrKey||typeof ultra.createAsr==='function')):id==='grok'&&Boolean(apiKeys.grok);
   const models=()=>DIRECT_MODELS.filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(isUltra(m.id)&&ultra?.model?{model:ultra.model}:{}),...((isUltra(m.id)&&apiKeys.seedrealtime)||liveVideo(m.id)?{directVision:true}:{}),...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(isGptLive(m.id)?{model:m.id==='gpt-live-11'?(gptLive?.model??m.model):m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:isGptLive(m.id)?'subscription':'api',
     ...(liveVideo(m.id)&&gptLive.videoApiKey?{billing:'hybrid',videoBilling:'api',audioBilling:'subscription',videoVoice:'selected'}:{}),nativeTransport:'gateway-relay'}));
   const current=s=>Boolean(s)&&!s.closed&&sessions.get(s.id)===s;
@@ -818,10 +819,10 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       sessionBound=true;actorScoped=true;replyTarget=null;callReportFactory=null;inputPolicy='native';
       if(!publicVoice)callGateway={async request(){throw Error('当前通话没有账号工具权限');}};
     }
-    const workspaceSocket=workspaceOwner&&ownerMedia&&surface==='phone'&&modelTraits(model).workspace&&!registeredPhone&&!groupPhone&&!speaker&&!unidentified&&!actorScoped&&!publicVoice&&!nativeRuntimeVersion&&!sessionBound&&!teachLesson&&!lessonGuest?ultra?.workspaceSocket:undefined;
+    const workspace=workspaceOwner&&ownerMedia&&surface==='phone'&&modelTraits(model).workspace&&!registeredPhone&&!groupPhone&&!speaker&&!unidentified&&!actorScoped&&!publicVoice&&!nativeRuntimeVersion&&!sessionBound&&!teachLesson&&!lessonGuest?workspaceSource:undefined;
     // An unavailable or ineligible X dial never degrades to a different model.
-    if (modelTraits(model).workspace && !workspaceSocket) throw Error('这个入口未开放 X');
-    const s={workspaceSocket,improv:surface==='phone'&&!unidentified&&!actorScoped&&!nativeRuntimeVersion?improv:null,mediaScope:ownerMedia?{...mediaAccountScope(sessionKey,nativeChatId),owner:true}:mediaAccountScope(sessionKey,nativeChatId),unidentified,publicVoice,toolIdentity:!unidentified&&actorScoped&&sessionBound?toolIdentity:undefined,callerIdentity:unidentified?undefined:callerIdentity,id:randomUUID(),ticket:randomBytes(32).toString('base64url'),model,providerModel:spec.model,liveVideo:liveVideo(model)&&!unidentified&&surface==='phone',voice:selectedVoice,sessionKey,sessionBound,gateway:callGateway,actorScoped,agentId,closed:false,epoch:0,pending:new Map(),localCleanups:new Set(),seen:new Map(),processes:new Set(),ending:null,assistantText:'',audioSequence:0,presentation:{revision:0,documents:new Map(),pending:new Map()},contentWaiters:new Map(),surface,display:surface!=='speaker',inputSampleRate,speaker:surface==='speaker'?speaker:null};
+    if (modelTraits(model).workspace && !workspace) throw Error('这个入口未开放 X');
+    const s={workspace,improv:surface==='phone'&&!unidentified&&!actorScoped&&!nativeRuntimeVersion?improv:null,mediaScope:ownerMedia?{...mediaAccountScope(sessionKey,nativeChatId),owner:true}:mediaAccountScope(sessionKey,nativeChatId),unidentified,publicVoice,toolIdentity:!unidentified&&actorScoped&&sessionBound?toolIdentity:undefined,callerIdentity:unidentified?undefined:callerIdentity,id:randomUUID(),ticket:randomBytes(32).toString('base64url'),model,providerModel:spec.model,liveVideo:liveVideo(model)&&!unidentified&&surface==='phone',voice:selectedVoice,sessionKey,sessionBound,gateway:callGateway,actorScoped,agentId,closed:false,epoch:0,pending:new Map(),localCleanups:new Set(),seen:new Map(),processes:new Set(),ending:null,assistantText:'',audioSequence:0,presentation:{revision:0,documents:new Map(),pending:new Map()},contentWaiters:new Map(),surface,display:surface!=='speaker',inputSampleRate,speaker:surface==='speaker'?speaker:null};
     Object.assign(s,{responseActive:false,playing:false,userSpeaking:false,lastUserAt:0,lastProgressAt:0,narrationBusyUntil:0,narrations:0,progress:null,toolOwners:new Map(),retiredBridges:new Set(),teachLesson:teachLesson??null,lessonGuest:Boolean(lessonGuest),openClass,transferClass});
     // The call stays in its group. Only the phone invocation is bound to
     // the authenticated owner's private device, never to a shared group RPC.
@@ -884,7 +885,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     s.speakerRouting=Boolean(route);
     s.nativeDuplex=traits.nativeDuplex&&!route;
     audit({type:'call.media',voiceSessionId:s.id,surface:s.surface,nativeDuplex:s.nativeDuplex,
-      ...(ultra?.workspaceSocket&&modelTraits(model).workspace?{workspace:Boolean(workspaceSocket),improvAvailable:Boolean(s.improv)}:{}),
+      ...(workspaceSource&&modelTraits(model).workspace?{workspace:Boolean(workspace),improvAvailable:Boolean(s.improv)}:{}),
       ...(s.agentFloor && {agentFloor:true,localProbe:localSpeechYield==='pause'}),
       playbackPolicy:s.nativeDuplex?nativePlaybackPolicy:'standard',inputSampleRate});
     // App media (docs/terminal-media.md): the service picks the codec per model. Opus and shedding a late
@@ -993,16 +994,14 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const entries=(catalog.groups??[]).flatMap(g=>g.tools??[]),allowedTools=new Set(entries.map(t=>t.id));
     s.actorReader=allowedTools.has('exec')?actorReader:null;
     const mediaIdentity=mediaCli?.sessionAccounts ? s.mediaScope : !s.sessionBound&&!s.actorScoped;
-    // An isolated project can have an owner-only creation runner without
-    // granting Gateway exec/process or putting its key in the terminal.
-    const projectActivity=s.workspaceSocket && s.gateway.openLibrary ? workspaceActivity(event=>emit(s,event)) : undefined;
-    const projectMedia=Boolean(s.workspaceSocket && s.mediaScope?.owner && mediaCli?.sessionAccounts &&
-      s.gateway.labSession===s.sessionKey && s.gateway.authorizeMedia);
+    // The lab canvas submits through the same authenticated Gateway as X.
+    const projectActivity=s.workspace && s.gateway.openLibrary ? workspaceActivity(event=>emit(s,event)) : undefined;
+    const projectMedia=Boolean(s.workspace && s.mediaScope?.owner && mediaCli?.sessionAccounts &&
+      s.gateway.labSession===s.sessionKey && s.gateway.openLibrary);
     s.mediaCliAvailable=Boolean(mediaCli&&mediaIdentity&&!s.unidentified&&!s.speakerRouting&&
-      (projectMedia||(!s.workspaceSocket&&allowedTools.has('exec')&&allowedTools.has('process'))));
+      (projectMedia||(!s.workspace&&allowedTools.has('exec')&&allowedTools.has('process'))));
     const authorizeMedia=async()=>{
       if(projectMedia){
-        await s.gateway.authorizeMedia(s.sessionKey);
         if(!current(s))throw Error('本次任务已取消');
         return;
       }
@@ -1088,10 +1087,10 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         },1250).unref?.();
       });
     };
-    const invoke=async(name,args,callId,signal,fromLibrary=false)=>{
+    const invoke=async(name,args,callId,signal)=>{
       if(signal.aborted||!current(s))throw Error('本次任务已取消');
       const mediaCommand=name==='exec'&&/^\s*makaron(?:\s|$)/u.test(args.command??'');
-      const creation=projectMedia && mediaCommand && (fromLibrary===true || photoJobs.get(callId)?.trace.upper===CREATE_VISUAL_TOOL.name);
+      const creation=projectMedia && mediaCommand && photoJobs.get(callId)?.trace.upper===CREATE_VISUAL_TOOL.name;
       if(!allowedTools.has(name)&&!creation)throw Error('OpenClaw 未开放这个工具');
       if(name==='process'&&s.localExecutions?.has(args.sessionId))return s.localExecutions.poll(args.sessionId,{...args,signal});
       if(mediaCommand&&mediaCli?.sessionAccounts&&!s.mediaCliAvailable)throw Error('当前通话未开放前台创作，请使用已确认的会话入口');
@@ -1191,7 +1190,6 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           const began=Date.now();
           const onStart=({verb,argv})=>{
             started=true;
-            if(fromLibrary)projectActivity?.refine(callId,verb.startsWith('video')?'video':'image');
             const refs=[];
             for(let i=1;i<argv.length;i++){
               if(!['--ref','--image'].includes(argv[i]))continue;
@@ -1211,7 +1209,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           };
           const work=mediaRunner().then(runner=>{
             if(cameraLink&&portrait&&(portrait.epoch!==(s.photoEpoch??0)||(portrait.source.albumId&&!s.videoAlbum.get(portrait.source.albumId))))throw Error(LIVE_FRAME_MISSING);
-            return runner.execute(command,executionSignal,{reuseExisting:statusOnly,requestToken,photoJob:Boolean(portrait),onStart,fromLibrary:fromLibrary===true});
+            return runner.execute(command,executionSignal,{reuseExisting:statusOnly,requestToken,photoJob:Boolean(portrait),onStart});
           });
           if(shelved.id)work.catch(error=>void assets.finish(s.id,shelved.id,{isError:true,why:String(error?.message??error)}));
           const cleanup=work.then(()=>{},()=>{});
@@ -1399,21 +1397,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       return result;
     }
     const visualOptions={videoAspect:Boolean(projectMedia && (mediaCli?.hasCatalog || mediaCli?.prepare))};
-    const projectHandlers=projectMedia && s.mediaCliAvailable ? {
-      scope:s.id,progress:projectActivity?.refine,
-      turn:()=>s.latestUserTurn?.receivedAt,
-      async media(argv,signal,callId) {
-        let command;
-        try {command=(mediaCli.prepare??mediaCommandFromArgv)(argv);}
-        catch (e) {return {ok:false,status:'not-started',submission:'not-submitted',error:e.message.slice(0,250)};}
-        const epoch=s.epoch;
-        const r=await awaitMedia(await invoke('exec',{command},callId,signal,true),signal,epoch);
-        if (r?.isError || !r?.media) return {ok:false,status:r?.status??'unknown',submission:r?.submission,
-          error:r?.accountIssue?.message??(r?.submission==='not-submitted' ?
-            (r?.details?.code==='invalid_arguments'?r.error.slice(0,250):'未提交，未开始执行。'):'没有取得作品，不可重复扣费。')};
-        return {ok:true,media:r.media,presentation:r.presentation};
-      }
-    } : undefined;
+    const projectHandlers={turn:()=>s.latestUserTurn?.receivedAt};
     const onToolCall=async call=>{
       if(!current(s))return;
       // The call's goal (a lesson): its own tools. One that ends it puts the call back as it was.
@@ -1973,7 +1957,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         const presentation=presentBackendResult(result);
         // An interactive publication already has a display receipt. Don't
         // replace it with a Markdown card, or tell Ultra it wasn't shown.
-        const page=s.workspaceSocket ? s.gateway.projectReceipt?.({voiceSessionId:s.id,callId:call.callId,runId:result?.runId}) : undefined;
+        const page=s.workspace ? s.gateway.projectReceipt?.({voiceSessionId:s.id,callId:call.callId,runId:result?.runId}) : undefined;
         const displayFullResult=Boolean(presentation)&&(Boolean(page)||s.publicVoice||presentation.long||presentation.media);
         const requester=audienceOf(audienceKeys.get(ownerBridge));
         const target=resultBridge(s,ownerBridge,requester),moved=!target;
@@ -2047,7 +2031,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const routeOutput=(kind,value,deliver)=>{if(!current(s))return;if(!s.speakerRouting||!speakerRouting?.dispatch?.(s.id,kind,value,deliver))deliver();};
     const hostCallControl=!s.unidentified&&Boolean(speakerRouting?.controlsEnding?.(s.id));
     const nativeShortcuts=new Set(['read','exec','process','memory_search','web_search','web_fetch']);
-    const tools=sessionTools(s).filter(t=>!s.workspaceSocket||!['read','exec','process'].includes(t.name)).filter(tool=>!s.lessonGuest||LESSON_GUEST_TOOLS.has(tool.name)).filter(tool=>tool.name===LESSON_TOOL.name||tool.name===PLAY_LESSON_TOOL.name?true:s.publicVoice?PUBLIC_CALL_TOOLS.has(tool.name)&&(!PUBLIC_SEARCH_TOOLS.has(tool.name)||allowedTools.has(tool.name)):s.unidentified?['show_content','end_call'].includes(tool.name):!s.actorScoped||!nativeShortcuts.has(tool.name)||allowedTools.has(tool.name));
+    const tools=sessionTools(s).filter(t=>!s.workspace||!['read','exec','process'].includes(t.name)).filter(tool=>!s.lessonGuest||LESSON_GUEST_TOOLS.has(tool.name)).filter(tool=>tool.name===LESSON_TOOL.name||tool.name===PLAY_LESSON_TOOL.name?true:s.publicVoice?PUBLIC_CALL_TOOLS.has(tool.name)&&(!PUBLIC_SEARCH_TOOLS.has(tool.name)||allowedTools.has(tool.name)):s.unidentified?['show_content','end_call'].includes(tool.name):!s.actorScoped||!nativeShortcuts.has(tool.name)||allowedTools.has(tool.name));
     if(s.gateway.projectStatus){
       const control=tools.findIndex(t=>t.name==='openclaw_agent_control');
       if(control>=0){
@@ -2070,12 +2054,12 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     // Parallel mode: explaining is V's own job; the hand-off tool says so itself.
     if(ownWords(s)){
       const handOff=tools.findIndex(tool=>tool.name==='delegate_to_v');
-      if (s.workspaceSocket) {
+      if (s.workspace) {
         const display=tools.findIndex(t=>t.name==='show_content');
         if(display>=0) tools[display]={...tools[display],description:'仅展示静态 Markdown 报告，不能执行程序。互动页面用 show_app。'};
       }
-      if(handOff>=0&&s.workspaceSocket&&s.gateway.openProject)tools[handOff]={...tools[handOff],description:'把工作交给后台 V。可独立新建或修改共享项目中的文件、技能、程序和互动讲解，挂断后继续。讲解完成后会自动存版并尝试在当前电话打开，无需再用 show_app 制作。后台没有项目外的账号或网络权限。'};
-      else if(handOff>=0&&s.workspaceSocket)tools[handOff]={...tools[handOff],description:'把需要外部系统、真实账号写入、跨服务长任务或用户指定的委托交后台 V。工作区编程、测试和创建技能用本地工具自行完成。'};
+      if(handOff>=0&&s.workspace&&s.gateway.openProject)tools[handOff]={...tools[handOff],description:'仅当用户明确指定后台 V 或要求挂断后继续时委托。平时直接使用 openclaw。'};
+      else if(handOff>=0&&s.workspace)tools[handOff]={...tools[handOff],description:'把需要外部系统、真实账号写入、跨服务长任务或用户指定的委托交后台 V。工作区编程、测试和创建技能用本地工具自行完成。'};
       else if(handOff>=0)tools[handOff]={...tools[handOff],description:'不要用本工具来讲解、解释、介绍、比较或回答知识性问题（包括讲给小朋友听）：那些你自己直接讲，屏幕会自动配图。本工具只用于真正要办的事。'+tools[handOff].description};
     }
     const searchAck=traitsOf(s).hostToolSpeech&&searchAcknowledgment==='model';
@@ -2101,7 +2085,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     // The call's current picture, for the tools this call already has (live-frame.mjs): creation runs on the call's own media runner.
     s.frameUse=liveFrameUse({traits:traitsOf(s),unidentified:s.unidentified,publicVoice:s.publicVoice,lend:Boolean(frameLender),visualTool:s.visualTool,delegate:voiceTools.some(tool=>tool.name==='delegate_to_v')});
     if(s.frameUse)for(const [i,tool] of voiceTools.entries())voiceTools[i]=tool.name===CREATE_VISUAL_TOOL.name?(s.frameUse.create?withLiveFrameImages(tool):tool):s.frameUse.delegate?withCameraFrame(tool):tool;
-    const directOptions={workspace:Boolean(s.workspaceSocket),sharedProject:Boolean(s.workspaceSocket && s.gateway.openProject),liveCadence:traitsOf(s).liveCadence,surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool};
+    const directOptions={workspace:Boolean(s.workspace),sharedProject:Boolean(s.workspace && s.gateway.openProject),liveCadence:traitsOf(s).liveCadence,surface:s.surface,hostCallControl,toolStartNotice:searchAck?'model':'off',nativeDuplex:s.nativeDuplex,speakerRouted:s.speakerRouting,sessionBound:s.sessionBound,unidentified:s.unidentified,callerIdentity:s.callerIdentity,actorLocalRead:Boolean(s.actorReader),mediaCliAvailable:s.mediaCliAvailable,visualTool:s.visualTool};
     const baseInstructions=s.publicVoice?PUBLIC_VOICE_INSTRUCTIONS+'\n'+PUBLIC_PRESENTATION_INSTRUCTIONS+'\n'+V_FRONTEND_PERSONA+'\n'+V_ONE_VOICE_POLICY+'\n'+toolChoicePolicy({publicVoice:true})+'\n'+CALL_ENDING:(!s.unidentified?terminalInstructions(s.terminalContext()):'')+(!s.unidentified&&s.terminalContext().terminal.kind==='robot'?ROBOT_PRESENTATION_INSTRUCTIONS:'')+directInstructions(entries,context,s.model,directOptions)+(s.iphone&&traitsOf(s).phoneTurn?'\n'+IPHONE_ROUTING:'');
     // A model spoken to through SeedDuplex's adapter with a profile of its own (trait transport; SeedDuplex itself names
     // none): its model and key.
@@ -2288,14 +2272,14 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       const voiceOptions={...ultra,agentFloor:s.agentFloor,room,resume:s.resume,
         chat:s.iphone?.ultraStandard&&ultra.iphoneChat?ultra.iphoneChat:ultra.chat,
         speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe};
-      if (s.workspaceSocket) {
+      if (s.workspace) {
         s.appDisplay=workspaceDisplay(event=>{
           if (!current(s) || s.client?.readyState!==1) throw Error('No live screen');
           // Same call envelope as relay-audio requires, but keep source
           // out of emit()'s transcript/session event observers.
           s.client.send(JSON.stringify({...event,voiceSessionId:s.id}));
         });
-        voiceOptions.workspace=voiceWorkspace(s.workspaceSocket,'/workspace',s.appDisplay,s.gateway.openProject?.(s.id),
+        voiceOptions.workspace=voiceWorkspace(ultra.workspaceSocket,'/workspace',s.appDisplay,s.gateway.openProject?.(s.id),
           s.gateway.openLibrary?.(s.sessionKey,info=>audit({type:'tool.library',voiceSessionId:s.id,...info}),projectHandlers),projectActivity);
         s.focusDocument=voiceOptions.workspace.focusDocument;
       }

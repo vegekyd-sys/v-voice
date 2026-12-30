@@ -715,8 +715,7 @@ test('two distinct unsubmitted validation receipts allow correction while failur
     let calls=0;
     box.library=async()=>++calls===3?{ok:true,result:'ok'}:{ok:false,retryable:true,
       submission:submitted?'unknown':'not-submitted',error:'option '+calls};
-    box.library.commands=true;
-    const attempt=n=>tool('action'+n,'openclaw',{argv:['print','layout',String(n)]});
+    const attempt=n=>tool('action'+n,'openclaw',{tool:'exec',args:{command:'print layout '+n}});
     const h=await phone(t,box,[attempt(1),attempt(2),...submitted?[]:[attempt(3)],reply('收到了。')]);
     h.say('排个版。');
     await wait(()=>h.spoken.length && !h.workspace.busy);
@@ -725,9 +724,9 @@ test('two distinct unsubmitted validation receipts allow correction while failur
   }
 });
 
-test('a returned project binary is a search hit even without a tool or guide named after it',async t=>{
+test('a search hit gives the model a chance to run the next step after a guide miss',async t=>{
   const box=await sandbox(t);
-  box.library=async input=>input.query ? {ok:true,matches:[],bash:{programs:['printer']}} : {ok:false};
+  box.library=async input=>input.query ? {ok:true,matches:[{tool:'printer'}]} : {ok:false};
   const h=await phone(t,box,[tool('a','openclaw',{query:'printer'}),tool('b','openclaw',{skill:'printer'}),
     reply('有命令。')]);
   h.say('查一下这个程序和使用说明。');
@@ -736,18 +735,17 @@ test('a returned project binary is a search hit even without a tool or guide nam
   assert(h.requests[2].tools.some(t=>t.function.name==='openclaw'));
 });
 
-test('a new question does not revoke a committed device action or orphan its next step',async t=>{
+test('a new question does not revoke a committed OpenClaw action or orphan its next step',async t=>{
   const box=await sandbox(t),waiter=Promise.withResolvers(),started=Promise.withResolvers(),seen=[];
   box.library=async (input,signal)=>{
     seen.push(input);
-    if (!input.argv) return {ok:true,skill:'manual',guide:'Read result'};
+    if (!input.tool) return {ok:true,skill:'manual',guide:'Read result'};
     started.resolve();
     const response=await waiter.promise;
     assert(!signal.aborted);
     return response;
   };
-  box.library.commands=true;
-  const h=await phone(t,box,[tool('device','openclaw',{argv:['new-service','submit']}),
+  const h=await phone(t,box,[tool('device','openclaw',{tool:'exec',args:{command:'new-service submit'}}),
     reply('四。'),tool('lookup','openclaw',{skill:'finish'}),reply('文档已经核实了。')]);
   h.say('把那份资料做好。');
   await Promise.race([started.promise,delay(1200,undefined,{ref:false})]);
@@ -758,7 +756,7 @@ test('a new question does not revoke a committed device action or orphan its nex
   assert.equal(JSON.parse(running[0].content).status,'running');
   waiter.resolve({ok:true,proof:{text:true,pictures:1},result:'verified'});
   await wait(()=>h.spoken.length===2 && !h.workspace.busy);
-  assert.deepEqual(seen,[{argv:['new-service','submit']},{skill:'finish'}]);
+  assert.deepEqual(seen,[{tool:'exec',args:{command:'new-service submit'}},{skill:'finish'}]);
   assert.equal(h.requests[2].messages.filter(m=>m.tool_call_id==='device').length,1);
   assert.equal(JSON.parse(h.requests[2].messages.find(m=>m.tool_call_id==='device').content).result,'verified');
   assert.match(h.requests[2].messages.at(-1).content,/接着做未完部分/);
@@ -769,14 +767,13 @@ test('a malformed terminal after a verified operation never asks the caller to r
   const box=await sandbox(t),seen=[];
   box.library=async input=>{
     seen.push(input);
-    return input.argv ? {ok:true,result:'saved',proof:{text:true,pictures:1}} : {ok:false};
+    return input.tool ? {ok:true,result:'saved',proof:{text:true,pictures:1}} : {ok:false};
   };
-  box.library.commands=true;
-  const h=await phone(t,box,[tool('saved','openclaw',{argv:['printer','make']}),
+  const h=await phone(t,box,[tool('saved','openclaw',{tool:'exec',args:{command:'printer make'}}),
     tool('a','openclaw',{query:'more'}),tool('b','openclaw',{query:'again'}),
-    tool('bad','openclaw',{argv:['printer','make']})]);
+    tool('bad','openclaw',{tool:'exec',args:{command:'printer make'}})]);
   h.say('请把内容整理好。');
   await wait(()=>h.spoken.length===1&&!h.workspace.busy);
-  assert.equal(seen.filter(x=>x.argv).length,1);
+  assert.equal(seen.filter(x=>x.tool).length,1);
   assert.match(h.spoken[0],/核对过了/);
 });

@@ -49,10 +49,11 @@ class UltraAdapter extends OpenAIBaseChatCompletionsTextAdapter {
         // send file names, code or partial tool arguments to the phone.
         if (preparing) for (const {index, function: fn} of calls) {
           const name = names.get(index)?.name;
-          if (!fn?.arguments || (name !== 'show_app' && name !== 'write_file' && name !== 'edit_file')) continue;
+          if (!fn?.arguments || (name !== 'show_app' && name !== 'openclaw' && name !== 'write_file' && name !== 'edit_file')) continue;
           const prefix = ((prefixes.get(index) || '') + fn.arguments).slice(0,1024);
           const writing = name === 'show_app' ? /"html"\s*:\s*"/u.test(prefix) :
-            /"path"\s*:\s*"(?:\.\/|\/workspace\/)?widgets\/[^"/\\]+\.html?"/iu.test(prefix);
+            (name!=='openclaw' || /"tool"\s*:\s*"(?:write|edit)"/u.test(prefix)) &&
+            /"path"\s*:\s*"(?:\.\/|\/workspace\/|projects\/[\w-]+\/)?(?:widgets|work)\/[^"/\\]+\.html?"/iu.test(prefix);
           if (writing) { preparing(); preparing = null; break; }
           prefixes.set(index,prefix);
         }
@@ -79,7 +80,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
   const tools = definitions.map(({name,description='',parameters}) =>
     toolDefinition({name,description,inputSchema:parameters ?? {type:'object', properties:{}}})
       .server((args, {toolCallId}) => invoke({name,args,callId:toolCallId})));
-  tools.push(workspace.cancel);
+  if (workspace.cancel) tools.push(workspace.cancel);
   if (workspace.openclaw) tools.push(workspace.openclaw);
   if (workspace.app) tools.push(workspace.app);
   const createAdapter = () => {
@@ -211,7 +212,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
                 corrections.add(reason);
                 progress=true;
               } else failed=true;
-            } else if (result.matches?.length!==0 || result.bash?.programs?.length || result.commands?.programs?.length) {
+            } else if (result.matches?.length!==0) {
               const key=JSON.stringify(result);
               if (seenLookups.has(key)) failed=true;
               else progress=true;
@@ -248,7 +249,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
           const hooks={name:'phone'};
           for (const key of Object.keys(voice)) hooks[key]=(...args)=>slot.voice[key](...args);
           const harness=defineHarness({name:'voice',adapter,tools,agentLoopStrategy:maxIterations(STEPS),
-            middleware:[hooks],plugins:()=>[workspace.plugin()]});
+            middleware:[hooks],plugins:()=>workspace.plugin?[workspace.plugin()]:[]});
           slot.session=await host.open(harness,{threadId:'voice'});
         }
         stop.throwIfAborted();

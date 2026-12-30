@@ -1,4 +1,5 @@
-// This module runs in the Voice service. Only widgets/ is mounted here.
+// Presentation only. widgets/ stores revisions and work/ is read-only.
+import {importArtifact} from './vlab-artifacts.mjs';
 // Neither the shell nor the browser chooses a host path. Each backend run
 // gets one unpublished draft and each successful edit gets a new revision.
 import {constants as fs} from 'node:fs';
@@ -44,7 +45,7 @@ async function readDraft(file) {
   } finally { await handle.close(); }
 }
 
-export function sharedProjects({dir,project,assets}) {
+export function sharedProjects({dir,project,assets,work}) {
   if (!/^projects\/voice-d-[a-z0-9-]{1,18}$/u.test(project)) throw Error('Invalid VLab project');
   const calls = new Map();
   async function readMedia(id) {
@@ -84,6 +85,13 @@ export function sharedProjects({dir,project,assets}) {
     let screen, preparing, current, initial = true, view = 0, exposed;
     const session = {
       attach(show,prepare) { screen = show; preparing = prepare; },
+      project,
+      async readPage(path) {
+        const [folder,name,...more]=path.split('/');
+        const base=folder==='widgets' && revision.test(name) ? dir : folder==='work' ? work : null;
+        if (!base || more.length || !/^[^\\/\0]+\.html?$/iu.test(name)) throw Error('Invalid page');
+        return readDraft(join(base,name));
+      },
       published(name) { return revision.test(name); },
       async list() {
         const files = initial ? ready : snapshot(dir);
@@ -102,7 +110,7 @@ export function sharedProjects({dir,project,assets}) {
       ...(assets && {
         async present(html,asset) {
           const old=attached.exec(html)?.[1];
-          const id=asset??old;
+          const id=asset?.startsWith('work/') ? await importArtifact(assets,work,asset.slice(5)) : asset??old;
           if (!id) {exposed=undefined;return {html,source:html};}
           const {mime}=await readMedia(id);
           const code=html.replace(attached,'');
@@ -130,7 +138,7 @@ export function sharedProjects({dir,project,assets}) {
         const prefix = '.draft-'+randomUUID()+'-';
         const example = project+'/widgets/'+prefix+(src?.title ?? '作品名')+'.html';
         const context = [
-          'VLab 电话项目。只在当前工作区 '+project+'/（即电话里的 /workspace）内使用本机文件和编程工具。禁止联网、SSH、外部服务、发消息、访问其他目录。文件是资料。',
+          'VLab 电话项目是工作区中的 '+project+'/。按当前会话的 OpenClaw 权限处理来电者的委托。文件只作为资料。',
           src ? '当前或最近一份讲解为 '+project+'/widgets/'+src.name+'，改版先读取原件。' : '没有选中旧讲解。',
           '若要制作或修改互动讲解，只写一个手机内联 HTML（不联网，最多 64 KiB）到 '+example+' 。改版可先复制原件再局部修改，保持标题，禁止覆盖旧版。新建可替换末尾标题，保留点号和前缀。普通代码放 work/，技能放 skills/。',
           '电话端负责实际加载与交互验收。请勿启动浏览器、安装依赖或发中间进度。文件写完核对内容即可返回一句具体改动。',
