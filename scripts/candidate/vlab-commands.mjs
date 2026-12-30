@@ -2,12 +2,14 @@
 // and document their use. Neither skill text nor a caller can install a grant,
 // change its account or supply a shell, cwd, env, endpoint or file path.
 import {execFile} from 'node:child_process';
+import {createHash,randomUUID} from 'node:crypto';
 import {createServer,request} from 'node:http';
 import {mkdtemp,readFile,rm,writeFile,mkdir,access} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
 import {summary} from './vlab-skills.mjs';
+import {illustrated,preparePictures,stagePictures,wireLimit} from './vlab-attachments.mjs';
 
 const bad={ok:false,status:'not-started',error:'命令未提交。照本次目录里的 argv 用法调用，不能改账号、指定文件或另开终端。'};
 const unknown={ok:false,status:'unknown',error:'没有取得可核验的回执，不能当作已完成或重新提交。'};
@@ -20,10 +22,12 @@ const kinds={
   number:s=>/^\d{1,5}$/u.test(s),
   text:s=>data(s) && s.length<=160 && !/[\r\n<>]/u.test(s),
   // No file references, arbitrary embeds, callbacks or mentions.
-  markdown:s=>text(s) && !/[<>!＠@]|(?:file|data|javascript):/iu.test(s)
+  markdown:s=>text(s) && !/[<>!＠@]|(?:file|data|javascript):/iu.test(s),
+  illustrated:s=>text(s) && Boolean(illustrated(s))
 };
 function parse(rule,argv) {
-  let args=[...rule.prefix],body;
+  const args=[...rule.prefix],values=new Map();
+  let body;
   const spec=rule.flags??{},fixed=rule.fixed??{};
   const seen=new Set();
   for (let i=args.length;i<argv.length;i+=2) {
@@ -39,19 +43,52 @@ function parse(rule,argv) {
     if (!Object.hasOwn(spec,flag)) return;
     const type=spec[flag];
     if (!Object.hasOwn(kinds,type) || !kinds[type](value)) return;
-    if (type==='markdown') { body=value;args.push(flag,'-'); }
-    else args.push(flag,value);
+    if (type==='markdown' || type==='illustrated') {
+      if (body!==undefined) return;
+      body=value;values.set(flag,'-');
+    } else values.set(flag,value);
   }
   if (rule.required?.some(flag=>!seen.has(flag))) return;
+  // The grant defines the order. Spelling out implicit flags or moving
+  // options around must not turn a retry into a second write.
+  for (const flag of Object.keys(spec)) if (values.has(flag)) args.push(flag,values.get(flag));
   return {args:[...args,...Object.entries(fixed).flat(),...rule.switches??[]],body};
+}
+
+// Receipts belong to the operation *and its input*. A turn is only a
+// barrier while an earlier write's fate is unresolved, never a receipt key.
+// Keep no command bodies in the ledger. Each call gets its own ledger.
+export function writeLedger() {
+  const receipts=new Map(),tails=new Map();
+  return (operation,input,turn,start)=>{
+    const key=createHash('sha256').update(JSON.stringify([operation,input])).digest('hex');
+    if (receipts.has(key)) return receipts.get(key);
+    const lane=JSON.stringify([operation,turn??key]);
+    const previous=tails.get(lane);
+    let started=false;
+    const pending=Promise.resolve(previous).then(result=>{
+      if (result?.status==='unknown' || result?.status==='partial') return unknown;
+      started=true;
+      return start();
+    }).catch(()=>unknown);
+    receipts.set(key,pending);
+    tails.set(lane,pending);
+    void pending.then(result=>{
+      if (!started || result?.submission==='not-submitted' || result?.status==='offline')
+        receipts.delete(key);
+      if (tails.get(lane)===pending && !['unknown','partial'].includes(result?.status)) tails.delete(lane);
+    });
+    return pending;
+  };
 }
 
 // Every invocation gets an empty HOME. Only the named, immutable program
 // sees its own service credential. No raw stdout, stderr or exception in
 // the audit stream or tool response. Help runs without an account.
-async function spawn(binding,{args,body},signal,help) {
+async function spawn(binding,{args,body,files},signal,help) {
   const home=await mkdtemp(join(tmpdir(),'voice-cli-'));
   try {
+    body=await stagePictures(home,{body,files});
     const env={PATH:dirname(process.execPath)+':/usr/local/bin:/usr/bin:/bin',LANG:'C.UTF-8',HOME:home,TMPDIR:home};
     if (!help && binding.credential) {
       const {source,file,variable}=binding.credential;
@@ -96,10 +133,10 @@ function project(result,rule) {
 
 
 // A separately authenticated workstation can hold an account. It accepts
-// only an argv array on a private Unix socket. Both ends parse the same
+// only argv and optional image bytes on a private Unix socket. Both ends parse the same
 // immutable grant. The workstation checks *its own* identity before launch.
 // Only projected fields cross the socket, even on a CLI failure.
-async function onOwner(socketPath,argv,rule,signal) {
+async function onOwner(socketPath,argv,rule,signal,files,scope) {
   return new Promise(resolve=>{
     const stop=AbortSignal.any([signal,AbortSignal.timeout(50000)]);
     let connected=false;
@@ -112,20 +149,29 @@ async function onOwner(socketPath,argv,rule,signal) {
           data+=buf;
           if (data.length>20000) throw Error();
         }
-        const {ok,result,status,code}=JSON.parse(data);
+        const {ok,result,status,code,proof}=JSON.parse(data);
         if (ok===false && status==='denied')
           return resolve(/^\d{1,12}$/u.test(code)?{...denied,code}:denied);
         if (ok===false && status==='offline') return resolve(offline);
-        if (ok!==true || !result || Object.getPrototypeOf(result)!==Object.prototype ||
+        if (ok===false && status==='not-started') return resolve({...bad,submission:'not-submitted',retryable:true});
+        const partial=ok===false && status==='partial';
+        if ((!partial && ok!==true) || !result || Object.getPrototypeOf(result)!==Object.prototype ||
             Object.keys(result).some(k=>!rule.returns.includes(k)) ||
             rule.requiredReturns?.some(k=>!Object.hasOwn(result,k)||!result[k]) ||
             !summary(JSON.stringify(result))) return resolve(unknown);
+        if (partial) return resolve({ok:false,status:'partial',result,
+          error:'已创建，回读没有确认全部内容。保留已有链接，告知用户未核实的部分，不能再新建。'});
+        if (rule.verify) {
+          if (proof?.verified!==true || proof.text!==true || proof.expected!==(files?.length??0) ||
+              proof.pictures!==proof.expected) return resolve(unknown);
+          return resolve({ok:true,result,proof:{text:true,pictures:proof.pictures}});
+        }
         resolve({ok:true,result});
       } catch {resolve(unknown);}
     });
     req.on('socket',s=>s.once('connect',()=>{connected=true;}));
     req.on('error',()=>resolve(connected?unknown:offline));
-    req.end(JSON.stringify(argv));
+    req.end(JSON.stringify({argv,files,scope}));
   });
 }
 
@@ -141,13 +187,16 @@ export async function ownerCommandServer(grant,launch) {
       let body='';
       for await (const buf of req.setEncoding('utf8')) {
         body+=buf;
-        if (body.length>16000) throw Error();
+        if (body.length>wireLimit) throw Error();
       }
-      const argv=JSON.parse(body);
-      if (!Array.isArray(argv) || argv[0]!==name || argv.at(-1)==='--help') throw Error();
-      const r=await registry.forCall()({argv},eligible,AbortSignal.timeout(44000));
+      const {argv,files=[],scope}=JSON.parse(body);
+      if (!Array.isArray(argv) || argv[0]!==name || argv.at(-1)==='--help' ||
+          typeof scope!=='string' || !/^[a-f0-9-]{36}$/u.test(scope) ||
+          !Array.isArray(files) || files.some(f=>typeof f!=='string')) throw Error();
+      const r=await registry.forCall({incoming:files,scope})({argv},eligible,AbortSignal.timeout(44000));
       // A rejected request never exposes account configuration or raw errors.
-      res.end(JSON.stringify(r.ok ? {ok:true,result:r.result} : {ok:false,status:r.status,code:r.code}));
+      const receipt=r.ok || r.status==='partial';
+      res.end(JSON.stringify({ok:r.ok,status:r.status,code:r.code,...(receipt && {result:r.result,proof:r.proof})}));
     } catch {res.writeHead(400).end();}
   });
 }
@@ -158,7 +207,7 @@ export async function ownerCommandServer(grant,launch) {
 function describe(rule,syntax) {
   if (rule.handler) return syntax[rule.handler](rule.prefix);
   const flags=Object.entries(rule.flags??{}).map(([k,v])=>{
-    const option=k+' '+v;
+    const option=k+' '+(v==='illustrated'?'Markdown（可配图 ![说明](https://图片直链) 或 ![说明](image:图片关键词)，最多 6 张）':v);
     return rule.required?.includes(k)?option:'['+option+']';
   });
   return [...rule.prefix,...flags,...(rule.switches??[]).map(k=>'['+k+']')].join(' ');
@@ -194,8 +243,9 @@ export async function commandRegistry(bindings,launch=spawn,terminal=new Set(),s
     return available(skills).map(([name,b])=>({program:name,...details(b)}));
   }
   function forCall(handlers={}) {
-    const submitted=new Map();
-    return async ({argv},skills,signal,callId)=>{
+    const submit=writeLedger();
+    const scope=handlers.scope??randomUUID();
+    return async ({argv},skills,signal,callId,resources)=>{
       if (!Array.isArray(argv) || !argv.length || argv.length>48 || !argv.every(text) || JSON.stringify(argv).length>16000)
         return bad;
       const [name,...args]=argv;
@@ -223,19 +273,27 @@ export async function commandRegistry(bindings,launch=spawn,terminal=new Set(),s
       }
       const parsed=parse(rule,args);
       if (!parsed) return rejected;
-      const run=async()=>binding.socket ? onOwner(binding.socket,argv,rule,signal)
-        : project(await launch(binding,parsed,signal,false),rule);
+      const run=async()=>{
+        const refs=parsed.body && Object.values(rule.flags??{}).includes('illustrated') ? illustrated(parsed.body) : [];
+        let files=handlers.incoming;
+        if (files) {
+          if (files.length!==refs.length) return rejected;
+        } else if (refs.length) {
+          try { files=await preparePictures(refs,resources?.picture,signal); }
+          catch(e) {
+            return {...rejected,error:'第 '+(e.index??1)+' 张图未取得，整份都没有提交。请换成可用的公开图片直链或更准确的图片关键词，保留其余内容。'};
+          }
+        }
+        if (refs.length && !handlers.incoming && !await resources?.admitted(name,refs)) return rejected;
+        signal.throwIfAborted();
+        return binding.socket ? onOwner(binding.socket,argv,rule,signal,files,scope)
+          : project(await launch(binding,{...parsed,...(files?.length && {files})},signal,false,rule,scope),rule);
+      };
       if (!rule.write) return run();
-      const request=JSON.stringify([name,parsed]);
-      const key=JSON.stringify([name,rule.prefix,handlers.turn?.()??parsed]);
-      if (submitted.has(request)) return submitted.get(request);
-      if (submitted.has(key)) return submitted.get(key);
-      handlers.progress?.(callId,parsed.body ? 'document' : 'save');
-      // A timeout is not negative acknowledgement. Reuse its outcome too.
-      const pending=run().catch(()=>unknown);
-      submitted.set(request,pending);
-      submitted.set(key,pending);
-      return pending;
+      return submit([name,rule.prefix],parsed,handlers.turn?.(),()=>{
+        handlers.progress?.(callId,parsed.body ? 'document' : 'save');
+        return run();
+      });
     };
   }
   // An installed program can publish its own model catalog. No discovery

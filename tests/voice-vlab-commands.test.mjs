@@ -107,6 +107,42 @@ test('a lost write receipt cannot count as success or spend another write on the
   assert.equal(count,2);
 });
 
+test('one turn can write distinct bodies, never reusing the receipt of a different payload',async t=>{
+  const bodies=[];
+  const a=library(await commandRegistry([await install(t)],async(_,p)=>{
+    bodies.push(p.body);
+    return {ok:true,raw:{identity:'lab',data:{title:'receipt '+bodies.length}}};
+  }));
+  a.turn=12;
+  const other=call([...argv.slice(0,-1),'Complete version']);
+  const retry=call([...argv.slice(0,2),'--as','lab',...argv.slice(4),...argv.slice(2,4)]);
+  const receipts=await Promise.all([call(argv),other,retry,other].map(a.ask));
+  assert.deepEqual(receipts.map(r=>r.result['data.title']),['receipt 1','receipt 2','receipt 1','receipt 2']);
+  assert.deepEqual(bodies,[argv.at(-1),'Complete version']);
+  a.turn++;
+  assert.deepEqual(await a.ask(other),receipts[1]);
+  assert.equal(bodies.length,2);
+  assert.equal((await a.open()(other,signal(),'fresh')).result['data.title'],'receipt 3');
+});
+
+test('only a known non-submission is retryable, even when a queued write loses its receipt',async t=>{
+  let calls=0;
+  const a=library(await commandRegistry([await install(t)],async()=>{
+    if (++calls===1) return {ok:false,status:'not-started',submission:'not-submitted'};
+    if (calls===2) return {ok:true,raw:{identity:'lab',data:{title:'first'}}};
+    throw Error('timed out');
+  }));
+  a.turn=1;
+  assert.equal((await a.ask(call(argv))).ok,false);
+  const other=call([...argv.slice(0,-1),'Second']);
+  const [first,lost]=await Promise.all([a.ask(call(argv)),a.ask(other)]);
+  assert.equal(first.result['data.title'],'first');
+  assert.equal(lost.status,'unknown');
+  a.turn++;
+  assert.equal((await a.ask(other)).status,'unknown');
+  assert.equal(calls,3);
+});
+
 test('search and fetch use the registered OpenClaw provider with a busy lab, and lose access on live denial',async()=>{
   let allowed=true,calls=0;
   const provider={id:'example',createTool:()=>({execute:async ({query})=>{

@@ -43,7 +43,7 @@ async function acquire(socketPath) {
   }
 }
 
-export async function labGateway({port,token,sessionKey,projects,leaseSocket,lookups=false,library,labMedia,providers,commands,
+export async function labGateway({port,token,sessionKey,projects,leaseSocket,lookups=false,library,labMedia,providers,commands,findPicture,grants,
   connect=connectGatewayClient,lease=()=>acquire(leaseSocket)}) {
   if (port !== 24993 || !token || !/^agent:makaron:explicit:vlab-dev-voice-d-[a-z0-9-]{1,60}$/u.test(sessionKey))
     throw Error('Expected isolated VLab Gateway');
@@ -93,7 +93,7 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
     for (const group of catalog.groups??[]) for (const {id} of group.tools??[])
       if (id==='web_search' || id==='web_fetch') reads.add(id);
   }
-  const directory=library && createLibrary({client,sessionKey,socket:library,enter,providers,commands});
+  const directory=library && createLibrary({client,sessionKey,socket:library,enter,providers,commands,findPicture,grants});
   async function lookup({agentId,sessionKey:target,name,args}) {
     if (agentId!=='makaron' || target!==sessionKey || !reads.has(name)) throw Error('Lookup not allowed');
     const checked=validateTool(name,args);

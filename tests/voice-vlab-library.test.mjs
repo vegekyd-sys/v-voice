@@ -251,6 +251,14 @@ test('a guide admits its own linked Markdown only, including paged sections and 
   f.skills.push(guide('design'));
   const info=await f.run({skill:'design'});
   assert.deepEqual(info.readWithSkill,['design/parts/official/SKILL.md']);
+  f.skills.push(guide('colours'),{...guide('staff'),disabled:true});
+  f.tools.push(fresh('colour_match'),{...fresh('private_data'),risk:'high'});
+  f.state.time+=61000;
+  await writeFile(main,linkText+' colour_match private_data [palette](../colours/SKILL.md) [other](../staff/SKILL.md)');
+  const paired=await f.run({skill:'design'});
+  assert.deepEqual(paired.relatedSkills,['colours']);
+  assert.deepEqual(paired.callable.map(item=>item.tool),['colour_match']);
+  assert.equal(f.state.runs,0);
   const skill=info.readWithSkill[0];
   const first=await f.run({skill});
   assert.equal(first.reference,'parts/official/SKILL.md');

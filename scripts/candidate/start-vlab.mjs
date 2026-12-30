@@ -8,6 +8,7 @@ import {createVoiceMediaCli,mediaCommandUsage} from '../../lab/realtime-direct-t
 import {startVoicePhone} from '../../lab/gpt-live-h5/server.mjs';
 import {labGateway} from './vlab-gateway.mjs';
 import {commandRegistry} from './vlab-commands.mjs';
+import {gatewayGrants} from './vlab-grants.mjs';
 import {mountedProviders} from './vlab-providers.mjs';
 import {sharedProjects} from './vlab-project.mjs';
 
@@ -20,10 +21,11 @@ if (!process.env.VOICE_LAB_EXPECTED_HOST || hostname()!==process.env.VOICE_LAB_E
     process.env.VOICE_ENTRIES_FILE || process.env.VOICE_FEISHU_LOGIN_FILE || process.env.VOICE_DEVICES_FILE || process.env.VOICE_CLI_SOCKET)
   throw Error('Missing isolated VLab entry');
 const projects=sharedProjects({dir:'/run/'+name+'-web/widgets',project:'projects/'+name});
-let labMedia,commands,providers,mediaBinary,catalog;
+let labMedia,commands,providers,mediaBinary,catalog,grants;
 if (process.env.VOICE_LAB_PROGRAMS==='1') {
   const access=JSON.parse(await readFile(join(process.env.CREDENTIALS_DIRECTORY,'programs.json'),'utf8'));
   if (access.sessionKey!==sessionKey || access.project!==name) throw Error('Incorrect lab account');
+  grants=gatewayGrants(access.tools);
   const binding=access.bindings.find(b=>b.rules.some(r=>r.handler==='media'));
   if (!binding?.program.endsWith('/makaron') || binding.credential?.source!=='makaron') throw Error('Media account mismatch');
   // The workspace unit mounts /usr/bin read-only, plus its own Node.
@@ -72,4 +74,4 @@ async function* modelStandby({messages,signal}) {
   }
 }
 await startVoicePhone({modelStandby,connectCandidate:options=>labGateway({...options,sessionKey,projects,lookups:true,
-  library:'/run/'+name+'-guides/guide.sock',labMedia,commands,providers,leaseSocket:'/run/'+name+'-lease/lease.sock'})});
+  library:'/run/'+name+'-guides/guide.sock',labMedia,commands,providers,grants,leaseSocket:'/run/'+name+'-lease/lease.sock'})});

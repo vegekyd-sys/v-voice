@@ -1,9 +1,11 @@
-// This is a read-only projection of the authenticated Gateway, not a new
-// RPC endpoint. No directory dump, paths or guides in the dial-time prompt.
+// A scoped projection of the authenticated Gateway. No directory dump,
+// paths or guides in the dial-time prompt.
 import {pinyin} from 'pinyin-pro';
 import {validateTool} from '../../lab/realtime-direct-tools/tools.mjs';
 import {createMapToolSearch} from '../../lab/realtime-direct-tools/place-lookup.mjs';
 import {guidePage,skillIndex,summary} from './vlab-skills.mjs';
+import {downloadPicture} from './vlab-attachments.mjs';
+import {writeLedger} from './vlab-commands.mjs';
 
 const object=x=>x && typeof x==='object' && Object.getPrototypeOf(x)===Object.prototype;
 const only=(obj,fields)=>object(obj) && Object.keys(obj).every(k=>fields.includes(k));
@@ -18,7 +20,7 @@ const map=createMapToolSearch();
 // tools.effective can list tools that tools.invoke doesn't admit, and the
 // current VLab build omits risk metadata for legacy tools. Only trust
 // *server* declarations. Descriptions and skill text never grant access.
-function access(t,catalog) {
+function access(t,catalog,grant) {
   if (t.risk!=null && t.risk!=='low') return;
   const nativeMap=t.source==='mcp' && t.pluginId==='node-mcp' && t.id==='v_map';
   // VLab lists this MCP tool only in tools.effective. An explicit catalog
@@ -30,6 +32,7 @@ function access(t,catalog) {
   if (c.source==='core' && c.group==='web' && ['web_search','web_fetch'].includes(t.id)) return 'web';
   if (c.source==='core' && ['get_goal','session_status'].includes(t.id)) return 'current';
   if (c.source==='plugin' && c.pluginId==='workboard' && t.id==='workboard_stats') return 'counts';
+  if (grant) return grant.source===t.source && grant.pluginId===t.pluginId ? 'granted' : undefined;
   if (c.risk==='low' && Array.isArray(c.tags) && c.tags.includes('public') && c.tags.includes('read-only')) return 'public';
 }
 
@@ -40,16 +43,18 @@ const hints={
   map:'地图。找地点 {action:"find",query,near}，路线 {action:"route",from,to,mode}。地名含城市，模式 walking/driving/transit/bicycling',
   web:'公开网络搜索、网页资料'
 };
-function toolIndex(effective,catalog) {
+function toolIndex(effective,catalog,grants) {
   if (effective.agentId!=='makaron') throw Error('Unexpected agent');
   const byName=new Map();
   for (const t of records(effective)) {
     if (!/^[a-zA-Z][\w.-]{0,78}$/u.test(t.id)) continue;
-    const mode=access(t,catalog);
-    const label=hints[mode==='current'?t.id:mode];
+    const grant=grants?.get(t.id);
+    const mode=access(t,catalog,grant);
+    const label=mode==='granted'?grant.usage:hints[mode==='current'?t.id:mode];
     const description=summary([label,label && mode!=='web'?'':t.rawDescription||t.description].filter(Boolean).join(' '));
-    byName.set(t.id,byName.has(t.id) ? null : {tool:t.id,description,mode,entry:t,
-      core:t.source==='core' && catalog.get(t.id)?.source==='core'});
+    byName.set(t.id,byName.has(t.id) ? null : {tool:t.id,description,mode,entry:t,grant:mode==='granted'?grant:undefined,
+      core:t.source==='core' && !t.pluginId && catalog.get(t.id)?.source==='core' &&
+        !catalog.get(t.id)?.pluginId && [t,catalog.get(t.id)].every(x=>x.risk==null || x.risk==='low')});
   }
   return [...byName.values()].filter(Boolean);
 }
@@ -133,7 +138,7 @@ function projected(mode,name,output) {
   if (data) return {text:data.slice(0,3200),truncated:data.length>3200};
 }
 
-export function createLibrary({client,sessionKey,socket,enter,providers,commands,now=Date.now}) {
+export function createLibrary({client,sessionKey,socket,enter,providers,commands,findPicture,grants,now=Date.now}) {
   const scope={agentId:'makaron',sessionKey};
   async function catalog() {
     const c=await client.request('tools.catalog',catalogOptions,{timeoutMs:8000});
@@ -151,7 +156,7 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
     if (snapshot && now()-snapshot.at<60000) return Promise.resolve(snapshot.list);
     return pending??=Promise.all([effective(),catalog()])
       .then(([r,c])=>{
-        const list=toolIndex(r,c);
+        const list=toolIndex(r,c,grants);
         snapshot={at:now(),list};
         return list;
       }).finally(()=>{ pending=null; });
@@ -161,7 +166,7 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
   // effective + catalog intersection is mandatory at execution, not dial.
   async function authority() {
     const [e,c]=await Promise.all([effective(),catalog()]);
-    return toolIndex(e,c);
+    return toolIndex(e,c,grants);
   }
   async function lookup(name,args,signal) {
     const provider=providers?.get(name);
@@ -169,8 +174,8 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
       throw Error('本次电话无此查询权限。');
     return provider(validateTool(name,args),signal);
   }
-  async function run(item,args,signal) {
-    const {mode,tool:name}=item;
+  async function run(item,args,signal,submit) {
+    const {mode,tool:name,grant}=item;
     if (!object(args) || JSON.stringify(args).length>4096) return invalid;
     if (mode==='current'||mode==='counts') {
       if (!only(args,[])) return refusal;
@@ -186,7 +191,17 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
         return {ok:true,result:projected(mode,name,r.output)};
       }
     } else if (!publicArgs(args)) return refusal;
-    if (mode!==access(item.entry,await catalog())) return refusal;
+    if (grant) {
+      args=grant.parse(args);
+      if (!args) return {...invalid,error:'未提交。请按允许的参数使用。'+grant.usage};
+    }
+    const live=(await authority()).find(t=>t.tool===name);
+    if (mode!==live?.mode || item.entry.source!==live.entry.source || item.entry.pluginId!==live.entry.pluginId) return refusal;
+    signal.throwIfAborted();
+    if (grant?.write) return submit(name,args,()=>invokeChecked(item,args,signal));
+    return invokeChecked(item,args,signal);
+  }
+  async function invokeChecked({mode,tool:name,grant},args,signal) {
     signal.throwIfAborted();
     const release=await enter();
     try {
@@ -205,14 +220,37 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
         if (result.places?.length) return {ok:true,places:result.places.slice(0,5)};
         return unavailable;
       }
-      const result=projected(mode,name,(await invoke(name,args)).output);
-      return result?{ok:true,result}:unavailable;
+      const {output}=await invoke(name,args);
+      const result=grant?grant.project(output.details):projected(mode,name,output);
+      if (result && summary(JSON.stringify(result))) return {ok:true,result};
+      if (grant?.write) throw Error('Unverified write');
+      return unavailable;
     } finally { release(); }
   }
 
   const executable=ts=>['exec','process'].every(name=>ts?.some(t=>t.tool===name && t.core));
   function available(tools,skills) {
     return executable(tools) && skills?.length ? commands?.list(skills) : undefined;
+  }
+  // Same user, photo finder and web permissions as the shared board. This
+  // capability is passed only to a typed argument of an admitted program.
+  function resources(live) {
+    const allows=(list,ref)=>list.some(t=>t.mode==='web' && t.tool==='web_fetch') &&
+      (!ref.startsWith('image:') || list.some(t=>t.mode==='web' && t.tool==='web_search'));
+    return {
+      async picture(ref,signal) {
+        if (!allows(live,ref)) throw Error('Unauthorized');
+        if (!ref.startsWith('image:')) return downloadPicture(ref,signal);
+        const query=ref.slice(6).trim();
+        const search=text=>lookup('web_search',{query:text,count:5},signal);
+        return (await findPicture(query,{search,signal,subject:query,completePrefetch:true}))?.bytes;
+      },
+      async admitted(name,refs) {
+        // Permissions may have changed while images were being retrieved.
+        const [current,eligible]=await Promise.all([authority(),skills()]);
+        return refs.every(ref=>allows(current,ref)) && available(current,eligible)?.some(b=>b.program===name);
+      }
+    };
   }
   function usage(programs,related,exact) {
     const local=related && commands?.local?.(related,exact);
@@ -271,7 +309,7 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
       {ok:false,error:'名称未命中，未执行。可选项见下。',matches,skillNames,similarNames,...(bash && {bash})} : refusal;
   }
 
-  async function execute(input,signal,callId,exec) {
+  async function execute(input,signal,callId,exec,submit) {
     // Some models serialize unused optional fields. Ignore only empty
     // placeholders, never a second selector or nonempty authority field.
     if (!object(input)) return invalid;
@@ -287,14 +325,23 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
     if (typeof skill==='string' && skill.length<=225 && only(input,['skill','offset'])) {
       const [name,...parts]=skill.split('/');
       if (!word(name)) return invalid;
-      const entry=(await skills()).find(s=>s.skill===name);
+      const eligible=await skills();
+      const entry=eligible.find(s=>s.skill===name);
       if (!entry) return parts.length ? refusal : missing(name);
       signal.throwIfAborted();
       const reference=parts.length?parts.join('/'):undefined;
       const {links,reference:confirmed,...page}=await guidePage(socket,{...entry,reference},offset,signal);
-      const live=commands && await tools();
+      // Only annotate identifiers after the model actually opens a guide.
+      // A guide may refer to many plugins, but it cannot enable any of them.
+      const live=await tools().catch(()=>[]);
+      const mentions=new Set(page.guide.match(/[\w.-]+/gu));
+      const callable=live.filter(t=>t.mode && mentions.has(t.tool)).slice(0,6)
+        .map(({tool,description})=>({tool,description:description.slice(0,160)}));
+      const siblings=new Set([...page.guide.matchAll(/\]\(\.\.\/([\w.-]+)\/SKILL\.md\)/gu)].map(m=>m[1]));
+      const related=eligible.filter(s=>s.source===entry.source && siblings.has(s.folder)).slice(0,6).map(s=>s.skill);
       const programs=available(live,[entry]);
       return {ok:true,skill:name,...usage(programs,executable(live) && [entry]),...(confirmed && {reference:confirmed}),...page,
+        ...(callable.length && {callable}),...(related.length && {relatedSkills:related}),
         ...(links && {readWithSkill:links.map(path=>name+'/'+path)})};
     }
     if (word(tool) && only(input,['tool','args'])) {
@@ -302,11 +349,11 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
         const [live,eligible]=await Promise.all([authority(),skills()]);
         if (!executable(live)) return refusal;
         if (!only(input.args,['argv'])) return {ok:false,...usage(available(live,eligible)),error:'用 args.argv 数组调用已授权 CLI。'};
-        return exec(input.args,eligible,signal,callId);
+        return exec(input.args,eligible,signal,callId,resources(live));
       }
       const item=(await tools()).find(x=>x.tool===tool);
       if (!item) return missing(tool);
-      return item.mode?run(item,input.args??{},signal):refusal;
+      return item.mode?run(item,input.args??{},signal,submit):refusal;
     }
     return invalid;
   }
@@ -323,10 +370,12 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
       if (target!==sessionKey) throw Error('Invalid project');
       if (commands && !handlers) return;
       const exec=commands?.forCall(handlers);
+      const write=writeLedger();
+      const submit=(name,args,start)=>write(name,args,handlers?.turn?.(),start);
       const invoke=async (input,signal,callId)=>{
         const start=now();
         signal.throwIfAborted();
-        const result=await execute(input,signal,callId,exec).catch(()=>unavailable);
+        const result=await execute(input,signal,callId,exec,submit).catch(()=>unavailable);
         signal.throwIfAborted();
         const program=input?.tool==='exec' && input.args?.argv?.[0];
         audit({callId,operation:input?.query?'search':input?.skill?'guide':'invoke',ok:result.ok,

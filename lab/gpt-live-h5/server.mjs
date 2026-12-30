@@ -1868,7 +1868,9 @@ export async function startVoicePhone({connectCandidate,modelStandby} = {}) {
     if (process.env.VOICE_LAB_SESSION && !connectCandidate) throw Error('Missing VLab transport');
     if (connectCandidate && (!process.env.VOICE_CANDIDATE_RELEASE_FILE || !process.env.VOICE_WORKSPACE_SOCKET))
       throw Error('An isolated Candidate and workspace are required');
-    gateway = connectCandidate ? await connectCandidate({port:config.gateway.port, token}) : await connectGatewayClient({url:`ws://127.0.0.1:${config.gateway.port}`,token,
+    let photos=null;
+    gateway = connectCandidate ? await connectCandidate({port:config.gateway.port,token,
+      findPicture:(...args)=>photos?.find(...args)}) : await connectGatewayClient({url:`ws://127.0.0.1:${config.gateway.port}`,token,
       getToken:async()=>{
         const latest=JSON.parse(await readFile(configPath,"utf8"));
         return String(latest.gateway.auth.token).replace(/\$\{([^}]+)\}/gu,(_,key)=>process.env[key]??"");
@@ -1900,7 +1902,7 @@ export async function startVoicePhone({connectCandidate,modelStandby} = {}) {
     // Timing and outcome only; the picture's content is not written to the call log.
     // With lessons on, the board has one way of drawing: V's own answers are
     // illustrated by the lesson writer too (VOICE_BOARD_UNIFIED=0 keeps the old line-by-line director for them).
-    let lesson=null,photos=null;
+    let lesson=null;
     // V's own answers are drawn by the streaming illustrator, as they are spoken (VOICE_BOARD_STREAM=0: one page once the answer is complete).
     // In parallel mode there is no lesson to wait for, so nothing is deferred.
     // The canvas (cue pages only; VOICE_BOARD_CANVAS=0 turns it off): what can be seen goes up large on a stage, and the places V
