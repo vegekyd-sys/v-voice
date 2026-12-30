@@ -5607,6 +5607,61 @@ test('the D project sends a single static sheet, retaining history and waiting f
  assert.match(requests[1].messages.find(m=>m.tool_call_id==='doc').content,/"shown":true/u);
 });
 
+test('D reports ongoing call work ahead of a stale backend snapshot and only resumes the submitting run',async t=>{
+ const requests=[],spoken=[],job=Promise.withResolvers();
+ const sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
+ let asr,started=0;
+ const gateway={
+  labSession:sessionKey,projectStatus:()=>({ok:true,active:false,status:'completed',summary:'old job'}),
+  openLibrary:()=>Object.assign(({argv})=>{
+   if(argv.at(-1)==='--help')return {ok:true,result:'long manual '.repeat(150)};
+   started++;return job.promise;
+  },{commands:true}),
+  async request(method){
+   if(method==='tools.catalog')return {groups:[]};
+   if(method==='chat.history')return {messages:[]};
+   throw Error('unexpected RPC '+method);
+  }
+ };
+ const f=await fixture(undefined,'ultra',{gateway,sessionKey,workspaceOwner:true,ownerMedia:true,ultra:{
+  workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,toolWaitMs:5,
+  createAsr(o){asr=o;return {connect:async()=>{},append(){},close(){}};},
+  chat:scriptedUltra(createUltraChat,async function*(r){
+   requests.push(r);
+   if(requests.length===1)yield {type:'tools',calls:[{id:'help',name:'openclaw',args:{voice:'',argv:['printer','--help']}}]};
+   else if(requests.length===2)yield {type:'tools',calls:[{id:'write',name:'openclaw',args:{voice:'',argv:['printer','make']}}]};
+   else if(requests.length===3)yield {type:'tools',calls:[{id:'where',name:'openclaw_agent_control',args:{voice:'',mode:'status',text:'做完了吗'}}]};
+   else yield {type:'text',text:requests.length===4?'还在做。':'做好了。'};
+  }),async speak(text,{onPcm}){spoken.push(text);onPcm(Buffer.alloc(4800,1));}
+ }});
+ t.after(()=>{job.resolve({ignored:true});return f.service.dispose();});
+ const tone=Buffer.alloc(960);
+ for(let i=0;i<480;i++)tone.writeInt16LE(Math.round(6000*Math.sin(2*Math.PI*i/120)),i*2);
+ const say=(text,start_time)=>{
+  for(let i=0;i<60;i++)f.client.emit('message',tone,true);
+  asr.onResult({body:{result:{utterances:[{text,start_time,end_time:start_time+1200,definite:true}]}}});
+ };
+ say('请做好表格。',0);
+ assert(await until(()=>started===1));
+ assert.match(JSON.stringify(requests[1].messages),/long manual/);
+ say('做完了吗？',1200);
+ assert(await until(()=>spoken.length));
+ const status=requests[3];
+ assert.deepEqual(status.tools,[]);
+ assert.doesNotMatch(JSON.stringify(status.messages),/long manual/);
+ const receipt=JSON.parse(status.messages.find(m=>m.tool_call_id==='where').content);
+ assert.equal(receipt.source,'call');
+ assert.equal(receipt.active,true);
+ assert.deepEqual(receipt.steps,['use']);
+ assert.doesNotMatch(JSON.stringify(receipt),/old job/);
+ job.resolve({ok:true,proof:{text:true}});
+ assert(await until(()=>spoken.length===2));
+ assert.deepEqual(spoken,['还在做。','做好了。']);
+ assert.equal(started,1);
+ assert.equal(requests.length,5);
+ assert(requests.at(-1).tools.some(t=>t.function.name==='openclaw'));
+});
+
 for (const state of ['image','video','cli','revoked','foreign']) test('D owner creation keeps the structured fast path without shell access: '+state, async t=>{
  const requests=[],commands=[],checks=[];
  const assets=state==='image'?(await import('../gpt-live-h5/board-assets.mjs')).createAssetShelf():undefined;

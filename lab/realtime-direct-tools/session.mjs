@@ -1749,7 +1749,10 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
             result={ok:true,active:false,status:'completed',instruction:'这件事后台已经做完了，结果正在整理，马上就讲给来电者。只用一句很短的话说做好了、马上讲；不要重新查，不要重新交后台，不要说没派下去或还没开始。'};
             audit({type:'backend.status-answered',voiceSessionId:s.id,callId:call.callId,lines:0,step:false,finished:true});
           }
-          else if(s.gateway.projectStatus)result=s.gateway.projectStatus();
+          else if(s.gateway.projectStatus){
+            const backend=s.gateway.projectStatus();
+            result=backend.active ? backend : projectActivity?.status() ?? backend;
+          }
           else {
             if(call.args.use_current_location&&!s.location)throw Error('当前终端不支持定位');
             frameReady(s,call.args);

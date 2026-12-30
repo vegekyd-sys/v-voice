@@ -104,9 +104,11 @@ const count = text => Array.from(words(text)).length;
 // Keep the lookup and its identifiers for follow-ups, without sending
 // a prior tool index or a whole guide back on every new question.
 // Actual tool results (e.g. a route or counts) are still conversation data.
-function priorLookup(content) {
+function priorLookup(content,call) {
   try {
     const r=JSON.parse(content);
+    if (r.ok && typeof r.result==='string' && JSON.parse(call.function.arguments).argv?.at(-1)==='--help')
+      return JSON.stringify({ok:true,help:'已读，按需重查。'});
     if (r.guide || r.matches || r.skillNames) return JSON.stringify({
       ok:r.ok,skill:r.skill,reference:r.reference,next:r.next,
       matches:r.matches?.map(({tool,skill,gateway})=>({tool,skill,gateway})),
@@ -2186,7 +2188,7 @@ export class UltraVoiceBridge {
       for (const call of tool_calls ?? []) {
         let content = results.get(call.id) ?? (this.workspace?.openclaw && call.function.name==='openclaw' ? PROJECT_PENDING : PENDING_TOOL);
         if (prior && this.workspace?.openclaw && call.function.name==='openclaw' &&
-            call.id!==receiptId && results.has(call.id)) content=priorLookup(content);
+            call.id!==receiptId && results.has(call.id)) content=priorLookup(content,call);
         if (this.workspace && call.function.name === 'bash' && !results.has(call.id)) {
           content = JSON.stringify({status:'running', result:null, delivery:'本次命令还没结束，结果会另行送达。本轮只响应用户最新发言。'});
         }
@@ -2635,7 +2637,9 @@ export class UltraVoiceBridge {
     const response = this.beginResponse({leadIn, opening, openSpeech, receiptId, replace: speechEnd !== null, floor, holdMs, waitForTail});
     if (overlap?.foreground) response.foreground=overlap.foreground;
     const toolId=receiptId ?? result?.id;
-    const voiceQuestion=openSpeech && this.voiceQuestion(toolId);
+    // A resumed project also needs its owning turn to keep the right
+    // manual in context, even when the synthesizer has fallen back.
+    const voiceQuestion=(openSpeech || this.workspace?.openclaw) && this.voiceQuestion(toolId);
     const initialLanguage=toolId ? this.toolLanguage(toolId) ?? 'auto' : this.nextPronunciation();
     if (speechEnd!==null || !this.turnSeq) response.speech.anticipate?.(initialLanguage);
     if (draft && !draft.speak && !draft.controller.signal.aborted) response.speech.offerPreview?.();

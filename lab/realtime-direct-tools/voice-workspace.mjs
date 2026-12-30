@@ -98,9 +98,18 @@ export function workspaceActivity(send) {
     ['web_search','search'], ['web_fetch','page'],
   ]);
   return {
+    // The same committed operation drives both the UI and a status probe.
+    // Never turn a catalogue hint, another call or a prior backend job
+    // into evidence that the current phone has finished a command.
+    status() {
+      if (!running.size) return;
+      return {ok:true,source:'call',active:true,status:'running',
+        steps:[...new Set([...running.values()].map(item=>item.stage))],
+        delivery:'原任务仍在进行，结果会主动回传。这次只简短回答当前进度。'};
+    },
     // The admitted command, not the model's requested command, knows what ran.
     refine(id, stage) {
-      if (['document','save','video','image'].includes(stage)) running.get(id)?.(stage);
+      if (['document','save','video','image'].includes(stage)) running.get(id)?.update(stage);
     },
     open() {
       const batch = new Map();
@@ -122,7 +131,8 @@ export function workspaceActivity(send) {
         begin(id, name, args) {
           const stage = name === 'openclaw' ? (args?.query ? 'catalog' : args?.skill ? 'guide' : 'use') : stages.get(name);
           if (!stage) return;
-          running.set(id, value=>update(id,value));
+          const item={stage,update(value){ item.stage=value; update(id,value); }};
+          running.set(id,item);
           update(id,stage);
         },
         settled(id) {
@@ -301,7 +311,7 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
   }).catch(()=>{});
   const openclaw = library && toolDefinition({
     name:'openclaw',description:'查后台时先用 voice 接话。每次选一项，{"query":"原名或英文关键词"} 搜工具和技能，{"skill":"原名或 readWithSkill 路径"} 读指南，{"tool":"原名","args":{}} 调用。'+
-      (library.commands?'本地用 bash。设备命令用顶层 argv，按程序 --help 逐级查看。插话不终止任务，等待原回执，不重复提交。':'')+
+      (library.commands?'设备程序只用顶层 argv，按 --help 逐级查看。bash 仅限本地。插话不终止任务，等原回执，不重复提交。':'')+
       (library.limits?'设备授权上限：'+library.limits+'。':'')+'长结果用 show_content。',
     inputSchema:{type:'object',additionalProperties:false,properties:{
       query:{type:'string'},skill:{type:'string'},

@@ -173,7 +173,12 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
         const receipts=actions.map(({id,name})=>{
           const r=results?.find(item=>item.toolCallId===id);
           const result=!r || r.state==='output-error' ? unavailable : r.result ?? null;
-          if (name==='openclaw_agent_control') statusRead=true;
+          if (name==='openclaw_agent_control') {
+            statusRead=true;
+            // An in-call status read observes a different, live TanStack
+            // run. That run owns the next action and its completion.
+            if (actions.length===1 && result?.source==='call' && result.active) answerOnly=true;
+          }
           // Some providers keep emitting a tool present only in the
           // history. The SDK refuses it. Reserve the next step for speech.
           if (workspace.openclaw && result===unavailable && !adapter.schemas.some(t=>t.function.name===name))
