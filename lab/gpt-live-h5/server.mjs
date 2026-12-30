@@ -143,7 +143,8 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   const origin = hosted ? new URL(publicOrigin) : null;
   if (hosted && (origin.protocol !== "https:" || origin.origin !== publicOrigin || !basePath)) throw new Error("Hosted voice requires an HTTPS origin and base path");
   if (!Number.isInteger(maxActiveSessions) || maxActiveSessions < 1 || maxActiveSessions > 50 || !Number.isInteger(maxActiveSessionsPerIp) || maxActiveSessionsPerIp < 1 || maxActiveSessionsPerIp > maxActiveSessions) throw new Error("Invalid voice call limits");
-  const entries = createConversationEntries(conversationEntries, accessToken, personalReply);
+  if (gateway?.labSession && (!candidateRelease || !hosted)) throw Error('A lab session requires an authenticated Candidate');
+  const entries = createConversationEntries(conversationEntries, accessToken, personalReply, gateway?.labSession);
   // Photographs found for a call's board, lent out for half an hour under private addresses so that
   // one can be the reference of something V makes (board-assets.mjs `lend`): a generator fetches the
   // picture from here. Only where the service has a public HTTPS origin; the address is the whole permission.
@@ -573,6 +574,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         // Clients opt in only after implementing native response ownership and reversible pause.
         const inputPolicy = params.inputPolicy ?? 'speaker';
         const improv = !teachLesson && params.improvLive === true && !params.nativeRuntimeVersion && improvAllowed(binding) ? createImprovShow({run:director,story:process.env.VOICE_IMPROV_STORY!=='0'}) : null;
+        // improv advertises browser support for starting a live show, even on ordinary calls.
         // Tianyi's own entries pay for media like the session's background tasks do: with the owner's account.
         // A group session is shared. The previous call id is only a lookup hint.
         // Scope the in-memory continuation to this authenticated entry and visitor.
@@ -581,7 +583,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           ? createHash('sha256').update(JSON.stringify([binding.id,visitor.id,binding.actorPrincipal])).digest('hex') : null;
         const groupPhone = !lessonGuest && !unidentified && binding.kind === 'group'
           ? phoneLogin?.groupPhone?.(req,binding,iosBindings) : null;
-        const reservation = await directVoice.reserve({...(groupPhone?{groupPhone}:{}),...(resumeScope?{resumeScope}:{}),...(improv?{improv}:{}),...(!lessonGuest&&binding.permissionProfile==='personal-tianyi'?{ownerMedia:true}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(!lessonGuest&&binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(!lessonGuest&&binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(lessonGuest?{gateway:callGateway}:binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal,registeredPhone:!lessonGuest&&registeredPhoneDm(binding)}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeFeatures?{nativeFeatures:params.nativeFeatures}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>beginReport(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{}),...(teachLesson?{teachLesson}:{}),
+        const reservation = await directVoice.reserve({...(groupPhone?{groupPhone}:{}),...(resumeScope?{resumeScope}:{}),...(improv?{improv}:{}),...(!lessonGuest&&binding.permissionProfile==='personal-tianyi'?{ownerMedia:true,...(modelTraits(params.model).workspace&&binding.id==='tianyi'&&!teachLesson&&!params.nativeRuntimeVersion?{workspaceOwner:true}:{})}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(!lessonGuest&&binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(!lessonGuest&&binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(lessonGuest?{gateway:callGateway}:binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal,registeredPhone:!lessonGuest&&registeredPhoneDm(binding)}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeFeatures?{nativeFeatures:params.nativeFeatures}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>beginReport(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{}),...(teachLesson?{teachLesson}:{}),
           ...(lessons && teach && !lessonGuest && !params.nativeRuntimeVersion ? {
             openClass,
             transferClass: (from, lesson) => {
@@ -1056,7 +1058,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         // Model traits are one file for the service and the page (model-traits.mjs re-exports it for Node).
         ["/speech-evidence.mjs", [join(here, "../realtime-direct-tools/speech-evidence.mjs"), "text/javascript; charset=utf-8"]],
         ["/model-traits.mjs", [join(here, "../realtime-direct-tools/capabilities.mjs"), "text/javascript; charset=utf-8"]],
-        ...["camera-photo.mjs", "frame-mark.mjs", "device-location.mjs", "caller-context.mjs", "ui-bundle.mjs", "call-view.mjs", "improv-player.mjs", "board-client.mjs", "board-assets-client.mjs", "board-scene.mjs", "board-plot.mjs", "board-sketch.mjs", "media-references.mjs", "screen-wake-lock.mjs", "content-view.mjs", "microphone-capture.mjs", "microphone-session.mjs", "transcript-presentation.mjs", "call-sounds.mjs", "voice-probe.mjs", "turn-review.mjs", "mic-resampler.mjs", "residual-echo.mjs", "relay-audio.mjs", "upload-backpressure.mjs", "avatar.mjs", "avatar-state.mjs", "avatar-catalog.mjs", "avatar-approved-reactions.mjs", "avatar-reactions.mjs", "avatar-telemetry.mjs"].map((name) => [`/${name}`, [join(here, name), "text/javascript; charset=utf-8"]]),
+        ...["camera-photo.mjs", "frame-mark.mjs", "device-location.mjs", "caller-context.mjs", "ui-bundle.mjs", "call-view.mjs", "improv-player.mjs", "board-client.mjs", "board-assets-client.mjs", "board-scene.mjs", "board-model.mjs", "board-three.js", "board-plot.mjs", "board-sketch.mjs", "media-references.mjs", "screen-wake-lock.mjs", "content-view.mjs", "microphone-capture.mjs", "microphone-session.mjs", "transcript-presentation.mjs", "call-sounds.mjs", "voice-probe.mjs", "turn-review.mjs", "mic-resampler.mjs", "residual-echo.mjs", "relay-audio.mjs", "upload-backpressure.mjs", "avatar.mjs", "avatar-state.mjs", "avatar-catalog.mjs", "avatar-approved-reactions.mjs", "avatar-reactions.mjs", "avatar-telemetry.mjs"].map((name) => [`/${name}`, [join(here, name), "text/javascript; charset=utf-8"]]),
         ["/styles.css", [join(here, "styles.css"), "text/css; charset=utf-8"]],
         ["/changelog.mjs", [join(here, "changelog.mjs"), "text/javascript; charset=utf-8"]],
         ["/assets/v-voice-icon.svg", [join(here, "assets/v-voice-icon.svg"), "image/svg+xml"]],
@@ -1073,7 +1075,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if (req.method === "GET" && staticFiles.has(pathname)) {
         if (pathname === "/" && !hosted) res.setHeader("set-cookie", `v_live_experiment=${cookie}; HttpOnly; SameSite=Strict; Path=/`);
         const [file, type] = staticFiles.get(pathname);
-        const bundled = ['/app-bundle.mjs','/tv-entry.bundle.mjs','/tv-startup.bundle.mjs'].includes(pathname) ? await browserBundle(pathname.slice(1)) : null;
+        const bundled = ['/app-bundle.mjs','/tv-entry.bundle.mjs','/tv-startup.bundle.mjs','/board-three.js'].includes(pathname) ? await browserBundle(pathname.slice(1)) : null;
         let contents = bundled?.bytes ?? await readFile(file);
         if (pathname === "/assets/opus-0.1.1/decoder.mjs") contents = Buffer.concat([contents, Buffer.from("\nexport default Module;\n")]);
         if (pathname === "/") {
@@ -1393,6 +1395,15 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       }
       if (!context.active || params.voiceSessionId !== context.active.reservation.voiceSessionId) return json(res, 409, { error: "通话已结束，请重新开始" });
       context.active.touchedAt = Date.now();
+      if (pathname==='/api/project-asset' && gateway?.labSession) {
+        const owner=context.active;
+        if (!owner.direct || owner.sessionKey!==gateway.labSession || typeof params.id!=='string') return json(res,404,{});
+        const file=await Promise.resolve().then(()=>gateway.readProjectAsset?.(params.voiceSessionId,params.id)).catch(()=>null);
+        if (!file || context.active!==owner) return json(res,404,{});
+        res.writeHead(200,{'Content-Type':file.mime,'Content-Length':file.bytes.length,'Cache-Control':'private, no-store',
+          'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});
+        return res.end(file.bytes);
+      }
       if(pathname==='/api/camera-off'){
         context.active.cameraEpoch=(context.active.cameraEpoch??0)+1;
         return json(res,200,{handedBack:directVoice?.cameraOff?.(params.voiceSessionId)===true});
@@ -1485,17 +1496,26 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (!boardPhotos || !pages.some(page => page && scenePictures(page).has(query))) return refused(404, 'not-on-board');
         // V's own web search, in this call's session, for things Wikipedia has no picture of.
         const active = context.active;
-        const search = text => (active.gateway??gateway).request('tools.invoke',{agentId:binding.agentId??'makaron',sessionKey:active.sessionKey,name:'web_search',args:{query:text,count:5}},{timeoutMs:12000});
+        const scoped=(active.gateway??gateway)?.labTools?.has('web_search');
+        const search = text => {
+          if (scoped && context.active!==active) throw Error('原通话已结束');
+          return (active.gateway??gateway).request('tools.invoke',{agentId:binding.agentId??'makaron',sessionKey:active.sessionKey,name:'web_search',args:{query:text,count:5}},{timeoutMs:12000});
+        };
         // A lesson can contain precise diagrams: never replace a saved illustration with a web search.
         const classroom = lessonRoutes && teach?.get?.(params.voiceSessionId)?.lesson;
         const found = classroom && Object.hasOwn(classroom.images ?? {},query)
-          ? await lessonRoutes.picture(classroom,query) : await boardPhotos.find(query,{search});
+          ? await lessonRoutes.picture(classroom,query) : await boardPhotos.find(query,{search,
+              ...(scoped && {completePrefetch:true,subject:pictureName(pages,query)})});
         // 404: there is no such picture. 503: it could not be looked for just now (the image
         // search refused or timed out), so the page may ask again (11/20: a "show me more"
         // gallery lost pictures that were found the second time).
         if (!found) return boardPhotos.settled?.(query) === false ? refused(503, 'unavailable') : refused(404, 'not-found');
         // On the caller's screen from now on: V can name it as the picture to work from (board-assets.mjs).
-        if (boardAssets) { const state = board.state?.(params.voiceSessionId); boardAssets.found(params.voiceSessionId, {query, name: pictureName([state?.scene, ...(state?.canvas?.zones ?? [])], query)}); }
+        if (boardAssets) {
+          const state = board.state?.(params.voiceSessionId);
+          boardAssets.found(params.voiceSessionId, {query, name: pictureName([state?.scene, ...(state?.canvas?.zones ?? [])], query),
+            ...(scoped && !classroom && {search})});
+        }
         return image(found);
       }
       // The classroom's live state (the teaching edition): what the lesson service has for this call, pushed as it changes.
@@ -1849,7 +1869,11 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   } };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] === fileURLToPath(import.meta.url)) await startVoicePhone();
+
+// Isolated integrations may supply their own restricted transport. The normal
+// entry point never selects an alternate Gateway from a link or request.
+export async function startVoicePhone({connectCandidate,modelStandby} = {}) {
   const preview = process.env.GPT_LIVE_H5_PREVIEW === "1";
   // Lessons: on when the service is given a lesson directory (VOICE_LESSONS_DIR). A call teaches a published lesson;
   // VOICE_LESSONS_PLAY_URL is the entry a lesson's preview links to for that ({id} is the lesson).
@@ -1864,7 +1888,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const config = JSON.parse(await readFile(configPath, "utf8"));
     const token = String(config.gateway.auth.token).replace(/\$\{([^}]+)\}/gu, (_, key) => process.env[key] ?? "");
     const { connectGatewayClient } = await import("../../lib/gateway-client.mjs");
-    gateway = await connectGatewayClient({url:`ws://127.0.0.1:${config.gateway.port}`,token,
+    if (process.env.VOICE_LAB_SESSION && !connectCandidate) throw Error('Missing VLab transport');
+    if (connectCandidate && (!process.env.VOICE_CANDIDATE_RELEASE_FILE || !process.env.VOICE_WORKSPACE_SOCKET))
+      throw Error('An isolated Candidate and workspace are required');
+    let photos=null;
+    gateway = connectCandidate ? await connectCandidate({port:config.gateway.port,token,
+      findPicture:(...args)=>photos?.find(...args)}) : await connectGatewayClient({url:`ws://127.0.0.1:${config.gateway.port}`,token,
       getToken:async()=>{
         const latest=JSON.parse(await readFile(configPath,"utf8"));
         return String(latest.gateway.auth.token).replace(/\$\{([^}]+)\}/gu,(_,key)=>process.env[key]??"");
@@ -1896,7 +1925,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Timing and outcome only; the picture's content is not written to the call log.
     // With lessons on, the board has one way of drawing: V's own answers are
     // illustrated by the lesson writer too (VOICE_BOARD_UNIFIED=0 keeps the old line-by-line director for them).
-    let lesson=null,photos=null;
+    let lesson=null;
     // V's own answers are drawn by the streaming illustrator, as they are spoken (VOICE_BOARD_STREAM=0: one page once the answer is complete).
     // In parallel mode there is no lesson to wait for, so nothing is deferred.
     // The canvas (cue pages only; VOICE_BOARD_CANVAS=0 turns it off): what can be seen goes up large on a stage, and the places V
@@ -1906,7 +1935,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // and the voice model is told what is on the caller's screen. On wherever the board streams (VOICE_BOARD_ASSETS=0 turns it off).
     const assetsOn=process.env.VOICE_BOARD_ASSETS!=='0'&&process.env.VOICE_BOARD_STREAM!=='0';
     const board=boardDirectorFromEnv(process.env,{audit:voiceAudit,prefetch:query=>photos?.find(query),...(canvas?{eye:complete=>createBoardEye({complete,find:query=>photos?.find(query)})}:{}),defer:process.env.VOICE_BOARD_STREAM==='0'&&process.env.VOICE_BOARD_LESSON_SOURCE!=='parallel',...(process.env.VOICE_BOARD_UNIFIED==='0'?{}:{illustrate:args=>lesson?.illustrate(args)??null,
-      ...(process.env.VOICE_BOARD_STREAM==='0'?{}:{stream:process.env.VOICE_BOARD_FOLLOW!=='word'?{instructions:(canvas?CANVAS_CUE_INSTRUCTIONS:CUE_INSTRUCTIONS)+(assetsOn?ASSET_NOTES+ASSET_MAKE_NOTES:'')+(process.env.VOICE_PLACES==='1'?PLACE_NOTES:''),refine:refineCueOp,turns:cueTurns,cue:true,...(canvas?{canvas:true}:{})}:{instructions:STREAM_INSTRUCTIONS+(assetsOn?ASSET_NOTES:'')+(process.env.VOICE_PLACES==='1'?PLACE_NOTES:''),refine:refineStreamOp}})})});
+      ...(process.env.VOICE_BOARD_STREAM==='0'?{}:{stream:process.env.VOICE_BOARD_FOLLOW!=='word'?{instructions:(canvas?CANVAS_CUE_INSTRUCTIONS:CUE_INSTRUCTIONS)+(assetsOn?ASSET_NOTES+ASSET_MAKE_NOTES:'')+(process.env.VOICE_PLACES==='1'?PLACE_NOTES:''),refine:refineCueOp,turns:cueTurns,cue:true,...(connectCandidate && {modelStandby}),...(canvas?{canvas:true}:{})}:{instructions:STREAM_INSTRUCTIONS+(assetsOn?ASSET_NOTES:'')+(process.env.VOICE_PLACES==='1'?PLACE_NOTES:''),refine:refineStreamOp}})})});
     const assets=board&&assetsOn?createAssetShelf({director:board,...(process.env.VOICE_SELF_IMAGE==='0'?{}:{standing:[SELF_IMAGE]}),audit:event=>board.log?.(event),lookWaitMs:Math.max(0,Math.min(6000,Number(process.env.VOICE_BOARD_LOOK_WAIT_MS??0)||0)),makeLimit:Math.max(0,Math.min(6,Number(process.env.VOICE_BOARD_MAKE_MAX??3)||0)),
       // One look at each thing made, on the board's own model, so V can say what is really in it (VOICE_BOARD_LOOK=0: no look).
       see:process.env.VOICE_BOARD_LOOK==='0'?null:createAssetEye({complete:boardCompletionFromEnv({...process.env,VOICE_BOARD_MAX_TOKENS:'700'})})}):null;
@@ -2005,6 +2034,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (process.env.VOICE_ULTRA_TTS==='doubao-seed-tts-3.0') {
         const {createSeed3Speech}=await import('../realtime-direct-tools/seed3-speech.mjs');
         speech3=createSeed3Speech({apiKey:process.env.VOLCENGINE_TTS_API_KEY||process.env.VOLCENGINE_REALTIME_API_KEY,
+          recoverOpusTail:Boolean(gateway?.labSession),
           transport:'ws',retryHttp:true,...(asr.timing?{openingRetryMs:3000,...(process.env.VOICE_ULTRA_TTS_SETUP==='shared'?{openingSetupMs:600,shareStandby:true}:{})}:{})});
         console.info('Ultra TTS',speech3?'doubao-seed-tts-3.0':'Seed 3 unavailable');
       }
@@ -2013,7 +2043,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         models:process.env.VOICE_ULTRA_TURN_EAR_DIR,
         python:process.env.VOICE_ULTRA_SEGMENTATION_PYTHON || process.env.VOICE_SPEAKER_PYTHON,
       } : null;
-      return {room,recorder,turnEar,agentFloor:process.env.VOICE_ULTRA_AGENT_FLOOR==='1',agentYield:process.env.VOICE_ULTRA_AGENT_YIELD!=='0',chat:route.chat,iphoneChat,model:route.model,speak,speech3,...asr,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
+      return {room,recorder,turnEar,
+        ...(process.env.VOICE_CANDIDATE_RELEASE_FILE && process.env.VOICE_WORKSPACE_SOCKET ? {workspaceSocket:process.env.VOICE_WORKSPACE_SOCKET} : {}),
+        agentFloor:process.env.VOICE_ULTRA_AGENT_FLOOR==='1',agentYield:process.env.VOICE_ULTRA_AGENT_YIELD!=='0',chat:route.chat,iphoneChat,model:route.model,speak,speech3,...asr,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
     })():null;
     const conversation={traitsFor,floorJudge,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0'};
     // The teaching edition's page rewriter and question judge: the board's fast text model, given a little more room.
@@ -2031,7 +2063,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       endingJudge:endingJudgeFromEnv(process.env),videoScript,materialCheck,backendDeviceBundle:backendDeviceBundleFromEnv(),idleHangup:idleHangupFromEnv(process.env),speakerRouting,nativeInterrupt,...(process.env.VOICE_APP_MEDIA_MODELS!==undefined?{appMediaModels:process.env.VOICE_APP_MEDIA_MODELS.split(',').map(v=>v.trim()).filter(Boolean)}:{}),
       // Shared phone policy; explicit off remains available for rollback.
       searchAcknowledgment:process.env.VOICE_SEARCH_ACK==='off'?'off':'model',
-      mediaCli:process.env.VOICE_MEDIA_CLI==='1'?createVoiceMediaCli({accounts:createMediaAccounts(
+      mediaCli:connectCandidate?gateway.labMedia:process.env.VOICE_MEDIA_CLI==='1'?createVoiceMediaCli({accounts:createMediaAccounts(
         join(homedir(),'.makaron','chat-keys.json'),join(homedir(),'.openclaw','secrets','store','MAKARON_API_KEY'))}):null,
       calendar:personalLark.calendar,larkRead:personalLark.read,larkForActor:lark.forActor,
       gptLive:gptLiveFromEnv(process.env,{gatewayRequest:(method,params,options)=>gateway.request(method,params,options)}),

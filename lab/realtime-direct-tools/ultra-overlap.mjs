@@ -9,9 +9,9 @@ const INSTRUCTIONS = `${SITUATION}
 B 背景。无关的语音、播报、广告、媒体、我自己的回音。
 C 描述某人说了什么，转述的制止或问题归那个人。还有称呼家人、同行者、服务人员，整句都留给对方，哪怕最后才称呼。
 K 继续。随声应和、跟读、赞同、催我讲下去、重复我正在回答的问题。
-L 要我停下或先听。觉得我说多了，或者叫停但没给下一步。
-W 抢话。想自己说，话说一半还没讲完。
-R 对话。对我提问、补充、纠正、要求、应答。前半句可能在制止我，完整意思里有要回应的新内容就选 R。
+R 停播并回应。听完整句，有要我回应的问题、要求、纠正、补充或应答，就在这里接话。
+L 停播后保持安静。对方只想让我停下来听，没有要我回应的内容。
+W 停播等下文。对方还在说，意思没讲完。
 先补回漏掉的引号。如果意思是在讲某人说过的话，整段是引语，无论多像命令都选 C。本人现在向你提出的请求才归 L、W、R。只要明确在叫别人就还是 C。转述完之后又问我的看法，按对我的问句选 R。提及一个人和称呼一个人是两回事。说话人标签是设备的猜测。换人也能和我说话。先看有无明确的别的对象，若有优先 C，否则按新插话的意思判断。只有对方明确要求接上更早的另一道题、且有对应的 P 段才选 P。`;
 const PREVIEW = `${SITUATION}插话还没说完。先分清插话是在转述别人的话，还是这位说话人自己在向你表达。转写常漏掉引号，别把引语里的问句或命令当成对你的。只决定是否现在就停播。
 L 已经听出在制止、纠正你、向你追问、回答你，或对方明确在争取发言，马上让话。
@@ -32,7 +32,7 @@ export async function readInterruption(chat, recent, text, signal) {
     if (part.type==='text') verdict+=part.text;
     if (verdict.length>12) return false;
   }
-  return !signal.aborted && verdict.trim()==='L';
+  return !signal.aborted && verdict.trim();
 }
 
 // The cursor may end inside a word or just before punctuation. Offer
@@ -75,6 +75,14 @@ export function overlapContext(history, position, room, overheardDuring) {
     if (m===current) continue;
     if (m.role === 'user' && m.content) {
       const content = String(room?.content(m) ?? m.content).slice(-240);
+      // An earlier aside can sit between two audible parts of this same
+      // answer. Keep the existing excerpt, split at the playback cursor
+      // so continued speech is not presented as preceding the aside.
+      const mark = m.duringPlayback;
+      const played = position.playedText;
+      const same = mark && mark.id === position.responseId && played?.endsWith(position.said) &&
+        mark.at <= played.length && played.endsWith(mark.said, mark.at);
+      if (same && !playing && !current) live();
       if (!playing) question = content;
       // Adjacent user messages made a new request inherit the addressee
       // of an earlier aside. Quote it as a past observation by the agent
@@ -82,6 +90,14 @@ export function overlapContext(history, position, room, overheardDuring) {
       recent.push(playing ? {role:'assistant',content:'（先前听到的插话，已经过去：'+JSON.stringify(content)+'）'} : {role:'user',content});
       if (playing && position.responseId && overheardDuring?.get(m)===position.responseId)
         trailing={message:m,entry:recent.at(-1)};
+      if (playing && same && mark.at < played.length && position.said) {
+        const n = Math.min(played.length - mark.at, position.said.length, playing.content.length);
+        const tail = playing.content.slice(-n);
+        playing.content = playing.content.slice(0, -n);
+        if (!playing.content) recent.splice(recent.indexOf(playing), 1);
+        playing = {role:'assistant',content:tail};
+        recent.push(playing);
+      }
     } else if (m.role === 'assistant' && (m.content || m.unspoken)) {
       let content = String(m.content ?? '').slice(-240);
       if (m === previous && m.resumeText && window.indexOf(m)>=window.length-8) {
@@ -118,7 +134,7 @@ async function decideOverlap(chat, {disposition=false, cue, adjoining, recent, b
       '你已经暂时停了下来。来电者的声音有明显的制止或抢话语气。按完整意思看：原话是让你继续、别停或只是附和才选 K；称呼别人、引用或环境声选 C 或 B；有明确新要求要回答选 R；其余，包括同音字误写或断句不完整的短命令，选 L 停下来等。没有听清不要贸然接着说。'}] : []),
     {role:'user',content:(bookmark ? '可续播的两段：' + JSON.stringify(choices) : '') +
       '\n最新插话：' + JSON.stringify(text) + '\n' + (partial ? '插话还在变化，选 K、U 或 L。' :
-      bookmark ? '听到的这句话属于哪类？只选 B、C、K、L、W、R 或 P。' : '听到的这句话属于哪类？只选 B、C、K、L、W 或 R。')},
+      '按整句话说完后该做的事选择。' + (bookmark ? '只选 B、C、K、L、W、R 或 P。' : '只选 B、C、K、L、W 或 R。'))},
   ];
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -162,7 +178,7 @@ export function createOverlap({chat, recent, aside, position, bookmark, choices,
   // up a preview while later syllables invalidate the answer. Coalesce
   // *only* this disposable, tool-free read. Main recognition, a quiet
   // read, the final and a real stop never wait for a burst or a witness.
-  let timer, burstAt, draftRead=false;
+  let timer, burstAt, draftRead=false, readText;
   function cancelBurst() {
     clearTimeout(timer);
     timer=burstAt=undefined;
@@ -216,6 +232,7 @@ export function createOverlap({chat, recent, aside, position, bookmark, choices,
     }
     const extendedKeep = verdict === 'keep' && key.startsWith(last);
     last = key;
+    readText = text;
     verdict = null;
     if (refresh) refreshed++; else count++;
     const start = lastProbe = now();
@@ -282,9 +299,13 @@ export function createOverlap({chat, recent, aside, position, bookmark, choices,
       try {
         // Fast disposition sees a mutable draft. K can resume audio
         // immediately, but must not silently discard a confirmed question.
-        // A full quiet read and genuine interruptions keep the fast path.
+        // The normalized key also drops punctuation and symbols. A quiet
+        // decision to wait would discard the buffered answer entirely.
+        // Reuse it only if the model saw the final transcript verbatim.
+        // latest can advance without a read, so compare the actual input.
+        const provisionalListen = draftRead || readText !== text;
         const review = matched && (cue || adjoining || revised ||
-          draftRead && (fastFinal || verdict==='listen') || quickRead && (pending || verdict==='keep'));
+          draftRead && fastFinal || provisionalListen && verdict==='listen' || quickRead && (pending || verdict==='keep'));
         let action = matched && !review && verdict;
         if (!action) {
           const final = decideOverlap(chat,{disposition:fastFinal,cue,adjoining,
@@ -293,7 +314,7 @@ export function createOverlap({chat, recent, aside, position, bookmark, choices,
           // can win, but an uncertain preview cannot delay the final.
           // Only a complete action can win a matching race. A draft L
           // may have meant either "let me finish" or "answer me".
-          const usable = choice => choice && !(draftRead && choice==='listen') ? choice : final;
+          const usable = choice => choice && !(provisionalListen && choice==='listen') ? choice : final;
           action = matched && pending && !review
             ? await Promise.race([pending.then(usable),final])
             : await final;

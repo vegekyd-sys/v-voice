@@ -489,6 +489,17 @@ test('Ultra model receipts contain only model, timing and cumulative counts, nev
  assert.deepEqual(rows.slice(6).map(e=>e.kind),['renewed','renewal-failed','drain-failed']);
 });
 
+test('ASR opening diagnostics accept a status or a fixed label without server errors or addresses',async t=>{
+ const f=await fixture(t); f.created('v1','ultra');
+ const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-asr-qwen',kind:'opening-failed',error:'SECRET'};
+ for(const category of ['http-429','http-503','transport','http-403 SECRET','http-401\nSECRET',['auth']])
+   assert(f.log.audit({...row,category}));
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual(rows.slice(1).map(r=>r.category),['http-429','http-503','transport',undefined,undefined,undefined]);
+});
+
 test('room isolation and dialect receipts retain only bounded labels',async t=>{
  const f=await fixture(t); f.created('v1','ultra');
  const event={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-room',kind:'activity',
@@ -720,6 +731,22 @@ test('Ultra clause flow admits only bounded timings, counts and codec, never aud
  assert.equal(rows[6].bodyChunks,42);
  assert.equal(rows[6].maxBodyGapMs,undefined);
  assert.equal(rows[6].maxJsonlSpanMs,undefined);
+});
+
+test('on-demand catalog records hit counts and approved identifiers, no queries or results',async t=>{
+ const f=await fixture(t);f.created();
+ for(const [operation,ok,name] of [['search',true,'SECRET'],['guide',true,'project-skill'],['invoke',false,'SECRET']])
+   assert(f.log.audit({type:'tool.library',voiceSessionId:'v1',callId:'demo',operation,ok,name,ms:36,matchCount:0,localCount:1,query:'SECRET',args:{key:'SECRET'},result:'SECRET'}));
+ for(const [ok,program,status] of [[false,'SECRET','denied'],[true,'printer','SECRET'],[true,'/path/SECRET','SECRET']])
+   assert(f.log.audit({type:'tool.library',voiceSessionId:'v1',callId:'demo',operation:'invoke',name:'exec',ok,program,status}));
+ await f.log.close();
+ const rows=(await f.rows()).filter(row=>row.type==='tool.library');
+ assert.equal(rows[0].matchCount,0);
+ assert.equal(rows[0].localCount,1);
+ assert(rows.slice(1).every(r=>r.localCount===undefined && r.matchCount===undefined));
+ assert.deepEqual(rows.map(r=>r.name),[undefined,'project-skill',undefined,undefined,'exec','exec']);
+ assert.deepEqual(rows.slice(-3).map(r=>[r.status,r.program]),[['denied',undefined],[undefined,'printer'],[undefined,undefined]]);
+ assert(!JSON.stringify(rows).includes('SECRET'));
 });
 
 test('acoustic offers expose aggregate timing only on Ultra',async t=>{

@@ -344,3 +344,31 @@ test('concurrent portrait jobs keep distinct files while retry and status share 
  const results=await Promise.all([a,b]);
  assert.notEqual(results[0].content[0].text,results[1].content[0].text);
 });
+
+test('discovered video commands use the CLI wait protocol without parsing provider-specific progress',async t=>{
+ const catalog={video:[{model:'independent',resolutions:['480p'],minSeconds:5,maxSeconds:10}]};
+ const {runner,cli,root}=await fixture(t,{completeMedia:true,catalog,pollIntervalMs:1});
+ const log=path.join(root,'submitted');
+ await fs.writeFile(path.join(root,'makaron'),'#!'+process.execPath+'\n'+
+   "import fs from 'node:fs';const a=process.argv.slice(2);fs.appendFileSync("+JSON.stringify(log)+",a.join(' ')+'\\n');"+
+   "if(a[1]==='create')console.log('Task ID: ticket-1');"+
+   "else if(a.join(' ')==='video status ticket-1 --wait')console.log('https://example.test/complete.mp4');"+
+   "else console.log('External provider processing')",{mode:0o700});
+ const a="makaron video create --video-model independent --duration 5 --script 'track'";
+ const requestToken={};
+ const result=await runner.execute(a,undefined,{fromLibrary:true,requestToken});
+ assert.deepEqual(result.media,{kind:'video',url:'https://example.test/complete.mp4',taskId:'ticket-1'});
+ const retry=await runner.execute(a.replace('track','repeat'),undefined,{fromLibrary:true,requestToken});
+ assert.equal(retry,result);
+ await assert.rejects((await cli.forCall()).execute('makaron video status ticket-1',undefined,{fromLibrary:true}),/本通话/u);
+ await assert.rejects(runner.execute('makaron video status ticket-1 --wait',undefined,{fromLibrary:true}));
+ assert.deepEqual((await fs.readFile(log,'utf8')).trim().split('\n'),[a.slice(8).replaceAll("'",""),'video status ticket-1 --wait']);
+});
+
+test('optional video aspect requires the catalogue-backed project and cannot inject another argument',async()=>{
+ const {createVisualExecution}=await import('./media-cli-policy.mjs');
+ const args={kind:'video',prompt:'waves',aspect:'16:9',seconds:5};
+ assert.throws(()=>createVisualExecution(args));
+ assert.match(createVisualExecution(args,{videoAspect:true}).command,/--aspect 16:9 /u);
+ for(const aspect of ['16:9 --out','0:4',[],null])assert.throws(()=>createVisualExecution({...args,aspect},{videoAspect:true}));
+});

@@ -131,7 +131,7 @@ test('page requests are validated and bounded', () => {
 test('the model stream is read as server-sent deltas with thinking off', async () => {
   const requests = [];
   const sse = ['data: {"choices":[{"delta":{"content":"{\\"op\\":"}}]}\n\ndata: {"choices":[{"delta":{"con', 'tent":"\\"none\\"}"}}]}\n\n: ping\n\ndata: [DONE]\n\ndata: {"choices":[{"delta":{"content":"late"}}]}\n\n'];
-  const fetchImpl = async (url, init) => { requests.push({url, init}); return {ok: true, status: 200, body: (async function* () { for (const part of sse) yield Buffer.from(part); })()}; };
+  const fetchImpl = async (url, init) => { requests.push({url, init}); return new Response(ReadableStream.from(sse.map(part => Buffer.from(part)))); };
   const complete = createChatCompletionStream({apiKey: 'test-key', model: 'm', endpoint: 'https://model.invalid/chat', extra: {thinking: {type: 'disabled'}}, fetchImpl});
   let text = '';
   for await (const chunk of complete({messages: [{role: 'user', content: 'x'}]})) text += chunk;
@@ -357,6 +357,41 @@ test('a script\'s page is started when the script arrives; the caller\'s screen 
   assert.equal(calls, 1);
   // Words that are not in the script are a new reply.
   assert.notEqual((await director.run({owner: 'c', trigger: 'assistant_end', clientRev: director.scene('c').rev, turns: [{role: 'assistant', text: '佛罗伦萨其实更适合慢慢逛，两天就够了。'}]})).reason, 'same');
+});
+
+test('the optional standby gets the entire original board request and only one draw can win',async()=>{
+  const {hedged}=await import('./board-director.mjs');
+  const messages=[{role:'system',content:'unchanged model instructions'},{role:'user',content:'讲解稿'.repeat(1400)}];
+  for(const state of ['stalled','empty','failed','quick']){
+    let attempts=0,primary;
+    const complete=async function*({signal}){
+      primary=signal;
+      if(state==='failed') throw Error('offline');
+      if(state==='quick'){yield 'primary';return;}
+      yield '';
+      if(state==='stalled') await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+    };
+    const standby=async function*(request){
+      attempts++;
+      assert.equal(request.messages,messages);
+      yield 'second';yield ' answer';
+    };
+    const chunks=[];
+    for await(const chunk of hedged(complete,{messages,standby},10)) chunks.push(chunk);
+    assert.equal(attempts,state==='quick'?0:1);
+    assert.equal(primary.aborted,state!=='quick');
+    assert.deepEqual(chunks,state==='quick'?['primary']:['second',' answer']);
+  }
+});
+
+test('aborting a late board before the delay never starts the standby',async()=>{
+  const {hedged}=await import('./board-director.mjs');
+  const stop=new AbortController();
+  let attempts=0;
+  const complete=async function*(){stop.abort();};
+  const standby=async function*(){attempts++;yield 'should not arrive';};
+  for await(const chunk of hedged(complete,{messages:[],signal:stop.signal,standby},10)) assert.fail(chunk);
+  assert.equal(attempts,0);
 });
 
 test('hedged: a reply that has not started in time is raced by a second request', async () => {
@@ -860,5 +895,26 @@ test('individually cued photographs continue beyond a single hero print', async 
     const pages = board.canvas('c').zones;
     assert.deepEqual(pages.flatMap(z=>[...scenePictures(z)]),names);
     assert.deepEqual(pages.map(z=>scenePictures(z).size),[6,3]);
+  }
+});
+
+test('adding labels to a pair of pictures in the same answer keeps the original gallery', async () => {
+  const items = [picture('a', '钟楼', '老城 钟楼'), picture('b', '石桥', '老城 石桥')];
+  const user = {role:'user', text:'两张老城照片并排，标上年代'};
+  const script = '钟楼建于明代，石桥建于清代。';
+  for (const repeated of [false, true]) {
+    const replies = [
+      line({op:'scene', title:'老城'}) + line({op:'put', block:{id:'g', t:'list', look:'gallery', items}}),
+      line({op:'put', block:{id:'g', t:'list', ...(repeated && {look:'gallery'}),
+        items:items.map((item, cue) => ({...item, d:cue ? '清代' : '明代', cue}))}}),
+    ];
+    const board = createBoardDirector({stream:await cuePage(), complete:async function* () { yield replies.shift(); }});
+    await board.run({owner:'c', trigger:'user', turns:[user], unscripted:true});
+    assert.equal(board.scene('c').blocks[0].look, 'gallery');
+    board.note('c', {title:'老城', script, lines:[{say:script, show:'list 带图，标出年代'}]});
+    await board.run({owner:'c', trigger:'assistant_progress', turns:[user,{role:'assistant',text:script}]});
+    const [first] = board.scene('c').blocks;
+    assert.deepEqual(first.items.map(i=>i.d), ['明代','清代']);
+    assert.equal(first.look, 'gallery');
   }
 });

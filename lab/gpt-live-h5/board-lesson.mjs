@@ -4,7 +4,7 @@
 // sentence, so the two cannot disagree. V then speaks the script verbatim and
 // the page reveals each piece when the audio reaches the words it hangs on.
 import {photoCount} from './board-photo.mjs';
-import {BOARD_INSTRUCTIONS} from './board-director.mjs';
+import {BOARD_INSTRUCTIONS, boardSkills, wantsModel} from './board-director.mjs';
 import {applyOp, emptyScene, loose, normalizeOp} from './board-scene.mjs';
 import {thinkInstructions, thoughtOf} from './lite-backend.mjs';
 
@@ -185,7 +185,7 @@ const sentences = value => (Array.isArray(value) ? value : []).map(line => Strin
 /** The script as V is given it: sentences in Latin letters need a space between them. */
 export const spokenScript = lines => lines.reduce((all, line) => all + (all && /[A-Za-z0-9.,!?'")]$/u.test(all) && /^[A-Za-z0-9"'(]/u.test(line) ? ' ' : '') + line, '');
 const asks = line => /[？?]\s*$/u.test(line);
-const DIAGRAMS = new Set(['tiles', 'formula', 'timeline', 'versus', 'overlap', 'stack', 'scale', 'draw']);
+const DIAGRAMS = new Set(['tiles', 'formula', 'timeline', 'versus', 'overlap', 'stack', 'scale', 'draw', 'model']);
 const targets = block => block.t === 'compare' ? block.cols : block.t === 'flow' ? block.nodes : block.items ?? [];
 // 凯旋门 is 巴黎凯旋门 under a shorter name; 火 is not 小火龙.
 const sameThing = (name, picture) => name.includes(picture) || name.length >= 3 && picture.includes(name);
@@ -547,8 +547,7 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
       return {say, sentences: lesson.say};
     },
     /** Whether the board draws an answer from its speaker's own picture hints (`narrate`). */
-    narrates: Boolean(director?.streams === true && complete),
-    /** The writer's own picture-hint rules, reworded for a voice that writes them inline (`voiceHintRules`). */
+    narrates: Boolean(director?.streams === true && complete), boardSkills,
     hintRules: director?.streams === true && complete ? voiceHintRules(plainScript) : '',
     /**
      * An answer V wrote with a picture hint for each line (a voice model that explains in its own words, Ultra):
@@ -557,9 +556,9 @@ export function createLessonWriter({complete, fallback = null, director, photoGa
      */
     narrate({owner, ask = '', title = '', lines = [], partial = false, result = false} = {}) {
       if (!owner || director?.streams !== true || !complete) return false;
-      // Inline speech is already written. Keep its cues for the whole spoken window.
-      const limit = SPOKEN_LINES;
-      const kept = (Array.isArray(lines) ? lines : []).map(line => ({say: String(line?.say ?? '').replace(/\s+/gu, ' ').trim(), show: note(line?.show)})).filter(line => line.say).slice(0, limit);
+      const spoken = (Array.isArray(lines) ? lines : []).map(line => ({say: String(line?.say ?? '').replace(/\s+/gu, ' ').trim(), show: note(line?.show)})).filter(line => line.say);
+      // The final moves of a 3D explanation may follow a long flight, assembly or experiment.
+      const kept = wantsModel({lines: spoken}) ? spoken : spoken.slice(0, SPOKEN_LINES);
       if (!kept.some(line => line.show)) return false;
       const words = spokenScript(kept.map(line => line.say));
       if (!partial) {

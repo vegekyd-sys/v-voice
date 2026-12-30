@@ -23,6 +23,7 @@ const CLOSED = 'TTS_STREAM_FINAL_REASON_CLOSED';
 const FIRST_CLAUSE_SETUP_MS = 350;
 const FIRST_CLAUSE_READY_MS = 750;
 const STANDBY_CHECK_MS = 500;
+const OPUS_FINAL_GRACE_MS = 650;
 const WARM_RTT_MS = FIRST_CLAUSE_SETUP_MS / 2;
 const STALL_CHECK_MS = 2000;
 const PONG_GRACE_MS = 1500;
@@ -113,6 +114,7 @@ function speechSink({transport,opus,report},emit) {
       }
       decoder.write(audio);
     },
+    get opusComplete() {return opus && decoder.complete() && lineStart==null;},
     finish() {decoder.finish(); completed=true;},
     close() {
       decoder.close?.();
@@ -156,16 +158,16 @@ function prepareClause(socket,piece,report) {
 }
 
 // JSONL can split a UTF-8 character or PCM sample between packets.
-async function httpSpeech({voice, headers, config, content, sink, fetchImpl, signal, timeoutMs}) {
+async function httpSpeech({voice, headers, config, content, sink, fetchImpl, signal, timeoutMs, recoverOpusTail}) {
   const idle = new AbortController();
   const timer = setTimeout(() => idle.abort(), timeoutMs);
   try {
-    await httpStream({voice, headers, config, content, sink, fetchImpl,
+    await httpStream({voice, headers, config, content, sink, fetchImpl, recoverOpusTail,
       signal:AbortSignal.any([signal, idle.signal]), timer});
   } finally { clearTimeout(timer); }
 }
 
-async function httpStream({voice, headers, config, content, sink, fetchImpl, signal, timer}) {
+async function httpStream({voice, headers, config, content, sink, fetchImpl, signal, timer, recoverOpusTail}) {
   const response = await fetchImpl('https://' + HOST + voice + '/streaming', {
     method:'POST', signal, headers: {...headers, 'Content-Type':'application/json'},
     body: JSON.stringify({...config, text:content, voice_settings:{...config.voice_settings, fidelity_boost:false}}),
@@ -177,6 +179,7 @@ async function httpStream({voice, headers, config, content, sink, fetchImpl, sig
   const input = Readable.fromWeb(response.body);
   const lines = createInterface({input, crlfDelay: Infinity});
   input.prependListener('data',sink.bodyChunk);
+  let tail, stalled=false;
   try {
     for await (const line of lines) {
       if (!line.trim()) continue;
@@ -185,11 +188,19 @@ async function httpStream({voice, headers, config, content, sink, fetchImpl, sig
       if (frame.event === 'audio') {
         sink.write(frame.audio);
         if (frame.audio) timer.refresh();
+        // A one-clause HTTP rescue can deliver a complete Ogg stream but
+        // stall before the JSON close. Do not lose the rest of the reply
+        // to the 10s body watchdog or send a second copy of this clause.
+        if (recoverOpusTail && sink.opusComplete && !tail) {
+          tail=setTimeout(()=>{stalled=true; lines.close();},OPUS_FINAL_GRACE_MS);
+        }
       }
       if (frame.event === 'final' && frame.is_final === true && frame.reason === CLOSED) return sink.finish();
+      if (frame.event === 'final' && tail) throw Error('Seed3 unexpected final');
     }
+    if (stalled && !signal.aborted && sink.opusComplete) return sink.finish();
     throw Error('Seed3 missing final');
-  } finally { input.off('data',sink.bodyChunk); lines.close(); input.destroy(); }
+  } finally { clearTimeout(tail); input.off('data',sink.bodyChunk); lines.close(); input.destroy(); }
 }
 
 // The same hostname can return many edges. Remember only recent transfer
@@ -476,7 +487,7 @@ async function firstReady(a,b) {
   finally { clearTimeout(timer); }
 }
 
-export function createSeed3Speech({apiKey, transport, retryHttp = false, shareStandby = false, opus = true, timeoutMs = 10000, openingRetryMs = timeoutMs, openingSetupMs = FIRST_CLAUSE_SETUP_MS, fetchImpl = fetch,
+export function createSeed3Speech({apiKey, transport, retryHttp = false, recoverOpusTail = false, shareStandby = false, opus = true, timeoutMs = 10000, openingRetryMs = timeoutMs, openingSetupMs = FIRST_CLAUSE_SETUP_MS, fetchImpl = fetch,
   createWebSocket = (url, options) => new WebSocket(url, options)} = {}) {
   if (!apiKey || !['ws','http'].includes(transport)) return null;
   // May share more of the *same* 750ms ready budget with the TCP
@@ -853,7 +864,7 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
               });
               const config=settings(randomUUID(),language,render!=null,soft);
               try {
-                await httpSpeech({voice,headers:headers(),config,content:render??text,sink,fetchImpl,signal:retrySignal,timeoutMs});
+                await httpSpeech({voice,headers:headers(),config,content:render??text,sink,fetchImpl,signal:retrySignal,timeoutMs,recoverOpusTail});
                 retrySignal.throwIfAborted();
               } catch (error) {
                 if (signal.aborted || !first || emitted) throw error;

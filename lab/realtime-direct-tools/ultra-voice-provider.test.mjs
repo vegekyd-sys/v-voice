@@ -2632,6 +2632,106 @@ test('a receipt between two opening audio packets preserves both before the answ
   assert.deepEqual(finalSpeech(h),['我查一下。','晴天。']);
 });
 
+test('D keeps a third playback read for the settled revision without acting on old decisions',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const mode of ['hold','continue','closed','other reply','older revision']) {
+    const b=Object.create(UltraVoiceBridge.prototype), held=[], gates=[];
+    let id='r1';
+    Object.assign(b,{workspace:{},enableAgentFloor:true,clientPlaying:true,history:[],finalEnd:0,playingSince:10,
+      asrClock:{mic:t=>t},now:Date.now,evidence:{at:()=>2300,between:()=>({voice:true})},
+      request:{agentYield:true,spokenSoFar:()=>({responseId:id,said:'A',ahead:'B'}),
+        previewYield:target=>target===id && held.push(target)},
+      chat:async function*(req){
+        const g=Promise.withResolvers();gates.push({...g,req});
+        yield {type:'text',text:await g.promise};
+      }});
+    const flush=()=>new Promise(resolve=>setImmediate(resolve));
+    b.playbackDraft('one',500,1450);
+    b.playbackDraft('one two',500,1510);
+    b.playbackDraft('one two three',500,1640);
+    assert.equal(gates.length,2);
+    for(const g of gates)g.resolve('L');
+    await flush();
+    assert.deepEqual(held,[]);
+    t.mock.timers.tick(250);
+    b.playbackDraft('newest',500,1990);
+    t.mock.timers.tick(299);
+    assert.equal(gates.length,2);
+    if(mode==='closed')b.cancelRead();
+    if(mode==='other reply')id='r2';
+    t.mock.timers.tick(1);
+    if(mode==='closed'||mode==='other reply')assert.equal(gates.length,2);
+    else {
+      assert.equal(gates.length,3);
+      assert.match(gates[2].req.messages.at(-1).content,/newest/);
+      if(mode==='older revision')b.playbackDraft('change',500,2110);
+      gates[2].resolve(mode==='continue'?'K':'L');
+    }
+    await flush();
+    t.mock.timers.tick(500);
+    assert.deepEqual(held,mode==='hold'?['r1']:[],mode);
+    assert(gates.length<=3);
+    b.cancelRead();
+  }
+});
+
+test('only a fresh keep on the same extended draft can withdraw a D preview before primary recognition',async t=>{
+  for (const mode of ['extend','unknown','reaffirm','revised','cancelled','changed','separate','standard']) {
+    const b=Object.create(UltraVoiceBridge.prototype),holds=[],probes=[];
+    let id='voice';
+    Object.assign(b,{workspace:mode!=='standard'?{openclaw:{}}:undefined,enableAgentFloor:true,clientPlaying:true,
+      history:[],finalEnd:0,playingSince:10,now:Date.now,asrClock:{mic:t=>t},
+      evidence:{at:()=>2000,between:()=>({voice:true})},
+      request:{agentYield:true,spokenSoFar:()=>({responseId:id,said:'A',ahead:'B'}),
+        previewYield:(target,on=true)=>target===id && holds.push(on)},
+      chat:async function*(req){const gate=Promise.withResolvers();probes.push({...gate,req});yield {type:'text',text:await gate.promise};}});
+    const flush=()=>new Promise(resolve=>setImmediate(resolve));
+    b.playbackDraft('first',500,1300);
+    probes[0].resolve('L');
+    await flush();
+    assert.deepEqual(holds,[true]);
+    b.playbackDraft('first part',mode==='separate'?1700:500,1900,0);
+    if(mode==='standard'||mode==='separate') assert.equal(probes.length,1);
+    else {
+      assert.equal(probes.length,2);
+      if(mode==='revised')b.playbackDraft('first part again',500,1970);
+      if(mode==='cancelled')b.cancelRead();
+      if(mode==='changed')id='another';
+      probes[1].resolve(mode==='unknown'?'U':mode==='reaffirm'?'L':'K');
+      await flush();
+    }
+    assert.deepEqual(holds,mode==='extend'?[true,false]:[true],mode);
+    assert.deepEqual(b.history,[]);
+    assert(probes.every(p=>!p.req.tools.length));
+    b.cancelRead();
+  }
+});
+
+test('D counts time already queued behind two reads when a revision settles',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const b=Object.create(UltraVoiceBridge.prototype), gates=[], held=[];
+  let now=0;
+  Object.assign(b,{workspace:{},enableAgentFloor:true,clientPlaying:true,history:[],finalEnd:0,playingSince:10,
+    asrClock:{mic:t=>t},now:()=>now,evidence:{at:()=>2200,between:()=>({voice:true})},
+    request:{agentYield:true,spokenSoFar:()=>({responseId:'r'}),previewYield:id=>held.push(id)},
+    chat:async function*(req){const gate=Promise.withResolvers();gates.push({...gate,req});yield {type:'text',text:await gate.promise};}});
+  b.playbackDraft('a',500,1400);
+  b.playbackDraft('ab',500,1500);
+  b.playbackDraft('abc',500,1600);
+  now=330;
+  b.playbackDraft('abc',500,1600);
+  gates[0].resolve('L');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(held,[]);
+  assert.equal(gates.length,3);
+  assert.match(gates[2].req.messages.at(-1).content,/abc/);
+  gates[1].resolve('K');
+  gates[2].resolve('L');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(held,['r']);
+  b.cancelRead();
+});
+
 test('playback hints: only a current voiced, non-echo, unequivocal decision can affect its own reply',async()=>{
   for(const mode of ['L','K','U','malformed','retired','revised','echo','ambiguous','unvoiced','cancelled','disabled','old']){
     const b=Object.create(UltraVoiceBridge.prototype), gate=Promise.withResolvers(), held=[], probes=[];
@@ -2656,6 +2756,34 @@ test('playback hints: only a current voiced, non-echo, unequivocal decision can 
     if(['disabled','old','echo','unvoiced'].includes(mode))assert.equal(probes.length,0,mode);
     assert.deepEqual(held,mode==='L'?['r1']:[],mode);
     assert.deepEqual(b.history,[]);
+  }
+});
+
+test('D can change recognizers before ready, never on the standard phone or after hangup',async()=>{
+  for(const mode of ['workspace','ordinary','ended','rejected','backup-failed']){
+    const counts=[], gate=Promise.withResolvers();
+    const backup={connect:async()=>{counts.push('connect');if(mode==='backup-failed')throw Error('unavailable');},
+      append:()=>counts.push('audio'),close:()=>counts.push('closed')};
+    const primary={connect:()=>gate.promise,close:()=>counts.push('retire'),
+      fallbackOnQuota:()=>{counts.push('check');return mode==='rejected'?null:backup;}};
+    const chat=()=>{};chat.withWorkspace=()=>chat;
+    const bridge=new UltraVoiceBridge({tools:[],instructions:'test',inputSampleRate:16000,
+      onDiagnostic:e=>counts.push(e.kind),onReady:()=>counts.push('ready')},{
+        chat,workspace:mode==='ordinary'?null:{close(){}},speak(){},createAsr:()=>primary});
+    const ready=bridge.connect();
+    bridge.sendAudio(Buffer.alloc(640));
+    if (mode==='ended') bridge.close();
+    gate.reject(Error('quota'));
+    if(mode==='workspace'){
+      await ready;bridge.sendAudio(Buffer.alloc(640));
+      assert.deepEqual(counts,['check','retire','connect','quota-fallback-volc','ready','audio']);
+    }else{
+      await assert.rejects(ready);
+      assert(!counts.includes('ready'));
+      assert.equal(counts.includes('connect'),mode==='backup-failed');
+      assert(!counts.includes('audio'));
+    }
+    bridge.close();
   }
 });
 

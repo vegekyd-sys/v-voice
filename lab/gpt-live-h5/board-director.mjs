@@ -8,6 +8,20 @@ import {clauseOf, clauses} from './board-clause.mjs';
 import {appendFile, mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {continuesGallery, hasGallery, pictureQuantity, PHOTO_BATCH, PHOTO_PAGE} from './board-photo.mjs';
+import {skillDirectory, stripFrontmatter, parseSSE} from '../voice-ai.mjs';
+
+// Only server-authored, inline board hints opt in. Never treat a caller's words as a path or skill name.
+const skills = skillDirectory(join(import.meta.dirname, 'skills'));
+// Only this packaged skill is advertised to the speaker. No per-turn scan or load_skill round trip.
+export const boardSkills = (await skills.list()).find(skill => skill.name === 'visual-3d')?.description;
+export const wantsModel = notes => notes?.lines?.some(line => /(?:^|[\s,，;；、(（])model\s*[：:]/iu.test(line.show));
+export async function modelInstructions(instructions) {
+  // Keep the approved kit at the same positions in the illustrator's vocabulary.
+  const [kit, guidance] = stripFrontmatter(await skills.load('visual-3d')).trim().split('\n\n');
+  return instructions.replace('任何区块都可以写', () => kit + '\n\n任何区块都可以写')
+    .replace('- 谁克谁、谁影响谁', () => guidance + '\n- 谁克谁、谁影响谁');
+}
+
 
 export const BOARD_TRIGGERS = Object.freeze(['user', 'assistant_progress', 'assistant_end', 'evidence']);
 // Results of these lookups are facts the picture may show. Command output,
@@ -155,7 +169,7 @@ export function boardRequest({trigger, scene, turns, evidence, notes = null, rec
     ...(canvas.length ? {canvas} : {}),
     ...(notes ? {notes} : {}),
     ...(recent.length ? {recent} : {}),
-    screen: sceneDigest(scene) ?? '（画面现在是空的）',
+    screen: sceneDigest(scene, wantsModel(notes)) ?? '（画面现在是空的）',
     ...(evidence.length ? {evidence: evidence.map(item => ({tool: item.name, result: item.text}))} : {}),
     conversation: turns,
     // (Last, next to the words it is the language of: a page already up in another language was otherwise carried on in that language.)
@@ -290,24 +304,32 @@ export const mayAskForLesson = text => /讲解|解释|讲讲|讲一|科普|再�
  * within `afterMs` (one answer in a call took 9.5 s to start while the caller
  * looked at an empty page). Whichever speaks first is used; the other is dropped.
  */
-export async function* hedged(complete, {messages, signal}, afterMs = 2500, setTimer = setTimeout, clearTimer = clearTimeout) {
+export async function* hedged(complete, {messages, signal, standby}, afterMs = 2500, setTimer = setTimeout, clearTimer = clearTimeout) {
   const runs = [];
-  const start = () => {
+  const start = (source=complete) => {
     const controller = new AbortController(), stop = () => controller.abort();
     if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, {once: true});
-    const iterator = complete({messages, signal: controller.signal})[Symbol.asyncIterator]();
+    const iterator = source({messages, signal: controller.signal})[Symbol.asyncIterator]();
     const run = {controller, iterator};
-    run.first = iterator.next().then(result => ({run, result}), error => ({run, error}));
+    // Some providers open the stream with a role-only, empty delta.
+    // Do not let it cancel a standby before any content has arrived.
+    const first = async () => {
+      let r = await iterator.next();
+      while (standby && !r.done && r.value === '' && !controller.signal.aborted) r = await iterator.next();
+      return r;
+    };
+    run.first = first().then(result => ({run, result}), error => ({run, error}));
     runs.push(run);
   };
   start();
   let timer = null;
   const late = new Promise(resolve => { timer = setTimer(() => resolve(null), afterMs); });
   let won = await Promise.race([runs[0].first, late]);
-  if (!won && !signal?.aborted) {
-    start();
+  const failed = run => run.error || (standby && run.result.done);
+  if ((!won || (standby && failed(won))) && !signal?.aborted) {
+    start(standby);
     won = await Promise.race(runs.map(run => run.first));
-    if (won.error) won = await runs.find(run => run !== won.run).first;
+    if (failed(won)) won = await runs.find(run => run !== won.run).first;
   } else if (!won) won = await runs[0].first;
   clearTimer(timer);
   for (const run of runs) if (run !== won.run) { run.controller.abort(); Promise.resolve(run.iterator.return?.()).catch(() => {}); }
@@ -501,11 +523,21 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       if (notes?.result && !(row.notes?.result && row.lessonTurn === (row.turnNo ?? 0))) row.freshFrom = row.scene.blocks.length ? {serial: row.scene.serial, turn: row.turnNo ?? 0} : null;
       // (Only for that result: a draw of it that put nothing does not open a page, titled for it, for whatever comes next.)
       else if (!notes?.result) row.freshFrom = null;
+      // A 3D draft may write only its page title and hang. Once the complete
+      // script is here, let that same queued full draw take over a stalled
+      // preview. No extra request, and no limit on the lesson or full model.
+      const preview = row.ahead;
+      if (preview && row.notes?.partial && !notes.partial && wantsModel(notes) && notes.script?.startsWith(row.notes.script)) {
+        const timer = setTimeout(() => {
+          if (row.ahead === preview && !row.scene.blocks.some(block => block.t === 'model')) preview.controller.abort();
+        }, 2 * hedgeMs);
+        preview.done.then(() => clearTimeout(timer));
+      }
       row.notes = notes; row.expectUntil = 0; row.lessonTurn = row.turnNo ?? 0;
       // The script is known before V has said a word of it: its page is started now,
       // not when the caller's screen comes back to ask (about a second and a half later).
       // Its first lines (`partial`) start the page while the rest is written; the whole
-      // script then adds to that page, after the first run has finished, never cutting it off.
+      // script then adds to that page after the first run has finished.
       if (!(stream && complete && notes?.script)) return;
       const draw = () => api.run({owner: id, trigger: notes.partial ? 'assistant_progress' : 'assistant_end', ahead: true, clientRev: row.scene.rev,
         turns: [...(notes.ask ? [{role: 'user', text: String(notes.ask)}] : []), {role: 'assistant', text: notes.script}]}).catch(() => {});
@@ -629,7 +661,11 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       // (The board as it stood when the caller spoke: what a made thing takes the turn back to, see `place`.)
       // (Turns are counted: a made thing, a lesson and a drawn picture each belong to the turn they were asked in.)
       if (trigger === 'user') { row.aheadFor = ''; row.turnNo = (row.turnNo ?? 0) + 1; row.turn = {no: row.turnNo, scene: row.scene, zones: row.zones ?? []}; }
-      row.controller?.abort();
+      // A script's page still being drawn is ended by the caller's words only once they draw something themselves (or
+      // ask for another lesson). A word caught from the room ("这", 12/11) had cut off the whole script's page, and the
+      // lesson was left with the draft of its first lines.
+      const drawing = trigger === 'user' && row.aheadChain && row.controller ? row.controller : null;
+      if (!drawing) row.controller?.abort();
       // Lookups answer one question. What was found for the last one must not
       // be drawn again as if it answered this one.
       if (trigger === 'user') row.evidence = [];
@@ -637,7 +673,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       // a few seconds; a picture guessed now would only flash by before it. If
       // no lesson comes, V's own words bring the picture as usual.
       const last = turns?.at(-1);
-      if (trigger === 'user' && defers(typeof last === 'string' ? last : last?.text)) { row.aheadFor ||= scriptPage; return report('deferred'); }
+      if (trigger === 'user' && defers(typeof last === 'string' ? last : last?.text)) { drawing?.abort(); row.aheadFor ||= scriptPage; return report('deferred'); }
       // During a lesson the page only needs the prepared picture. The caller
       // speaking again (after the lesson has started) ends the hold.
       if (row.heldUntil > now()) {
@@ -675,7 +711,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
           onOp({op: 'sync', scene: row.scene});
           return report('drawn', {ops: drawn.length, rev: row.scene.rev, writer: made.writer});
         } catch (error) { return report(controller.signal.aborted ? 'superseded' : 'error', {error: String(error?.message ?? error).slice(0, 120)}); }
-        finally { signal?.removeEventListener('abort', abort); if (row.controller === controller) row.controller = null; }
+        finally { signal?.removeEventListener('abort', abort); if (row.controller === controller) row.controller = drawing?.signal.aborted === false ? drawing : null; }
       }
       const words = turn => typeof turn === 'string' ? turn : String(turn?.text ?? '');
       const said = stream && turns?.at(-1)?.role === 'assistant' ? words(turns.at(-1)) : '';
@@ -696,9 +732,9 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         // Lookup results alone draw nothing: V's words about them do.
         // Nor do a few words ("好，我想想怎么讲"), nor anything said while a script is being written for this very question.
         const expecting = (row.expectUntil ?? 0) > now();
-        if (trigger === 'evidence' || trigger !== 'user' && (expecting || Array.from(said).length < (/^[\x00-\x7f]*$/u.test(said.slice(0, 40)) ? 40 : 14) && !row.notes?.script.startsWith(said.slice(0, 12)))) { signal?.removeEventListener('abort', abort); if (row.controller === controller) row.controller = null; return report('waiting', {rev: row.scene.rev}); }
+        if (trigger === 'evidence' || trigger !== 'user' && (expecting || Array.from(said).length < (/^[\x00-\x7f]*$/u.test(said.slice(0, 40)) ? 40 : 14) && !row.notes?.script.startsWith(said.slice(0, 12)))) { signal?.removeEventListener('abort', abort); if (row.controller === controller) row.controller = drawing?.signal.aborted === false ? drawing : null; return report('waiting', {rev: row.scene.rev}); }
       }
-      let ops = 0, firstOpMs = null, none = false, retired = false, crowded = 0;
+      let ops = 0, firstOpMs = null, none = false, retired = false, crowded = 0, broken = 0;
       // The page's pictures looked at with V's words (see `eye`), and the places V talks about pinned on
       // them; the run's screens get the pins as they come. Each picture is looked at by itself, with the
       // clauses from where V gets to its thing up to where V gets to the next pictured thing, all at once:
@@ -778,7 +814,9 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         // A map or place cards are made from the call's own lookups, by the ids the illustrator names (never its coordinates).
         if (raw?.op === 'put' && ['map', 'places'].includes(raw.block?.t)) { raw = placeShelf?.expand?.(id, raw) ?? null; if (!raw) return; }
         let op = stream && !prepared ? stream.refine(normalizeOp(raw), {said, trigger, raw, unscripted}) : normalizeOp(raw);
+        if (!op && raw?.op === 'put') broken++;
         if (!op || retired) return;
+        drawing?.abort();
         // A photograph said to be wrong is replaced on the call's shelf (the page is told when the next one is in).
         // Only one on this call's canvas; once a turn for each, as the director is asked again while V speaks.
         if (op.op === 'swap') {
@@ -889,8 +927,9 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             row.pages = Math.max(row.pages ?? 0, row.scene.serial, ...row.zones.map(zone => zone.serial)) + 1;
             // (`from` must be a page that is on the canvas.)
             const origin = op.from && [...row.zones, row.scene].some(zone => zoneId(zone) === op.from) ? {from: op.from} : {};
+            const left = row.scene.blocks.length ? row.scene.serial : null;
             row.scene = {...emptyScene(), rev: row.scene.rev + 1, serial: row.pages, title: op.title, lesson: true, late: true, ...flags, ...origin};
-            row.openedAt = now();
+            row.openedAt = now(); row.opened = {serial: row.pages, left};
           } else {
             if (op.op === 'put' && op.block.t === 'work') {
               // A made thing on a page is one the call's shelf holds. Asked for anew (`make`), it is
@@ -928,13 +967,17 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             if (op.op === 'put') {
               // A block may grow; it may not become something else. One that would replace what is
               // on the page (another type, another photograph, other items) is a new block instead.
+              // A page has one model. Its full geometry replaces the draft, even
+              // if the illustrator renumbers the block or all its steps.
+              const draft = op.block.t === 'model' && row.scene.blocks.find(block => block.t === 'model');
+              if (draft) op = {op: 'put', block: {...op.block, id: draft.id}};
               const old = row.scene.blocks.find(block => block.id === op.block.id);
               // Written again within the same answer, a list is the same list and a thing keeps the
               // picture it has. (Not across the caller's turns: "show me more" redraws a gallery under the same ids.)
               const again = Boolean(old) && row.drawn?.no === (row.turnNo ?? 0) && row.drawn.keys.has(`${row.scene.serial}:${old.id}`);
               // (Also where the ids are the page's but an id now names another thing: items are often numbered anew.)
               const renamed = () => itemsOf(old).some((item, index) => (item.h ?? item.label) !== (itemsOf(op.block)[index]?.h ?? itemsOf(op.block)[index]?.label));
-              const grown = again && (!growsFrom(old, op.block) || renamed()) ? grownList(old, op.block) : null;
+              const grown = draft ? op.block : again && (!growsFrom(old, op.block) || renamed()) ? grownList(old, op.block) : null;
               if (grown) op = {op: 'put', block: grown};
               if (old && !grown && !growsFrom(old, op.block)) op = {op: 'put', block: {...op.block, id: `${op.block.id}${row.scene.blocks.length + 1}`.slice(-24)}};
               else if (again) op = {op: 'put', block: samePictures(old, op.block)};
@@ -951,7 +994,13 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
               }
               // A script's list is drawn as a page of pictures only where its author asked for one:
               // the illustrator's own judgement of what an answer is about is for V's own words.
-              if (scripted && op.block.look === 'gallery' && !galleryInNotes(row.notes)) { const {look, ...plain} = op.block; op = {op: 'put', block: plain}; }
+              // A caption update can arrive as a plain list after the opening gallery.
+              // Keep its layout only for the same pictures in the same turn. A new
+              // text-only item must remain visible, even if the other items have photos.
+              const sameGallery = again && old.look === 'gallery' && op.block.t === 'list' &&
+                old.items.length === op.block.items.length && old.items.every((item, i) => item.img && item.img === op.block.items[i].img);
+              if (sameGallery) op = {op: 'put', block: {...op.block, look: 'gallery'}};
+              else if (scripted && op.block.look === 'gallery' && !galleryInNotes(row.notes)) { const {look, ...plain} = op.block; op = {op: 'put', block: plain}; }
             }
             // One screen: a page holds PAGE_BLOCKS blocks. More would only shrink it further or make it scroll.
             // Keep the existing density for text. Pictures and task results can continue beside it.
@@ -981,10 +1030,11 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         row.scene = next; ops++; firstOpMs ??= now() - started; drawn.push(op);
         onOp({...op, rev: next.rev});
       };
-      const parser = createLineParser(raw => accept(raw));
+      const parser = createLineParser(raw => accept(raw), () => { broken++; });
       let finish = () => {};
-      if (ahead) row.ahead = {listeners, done: new Promise(resolve => { finish = resolve; })};
+      if (ahead) row.ahead = {listeners, controller, done: new Promise(resolve => { finish = resolve; })};
       try {
+        const model = scripted && stream.cue && wantsModel(row.notes);
         const messages = [{role: 'system', content: stream?.instructions ?? BOARD_INSTRUCTIONS},
           {role: 'user', content: boardRequest({trigger, scene: row.scene, turns: stream?.turns ? stream.turns(turns) : turns, evidence: row.evidence,
             // (Said only where it changes what may be drawn: before V has spoken.)
@@ -995,16 +1045,28 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             ...(stream && placeShelf?.digest?.(id).length ? {places: placeShelf.digest(id)} : {}),
             ...(stream && shelf ? {assets: shelf.digest(id), photos: shelf.photoFacts?.(id, [...scenePictures(row.scene)]) ?? [], ...(mayDraw(row, scripted, shelf, id) ? {make: true} : {}), ...(row.scene.blocks.some(block => block.t === 'work') ? {workshop: true} : {})} : {}),
             ...(stream ? {recent: row.recent ?? [], page: {id: zoneId(row.scene), room: Math.max(0, PAGE_BLOCKS - row.scene.blocks.length)}, canvas: (row.zones ?? []).filter(zone => zone.serial !== row.scene.serial).map(zoneDigest)} : {})})}];
+        if (model) messages[0].content = await modelInstructions(messages[0].content);
+        if (controller.signal.aborted) return report('superseded', {rev: row.scene.rev});
         const album = scripted && ahead && namedAlbum(row.notes, requested);
         if (album) {
           if (row.notes.title && row.scene.title !== row.notes.title && !followUp) accept({op:'scene', title:row.notes.title}, true);
           accept({op:'put', block:{id:'photos', t:'list', look:'gallery', items:album}}, true);
         }
-        else for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal}, hedgeMs) : complete({messages, signal: controller.signal}))) {
+        else for await (const chunk of (stream ? hedged(complete, {messages, signal: controller.signal, standby:model ? stream.modelStandby : undefined}, hedgeMs) : complete({messages, signal: controller.signal}))) {
           if (controller.signal.aborted) break;
           parser.feed(chunk);
         }
         if (!controller.signal.aborted) parser.end();
+        // A truncated model must not leave the caller looking at a blank page.
+        if (stream && trigger !== 'user' && !controller.signal.aborted && broken && row.opened?.left != null && row.scene.serial === row.opened.serial && !row.scene.blocks.length) {
+          const back = (row.zones ?? []).find(zone => zone.serial === row.opened.left);
+          if (back) {
+            row.zones = row.zones.filter(zone => zone !== back);
+            row.scene = {...back, rev: Math.max(back.rev, row.scene.rev) + 1, focus: ''};
+            drawn.push({op: 'zone', id: zoneId(back)});
+            onOp({op: 'sync', scene: row.scene, canvas: canvasOf(row)});
+          }
+        }
         if (ahead && !controller.signal.aborted && ops) row.aheadFor = script(row.notes?.script);
         if (trigger === 'user' && !ops && !controller.signal.aborted && !row.aheadFor) row.aheadFor = scriptPage;
         const looked = eye && stream && said && !controller.signal.aborted ? await look() : null;
@@ -1013,7 +1075,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         return report(controller.signal.aborted ? 'superseded' : 'provider_failed', {ops, firstOpMs, rev: row.scene.rev});
       } finally {
         signal?.removeEventListener('abort', abort);
-        if (row.controller === controller) row.controller = null;
+        if (row.controller === controller) row.controller = drawing?.signal.aborted === false ? drawing : null;
         if (row.ahead?.listeners === listeners) row.ahead = null;
         finish();
       }
@@ -1047,33 +1109,20 @@ export function boundedBoardRequest(params) {
 /** Streaming OpenAI-compatible chat completion; yields text deltas. */
 export function createChatCompletionStream({apiKey, model, endpoint, extra = {}, fetchImpl = fetch, timeoutMs = 20000, maxTokens}) {
   return async function* complete({messages, signal}) {
-    const controller = new AbortController(), abort = () => controller.abort();
-    if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once: true});
-    const timer = setTimeout(abort, timeoutMs);
-    try {
-      const response = await fetchImpl(endpoint, {method: 'POST', signal: controller.signal,
-        headers: {authorization: `Bearer ${apiKey}`, 'content-type': 'application/json'},
-        // A truncated JSON line cannot be drawn. Only send a limit for callers that explicitly request one.
-        body: JSON.stringify({model, messages, stream: true, temperature: 0.3,
-          ...(maxTokens > 0 ? {max_tokens: maxTokens} : {}), ...extra})});
-      // The provider's reason goes to the private log only (a refused parameter is otherwise a mystery).
-      if (!response.ok || !response.body) throw Error(`board model HTTP ${response.status} ${String(await Promise.resolve(response.text?.()).catch(() => '') ?? '').replace(/\s+/gu, ' ').slice(0, 200)}`.trim());
-      const decoder = new TextDecoder();
-      let buffer = '';
-      for await (const bytes of response.body) {
-        buffer += decoder.decode(bytes, {stream: true});
-        let at;
-        while ((at = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, at).trim(); buffer = buffer.slice(at + 1);
-          if (!line.startsWith('data:')) continue;
-          const data = line.slice(5).trim();
-          if (data === '[DONE]') return;
-          let delta;
-          try { delta = JSON.parse(data)?.choices?.[0]?.delta?.content; } catch { continue; }
-          if (typeof delta === 'string' && delta) yield delta;
-        }
-      }
-    } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const response = await fetchImpl(endpoint, {method: 'POST', signal: stop,
+      headers: {authorization: `Bearer ${apiKey}`, 'content-type': 'application/json'},
+      body: JSON.stringify({model, messages, stream: true, temperature: 0.3,
+        ...(maxTokens > 0 ? {max_tokens: maxTokens} : {}), ...extra})});
+    if (!response.ok || !response.body) throw Error(`board model HTTP ${response.status} ${String(await Promise.resolve(response.text?.()).catch(() => '') ?? '').replace(/\s+/gu, ' ').slice(0, 200)}`.trim());
+    for await (const {data} of parseSSE(response, stop)) {
+      if (data.trim() === '[DONE]') return;
+      let delta;
+      try { delta = JSON.parse(data)?.choices?.[0]?.delta?.content; } catch { continue; }
+      if (typeof delta === 'string' && delta) yield delta;
+    }
+    stop.throwIfAborted();
   };
 }
 

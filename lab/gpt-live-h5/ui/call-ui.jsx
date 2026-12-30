@@ -4,7 +4,7 @@
 import React, {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createPortal, flushSync} from 'react-dom';
-import {callCaption, clock, conversationItems, phonePresentation, resolveStatus, roomSpeaker, splitTurns, voiceChoice} from '../call-view.mjs';
+import {callCaption, clock, conversationItems, phonePresentation, resolveStatus, roomSpeaker, splitTurns, voiceChoice, workLine} from '../call-view.mjs';
 import {openAppWithFallback, refreshBindingOnExpiry} from '../app-handoff.mjs';
 import {Board, ConversationPhotos} from './board.jsx';
 import {ReportReplay} from './board-replay.jsx';
@@ -257,7 +257,28 @@ function FoldedTurns({rows, options, animate, onToggle}) {
   </>;
 }
 
-function Conversation({state, options, attachments, history, setHistory, onOverflow, wide, photos,now,actions}) {
+// A single ink stroke follows the work, like V's pen on the board. The
+// words change in place and are never appended to the transcript.
+function WorkLine({work}) {
+  // Show the first step immediately. A second tool can return in 35 ms.
+  // Let adjacent steps settle without blinking or queuing stale labels.
+  const [text, setText] = useState(work.text);
+  useEffect(() => {
+    if (work.text === text) return;
+    const timer = setTimeout(() => setText(work.text), 180);
+    return () => clearTimeout(timer);
+  }, [text, work.text]);
+  const stroke = 'M2 10 C6 10 7 4 9 4 S12 16 15 16 S21 2 25 2 C28 2 22 11 26 11 Q28 11 30 9';
+  return <span className="work-line" role="status" aria-atomic="true">
+    <svg viewBox="0 0 32 18" aria-hidden="true">
+      <path d={stroke} opacity=".28"/><path d={stroke} pathLength="1"/>
+    </svg>
+    <span className="work-words" key={text}>{text}</span>
+    {work.canTalk && <span className="work-hint">可以接着聊</span>}
+  </span>;
+}
+
+function Conversation({state, options, attachments, history, setHistory, onOverflow, wide, photos,now,actions,work}) {
   const caller=roomSpeaker(state.listening);
   const skipped=state.listening?.missed.filter(r=>r.person && r.reason==='voice' && now-r.at<30000)
     .map(r=>({...r,key:'aside-'+r.id,role:'user',listenOnly:true,skip:true}));
@@ -287,7 +308,7 @@ function Conversation({state, options, attachments, history, setHistory, onOverf
     const el = scroller.current;
     pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
   };
-  if (!all.length && !state.callerCaption) return <div className="conversation" />;
+  if (!all.length && !state.callerCaption && !work) return <div className="conversation" />;
   return (
     <div className="conversation" data-history={String(history)}>
       {photos}
@@ -306,6 +327,7 @@ function Conversation({state, options, attachments, history, setHistory, onOverf
           : item.skip ? <Aside key={item.key} row={item} actions={actions}/>
           : <Turn key={item.key} row={item} options={options} />)}
         {state.callerCaption && <article className="turn user" data-streaming="true" data-tone={caller?.tone}><span className="turn-who">{caller?.label ?? (state.listening?.room ? '听辨中' : '你')}</span><div className="turn-text">{state.callerCaption}</div></article>}
+        {work && <WorkLine work={work} />}
       </div>
     </div>
   );
@@ -917,6 +939,7 @@ function CallPage({view, actions, options}) {
   const main = useRef(null);
   const status = resolveStatus(state, now);
   const working = state.tasks.length > 0;
+  const work = workLine(state,now);
   const attachments = usePhotoMessages(state, actions, inCall);
   const firstNow = splitTurns(state.transcript, attachments.rows).now[0]?.key;
   useEffect(() => { if (!active) { setHistory(false); setSheet(false); setBoardHidden(null); } }, [active]);
@@ -932,7 +955,9 @@ function CallPage({view, actions, options}) {
   // any page is; the page adds only the explain / silent switch.
   const lessonState = inCall ? state.lessonState : null;
   const scene = inCall && (!state.tvHost || state.tvLayout === 'full') && (state.board?.blocks.length || state.board?.title) ? state.board : null;
-  const currentScene = scene || (inCall && (state.improv || state.recordings?.length) ? liveOnlyScene : null);
+  const app = inCall ? state.boardApp : null;
+  useEffect(()=>{ if (app) { setBoardHidden(null); setHistory(false); } },[app?.id]);
+  const currentScene = scene || (inCall && (app || state.improv || state.recordings?.length) ? liveOnlyScene : null);
   // On phones the board normally leaves just a one-line caption. Reveal
   // the conversation for a newly attached photo, not on each board update.
   const latestPhoto = attachments.rows.at(-1)?.key;
@@ -1048,9 +1073,9 @@ function CallPage({view, actions, options}) {
       <button id="changelogOpen" className="changelog-trigger" type="button" aria-haspopup="dialog" aria-controls="changelogDialog" aria-expanded="false" hidden={active}>
         <Icon d={SPARK} />更新日志
       </button>
-      <main ref={main} className="call-page" data-call={state.call} data-confirmation={Boolean(state.confirmation)} data-voice={voice} data-work={String(working)}
+      <main ref={main} className="call-page" data-call={state.call} data-confirmation={Boolean(state.confirmation)} data-voice={voice} data-work={String(working || Boolean(work))}
         data-alert={status && ['error', 'warn'].includes(status.key) ? status.key : undefined} data-history={String(!wide && history)} data-compact={String(compact)}
-        data-camera={cameraVisible || undefined} data-board={cameraVisible || board ? 'true' : undefined} data-lesson={lessonState ? 'true' : undefined}
+        data-camera={cameraVisible || undefined} data-app-page={app && board && !cameraVisible ? "true" : undefined} data-board={cameraVisible || board ? 'true' : undefined} data-lesson={lessonState ? 'true' : undefined}
         style={{'--avatar-size': Math.round(size) + 'px', '--controls-height': Math.ceil(controlsHeight) + 'px'}}>
         {state.call==='connected' && state.listening?.record==='recording' && ((cameraVisible && !showListening) || state.reading) &&
           <button type="button" className="ear-recording" aria-label="录音中，停止并保存" onClick={()=>actions.recordListening(false)}>● 录音中 · 停止</button>}
@@ -1103,17 +1128,18 @@ function CallPage({view, actions, options}) {
         </section>
         {inCall && <div className="camera-slot" ref={cameraHost} hidden={!cameraVisible}>
         </div>}
-        {board && !cameraVisible && <Board tv={state.tvHost} scene={board} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={state.boardCanvas} spoken={state.boardSpoken} caption={caption} loadPhoto={options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
+        {(app || board && !cameraVisible) && <Board app={app} hidden={Boolean(app && (!board || cameraVisible || state.reading))} tv={state.tvHost} scene={currentScene} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={state.boardCanvas} spoken={state.boardSpoken} caption={caption} loadPhoto={options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
           works={state.boardAssets ? {...state.boardAssets, viewPhoto, visible:options.boardWorks?.visible, pick: options.boardWorks?.pick, shown: options.boardWorks?.shown, save: options.boardWorks?.save, viewing: options.boardWorks?.viewing, autoSound: options.boardWorks?.autoSound, film: options.boardWorks?.film, inline: options.boardWorks?.inline, act: state.composer.enabled ? text => void actions.steer(text) : null}
             : options.boardWorks?.save ? {viewPhoto,save: options.boardWorks.save, viewing: options.boardWorks.viewing, autoSound: options.boardWorks.autoSound, film: options.boardWorks.film} : null}
           onReport={[...state.transcript.history, ...state.transcript.current].some(row => row.document) ? openReport : null} />}
         {inCall && (
           <aside className="chat-panel" aria-label="聊天内容">
             {shortCaption
-              ? <button type="button" className="board-now" onClick={() => setHistory(true)} aria-label="查看全部对话">
+              ? <button type="button" className="board-now" data-working={work ? true : undefined} onClick={() => setHistory(true)} aria-label="查看全部对话">
                   <SpokenCaption line={line} />
+                  {work && <WorkLine work={work} />}
                 </button>
-              : <Conversation attachments={attachments} now={now} actions={actions} photos={!wide && history && scene ? <ConversationPhotos scene={scene} canvas={state.boardCanvas} loadPhoto={options.loadBoardPhoto} works={{...state.boardAssets,...options.boardWorks,viewPhoto}} /> : null} state={state} options={options} history={wide || history} setHistory={setHistory} onOverflow={latchOverflow} wide={wide} />}
+              : <Conversation attachments={attachments} now={now} actions={actions} work={work} photos={!wide && history && scene ? <ConversationPhotos scene={scene} canvas={state.boardCanvas} loadPhoto={options.loadBoardPhoto} works={{...state.boardAssets,...options.boardWorks,viewPhoto}} /> : null} state={state} options={options} history={wide || history} setHistory={setHistory} onOverflow={latchOverflow} wide={wide} />}
             {!state.reading && <Controls attachments={attachments} key={state.callStartedAt} state={state} actions={actions} camera={cameraVisible && cameraOpen} cameraHost={cameraHost} cameraResult={cameraResult} onCamera={showCamera} onHeight={setControlsHeight}>{callInfo}</Controls>}
           </aside>
         )}

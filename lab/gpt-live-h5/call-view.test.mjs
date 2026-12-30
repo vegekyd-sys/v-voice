@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {callCaption, conversationItems, createCallView, phonePresentation, messageDisplay, resolveStatus, roomSpeaker, speakerDisplay, splitTurns, TRANSIENT_MS, voiceChoice, VOICE_SLOTS} from './call-view.mjs';
+import {callCaption, conversationItems, createCallView, phonePresentation, messageDisplay, resolveStatus, roomSpeaker, speakerDisplay, splitTurns, TRANSIENT_MS, voiceChoice, VOICE_SLOTS, workLine} from './call-view.mjs';
 import {createAvatarTasks} from './avatar-state.mjs';
 
 const connected = (patch = {}) => {
@@ -9,6 +9,30 @@ const connected = (patch = {}) => {
   return view;
 };
 const task = (patch = {}) => ({callId: 'c1', activity: 'web', stage: null, step: 0, startedAt: 0, ...patch});
+
+test('one ephemeral work line follows concurrent runs and never invents tasks, speech or completion',()=>{
+  const tasks=createAvatarTasks(), view=connected();
+  const step=(callId,stage)=>{
+    tasks.consume({type:'work.activity',callId,stage},100);
+    view.set({work:tasks.work,tasks:tasks.list()});
+  };
+  step('a','guide');
+  assert.equal(workLine(view.get(),200).text,'在看使用说明');
+  step('a','video'); step('b','page');
+  assert.equal(workLine(view.get(),10500).text,'视频正在生成');
+  assert.equal(workLine(view.get(),10500).canTalk,true);
+  assert.equal(tasks.size,0);
+  step('b','end');
+  tasks.consume({type:'tool.call',callId:'native',activity:'web'});
+  step('a','end');
+  assert.equal(workLine(view.get()).text,'在网上查资料');
+  assert.equal(tasks.completion,null);
+  tasks.reset(); step('bad','raw secret');
+  assert.equal(workLine(view.get()),null);
+  assert.deepEqual(view.get().transcript,{current:[],history:[]});
+  step('c','run'); view.set({call:'ending'});
+  assert.equal(workLine(view.get()),null);
+});
 
 test('direct media work keeps its actual stage and never presents itself as a backend task',()=>{
  const tasks=createAvatarTasks();
@@ -168,6 +192,100 @@ test('a backend task whose result goes to the call\'s Feishu chat says it takes 
  const tasks=createAvatarTasks();
  tasks.consume({type:'tool.call',callId:'job',name:'delegate_to_v',activity:'background',afterCall:true,resultsIn:'elsewhere'},1000);
  assert.equal(resolveStatus(connected({tasks:tasks.list(4000)}).get(),4000).hint,'挂断也会继续');
+});
+
+test('a long document and a created image or video keep independent sheets in either order',()=>{
+  const work={serial:2, title:'折纸狐狸', blocks:[{t:'work',asset:'a1'}]};
+  for(const board of [null,{serial:2,title:'准备中',blocks:[]},work]){
+    const v=connected({board});
+    v.boardEvent({action:'document',id:'draft',markdown:'# 分镜稿'},()=>{},100,()=>{});
+    v.set({board:work});
+    const report=v.get().boardApp.page;
+    assert.notEqual(report.serial,work.serial);
+    assert.equal(report.title,'分镜稿');
+    assert.deepEqual(report.blocks,[]);
+    assert.equal(v.get().board,work);
+    v.set({board:{...work,serial:3,blocks:[{t:'work',asset:'a2'}]}});
+    assert.equal(v.get().boardApp.page,report);
+  }
+});
+
+test('live Markdown reuses the current sheet without executing markup or acknowledging hidden text',()=>{
+  const page={serial:8,title:'眼镜',blocks:[]}, v=connected({board:page}), results=[];
+  const receive=(action,id,markdown)=>v.boardEvent({action,id,markdown,html:'bad'},r=>results.push(r),100,
+    (node,text)=>{node.text=text;});
+  const markdown='# 分镜稿\n\n<script>no()</script>';
+  receive('document','doc',markdown);
+  const app=v.get().boardApp, node={};
+  assert.equal(app.page,page);
+  assert.equal(app.title,'分镜稿');
+  assert.equal(app.html,undefined);
+  app.renderDocument(node);
+  assert.equal(node.text,markdown);
+  assert.equal(results.length,0);
+  receive('preparing','draft');
+  receive('discard','draft');
+  assert.equal(v.get().boardApp.renderDocument,app.renderDocument);
+  receive('document','bad','   ');
+  assert.equal(results.at(-1).shown,false);
+  assert.equal(v.get().boardApp.serial,'doc');
+  receive('document','revision','## 周二对照表\n\n本周比上周少一次');
+  assert.equal(v.get().boardApp.title,'周二对照表');
+  receive('document','untitled','第二版正文');
+  assert.equal(v.get().boardApp.title,page.title);
+  receive('open','next');
+  assert.equal(v.get().boardApp.renderDocument,undefined);
+  assert.deepEqual(page,{serial:8,title:'眼镜',blocks:[]});
+});
+
+test('an interactive drawing stays on its sheet and outside the recorded scene through edits and commands',()=>{
+  const v=connected(), results=[];
+  const receive=(action,id,extra)=>v.boardEvent({action,id,...extra},r=>results.push(r),100);
+  v.set({board:{serial:0,title:'',blocks:[]}});
+  receive('preparing','d');
+  assert.equal(v.get().boardApp.page,null);
+  assert.equal(v.get().boardApp.draft,'d');
+  assert.equal(v.get().boardApp.html,undefined);
+  const page={serial:1,title:'光',blocks:[{id:'a',t:'sticky',text:'重叠'}]};
+  v.set({board:page});
+  receive('open','a',{title:'三色光',html:'<button>红</button>',saved:true});
+  const first=v.get().boardApp;
+  assert.equal(first.page,page);
+  receive('preparing','e');
+  receive('discard','d');
+  assert.equal(v.get().boardApp.draft,'e');
+  receive('discard','e');
+  assert.equal(v.get().boardApp.serial,'a');
+  v.set({board:{serial:2,title:'下一页',blocks:[]}});
+  receive('click','b',{button:'红'});
+  assert.equal(v.get().boardApp.page,page);
+  assert.equal(v.get().boardApp.serial,'a');
+  assert.equal(v.get().boardApp.until,3600);
+  receive('open','new-caption',{title:first.title,html:first.html,note:'再试一次',saved:true});
+  assert.equal(v.get().boardApp.id,'new-caption');
+  assert.equal(v.get().boardApp.serial,'a');
+  assert.equal(v.get().boardApp.page,page);
+  assert.equal(v.get().boardApp.note,'再试一次');
+  assert.equal(v.get().boardApp.button,undefined);
+  receive('preparing','edit',{reading:true});
+  v.set({board:{serial:3,title:'插问',blocks:[]}});
+  receive('open','edited',{title:first.title,html:'<button>绿</button>',saved:true});
+  assert.equal(v.get().boardApp.page,page);
+  assert.equal(v.get().boardApp.serial,'edited');
+  assert.equal(v.get().board.title,'插问');
+  receive('discard','edit');
+  assert.equal(v.get().boardApp.serial,'edited');
+  receive('open','replacement',{title:first.title,html:'<button>蓝</button>',saved:true});
+  assert.equal(v.get().boardApp.serial,'replacement');
+  assert.equal(v.get().boardApp.page.serial,3);
+  assert.deepEqual(Object.keys(page),['serial','title','blocks']);
+  receive('close','c');
+  receive('inspect','f');
+  assert.equal(v.get().boardApp,null);
+  assert.deepEqual(results,[{shown:false,text:'closed'},{shown:false,error:'not-open'}]);
+  receive('preparing','g');
+  receive('discard','g');
+  assert.equal(v.get().boardApp,null);
 });
 
 test('a reconsidered phrase leaves the missed list and count just once',()=>{

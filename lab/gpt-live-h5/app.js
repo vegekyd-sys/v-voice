@@ -647,7 +647,7 @@ function avatarContext(snapshot = presentation.snapshot()) {
     taskOutcome:tasks.size ? 'pending' : tasks.completion ? tasks.completion.ok ? 'success' : 'error' : 'none'});
 }
 function taskState() {
-  view.set({ tasks: tasks.list(), cancelEnabled: tasks.size > 0 });
+  view.set({ tasks: tasks.list(), work: tasks.work, cancelEnabled: tasks.size > 0 });
   void avatar?.show(tasks.pose, tasks.completion);
   document.body.dataset.avatarState = tasks.size > 1 ? "very-busy" : tasks.size ? "busy" : "idle";
   avatarContext();
@@ -911,7 +911,7 @@ async function stopCall({failure}={}) {
     for(const clip of active.recordings?.values()??[])if(clip.recording)URL.revokeObjectURL(clip.recording);
     active.avatarTelemetry?.close();
     active.avatarReactions?.dispose();
-    active.board?.dispose(); active.boardAssets?.dispose(); clearInterval(active.boardFocusTimer); view.set({ board: null, boardCanvas: null, boardSpoken: null, boardAssets: null });
+    active.board?.dispose(); active.boardAssets?.dispose(); clearInterval(active.boardFocusTimer); view.set({ boardApp:null, board: null, boardCanvas: null, boardSpoken: null, boardAssets: null });
     active.lessonFeed?.close(); view.set({lessonState: null, voiceSessionId: null});
     for (const pending of active.boardPhotos?.values() ?? []) void pending.then(url => { if (url) URL.revokeObjectURL(url); });
     active.relay?.dispose();
@@ -1340,6 +1340,28 @@ async function startCall(options = {}) {
         onPlaybackActivity:speaking=>{if(call===active){active.improv?.setHostSpeaking(speaking);setVoiceState(speaking?'speaking':'listening');if(speakerCandidate())speakerEvent({type:'playback.activity',speaking});}},
         onEvent:value=>{
           if(call!==active)return;
+          if(value.type==='work.activity'){
+            if(value.voiceSessionId!==active.voiceSessionId)return;
+            tasks.consume(value);
+            view.set({work:tasks.work});
+            return;
+          }
+          if (value.type === 'board.app') {
+            if (value.asset && value.action==='open') {
+              const {id,mime}=value.asset;
+              value.loadAsset=async signal=>{
+                const response=await fetch(apiUrl('project-asset'),{method:'POST',signal,
+                  headers:{'content-type':'application/json'},body:JSON.stringify({voiceSessionId:active.voiceSessionId,id})});
+                if (!response.ok || call!==active || response.headers.get('content-type')!==mime) throw Error('媒体不可用');
+                return response.blob();
+              };
+            }
+            const receipt=result=>{
+              if (call===active) active.relay.sendDeviceResult({...result,type:'board.app.receipt',id:value.id});
+            };
+            view.boardEvent(value, receipt, performance.now());
+            return;
+          }
           if (value.type === 'lesson.transfer' && value.from === active.voiceSessionId) {
             const muted = view.get().muted;
             void stopCall().then(() => startCall({lessonFrom:value.from, muted}));
@@ -1392,7 +1414,14 @@ async function startCall(options = {}) {
           if(speakerCandidate()&&(value.type.startsWith('speaker.')||value.type.startsWith('end.')||value.type==='transcript'&&value.final||['audio.done','audio.clear','error','upload.backpressure'].includes(value.type)))speakerEvent(value);
           if (value.type === 'avatar.expression') { avatar?.expression(value.expression); return; }
       tasks.consume(value);
-          if(value.type==='backend.result')receiveDocument(active,value);
+          if(value.type==='backend.result'){
+            receiveDocument(active,value);
+            if(value.boardDocument && value.voiceSessionId===active.voiceSessionId){
+              view.boardEvent({action:'document',id:value.callId,markdown:value.text},result=>{
+                if(result.shown && call===active)documentShown(value.callId);
+              },performance.now(),renderMarkdown);
+            }
+          }
           if(value.type.startsWith('tool.'))taskState();
           if(value.type==='tool.result')active.board?.evidence();
           if(value.type.startsWith('tool.')||value.type==='backend.result')active.boardAssets?.poke();
@@ -1406,10 +1435,14 @@ async function startCall(options = {}) {
           if(value.type==='transcript'&&value.role==='assistant')active.vSpoke=true;
           if(value.type==='transcript'&&!(reservation.speakerRouting&&value.role==='user')) {
             active.relayTurns??={};
-            const id=active.relayTurns[value.role]??=crypto.randomUUID();
+            // Speech can close the row before its paced final arrives.
+            // A late final updates that same response, even across a newer one.
+            const id=value.role==='assistant' && value.responseId ?
+              'relay:'+value.responseId : active.relayTurns[value.role]??crypto.randomUUID();
+            if(!value.final)active.relayTurns[value.role]=id;
             renderTranscript(presentation.consume(value.final?{type:'turn.done',turn:{id,role:value.role,transcript:value.text,...(value.role==='user'&&typeof value.turnId==='string'?{sourceTurnId:value.turnId}:{}),...(value.role==='assistant'&&value.source==='V-backend-summary'?{spoken:true}:{})}}:
               {type:'output_transcript.delta',turn_id:id,delta:value.text}));
-            if(value.final)delete active.relayTurns[value.role];
+            if(value.final&&active.relayTurns[value.role]===id)delete active.relayTurns[value.role];
             if(value.final&&value.role==='user')view.thinking();
           }
           // Side talk the floor judge heard as not said to V: its line quietly steps back.

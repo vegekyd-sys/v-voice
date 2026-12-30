@@ -59,7 +59,8 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         typeof event.nativeDuplex!=='boolean'||![16000,24000].includes(event.inputSampleRate))return false;
       return enqueue({...owner,type:event.type,surface:event.surface,nativeDuplex:event.nativeDuplex,
         ...(owner.provider==='ultra' && event.agentFloor===true && {agentFloor:true,localProbe:event.localProbe===true}),
-        playbackPolicy:event.playbackPolicy,inputSampleRate:event.inputSampleRate});
+        playbackPolicy:event.playbackPolicy,inputSampleRate:event.inputSampleRate,
+        ...(typeof event.workspace==='boolean'&&typeof event.improvAvailable==='boolean'?{workspace:event.workspace,improvAvailable:event.improvAvailable}:{})});
     }
     if(event.type==='audio.delivery'){
       if(!['first','gap','summary'].includes(event.phase))return false;
@@ -160,8 +161,11 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         return enqueue({...owner,type:event.type,...safe});
       }
       if(event.stage==='ultra-asr-qwen'){
-        if(owner.provider!=='ultra'||!['started','usage','renewed','renewal-failed','drain-failed'].includes(event.kind))return false;
+        if(owner.provider!=='ultra'||!['started','usage','opening-retry','opening-failed','quota-fallback-volc','renewed','renewal-failed','drain-failed'].includes(event.kind))return false;
         const safe={stage:event.stage,kind:event.kind};
+        if(['opening-retry','opening-failed','renewal-failed'].includes(event.kind) &&
+          typeof event.category==='string' && /^(?:http-[45]\d\d|(?:setup-)?ws-(?:100\d|101[0-5]|other)|transport|socket|(?:(?:setup-)?ws-1007-)?(?:auth|quota|server|invalid|timeout|rejected|empty)|setup-timeout|unexpected-(?:session|model|task-end)|invalid-result|send-failed)$/.test(event.category))
+          safe.category=event.category;
         if(event.kind==='started' && ['qwen-audio-3.1-asr-flash-streaming','qwen3.8-livetranslate-flash-realtime'].includes(event.model))safe.model=event.model;
         if(event.kind==='usage')for(const key of ['seconds','inputTokens','outputTokens']){
           if(!Number.isSafeInteger(event[key])||event[key]<0)return false;
@@ -341,6 +345,17 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     if(event.type==='call.proactive')return enqueue({...owner,type:event.type,on:event.on===true});
     // The call's camera picture lent to a tool (live-frame.mjs): which use, how old the frame was. Never the picture or its address.
     if(event.type==='call.live-frame'&&['create','delegate','lesson'].includes(event.use)&&Number.isFinite(event.ageMs))return enqueue({...owner,type:event.type,use:event.use,ageMs:Math.max(0,Math.round(event.ageMs)),still:event.still===true,sharp:event.sharp===true,...(Number.isInteger(event.bytes)?{bytes:event.bytes}:{})});
+    // VLab catalog diagnostics never contain search text, guide text,
+    // gateway arguments, caller-selected paths or raw results.
+    if(event.type==='tool.library' && ['search','guide','invoke'].includes(event.operation) && typeof event.callId==='string'){
+      return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),operation:event.operation,ok:event.ok===true,
+        ...(Number.isFinite(event.ms)&&{ms:Math.max(0,Math.round(event.ms))}),
+        ...(event.operation==='search'&&Number.isSafeInteger(event.matchCount)&&{matchCount:event.matchCount}),
+        ...(event.operation==='search'&&Number.isSafeInteger(event.localCount)&&event.localCount>=0&&{localCount:event.localCount}),
+        ...(event.operation==='invoke'&&['exec','device_command'].includes(event.name)&&event.ok===true&&typeof event.program==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,78}$/u.test(event.program)&&{program:event.program}),
+        ...(event.operation==='invoke'&&event.ok===false&&['offline','denied','approval','unavailable','not-started','unknown','failed'].includes(event.status)&&{status:event.status}),
+        ...(event.operation!=='search'&&event.ok===true&&typeof event.name==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,78}$/u.test(event.name)&&{name:event.name})});
+    }
     // (Refused before submitting: the material check found the thing named missing, or the board found a reference wrong.)
     if(event.type==='tool.media-cli'&&['attempt','spawned','superseded'].includes(event.phase)&&typeof event.callId==='string')
       return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),phase:event.phase,trace:mediaTrace(event.trace)});
