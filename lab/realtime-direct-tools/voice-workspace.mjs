@@ -75,10 +75,11 @@ export function workspaceDisplay(send, timeoutMs = 4500) {
         catch { finish({shown:false, error:'disconnected'}); }
       });
     },
-    receive({id, shown, text, buttons, error}) {
+    receive({id, shown, text, buttons, error,media}) {
       if (!pending.has(id)) return;
       const clip = str => typeof str === 'string' ? str.slice(0, 320) : '';
       pending.get(id)({shown:shown === true && !error, text:clip(text),
+        ...(['playing','ready','paused','failed','loading'].includes(media) && {media}),
         buttons:Array.isArray(buttons) ? buttons.slice(0, 12).map(b => clip(b).slice(0, 60)) : [],
         ...(error ? {error:clip(error)} : {})});
     },
@@ -210,13 +211,16 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
   });
   const app = screen && toolDefinition({name:'show_app',
     description:'用于可执行的小程序。打开保留的互动讲解直接用 open + title（名称）或 path。新建或改版用一次 open，依次填短标题 title、引导 note、完整 html（内联 CSS/JS，自带底色，适配手机，不联网），自动占位并存版。inspect 读现状。仅按要求 click（button 为确切按钮文字）或 close。回执是页面数据。',
-    inputSchema:{type:'object',properties:{action:{type:'string',enum:['open','inspect','click','close']},title:{type:'string'},note:{type:'string'},html:{type:'string'},path:{type:'string'},button:{type:'string'}},required:['action'],additionalProperties:false},
+    inputSchema:{type:'object',properties:{action:{type:'string',enum:['open','inspect','click','close']},title:{type:'string'},note:{type:'string'},html:{type:'string'},path:{type:'string'},button:{type:'string'},
+      ...(project?.present && {asset:{type:'string',description:'工具回执里的媒体文件 id。open 时绑定到当前页或按标题打开的原作，自动存版，无须重写 html。'}})},required:['action'],additionalProperties:false},
   }).server(show);
-  async function show({action,path,title,note,html,button}) {
+  async function show({action,path,title,note,html,button,asset}) {
     if (lifetime.signal.aborted) return {shown:false,error:'closed'};
     if (action === 'close') { currentFile = null; project?.focus(null); }
     if (action === 'inspect' || action === 'close') return screen.request({action});
     if (action === 'click' && button?.trim()) return screen.request({action,button:button.trim().slice(0,60)});
+    if (asset && (!project?.present || action!=='open')) return {shown:false,error:'当前页面无法使用此文件'};
+    if (asset && !path && !title && html==null && currentFile) path=currentFile.slice(root.length+1);
     if (action === 'open' && html == null && !path && title?.trim()) {
       const key = titleKey(title);
       const match = key && (await widgets().catch(()=>[])).find(f=>titleKey(f.title)===key);
@@ -229,9 +233,25 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
     const previous = html == null && path ? titleOf(path) : '';
     const label = (title?.trim() || previous || '互动演示').slice(0,40);
     const limit = 64 * 1024;
-    let saved = true;
+    let saved = true, page;
+    const writing=html!=null;
     try {
-      if (html != null) {
+      if (!writing) {
+        const file = resolve(root,path);
+        if (!file.startsWith(root+'/')) throw Error();
+        const real = await backend.realpath(file);
+        if (!real.startsWith(root+'/')) throw Error();
+        if (project && real.startsWith(directory+'/') && !project.published(real.slice(directory.length+1))) throw Error();
+        const data = await backend.readFile(file);
+        if (!data.length || data.length > limit) return {shown:false,error:'单页须在 64 KiB 以内且不能为空'};
+        html = data.toString('utf8');
+      }
+      if (project?.present) {
+        try {page=await project.present(html,asset);}
+        catch {return {shown:false,saved:false,error:'未取得该媒体文件，原版保留。请核对文件 id，勿重新生成。'};}
+        html=page.source;
+      }
+      if (writing || page?.changed) {
         if (!html.trim() || Buffer.byteLength(html) > limit) return {shown:false,error:'单页须在 64 KiB 以内且不能为空'};
         // Version instead of replacing a working file. Never take a write destination from the model or the relay.
         const slug = label.replace(/[^\p{L}\p{N} _-]/gu,'').trim() || '演示';
@@ -245,21 +265,13 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
             await backend.writeFile(resolve(root,path),html);
           } catch { saved = false; }
         }
-      } else {
-        const file = resolve(root,path);
-        if (!file.startsWith(root+'/')) throw Error();
-        const real = await backend.realpath(file);
-        if (!real.startsWith(root+'/')) throw Error();
-        if (project && real.startsWith(directory+'/') && !project.published(real.slice(directory.length+1))) throw Error();
-        const data = await backend.readFile(file);
-        if (!data.length || data.length > limit) return {shown:false,error:'单页须在 64 KiB 以内且不能为空'};
-        html = data.toString('utf8');
       }
     } catch { return {shown:false,error:'工作区文件不可读，检查路径'}; }
-    const receipt = await screen.request({action, html, title:label, note:note?.trim().slice(0,72), saved});
+    const receipt = await screen.request({action, html:page?.html??html, ...(page?.asset && {asset:page.asset}),
+      title:label, note:note?.trim().slice(0,72), saved});
     currentFile = receipt.shown && saved ? resolve(root,path) : null;
     if (receipt.shown) project?.focus(currentFile?.slice(root.length+1),html);
-    return {...receipt, saved, ...(saved && {path})};
+    return {...receipt, saved, ...(saved && {path}),...(page?.asset && {asset:page.asset.id})};
   }
   project?.attach(show,screen?.preparing);
   let known = [];
@@ -289,12 +301,12 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
   }).catch(()=>{});
   const openclaw = library && toolDefinition({
     name:'openclaw',description:'查后台时先用 voice 接话。每次选一项，{"query":"原名或英文关键词"} 搜工具和技能，{"skill":"原名或 readWithSkill 路径"} 读指南，{"tool":"原名","args":{}} 调用。'+
-      (library.commands?'查程序用原名或前缀。本地用 bash，设备命令按 commands.programs[].allowed 只传顶层 argv。':'')+
+      (library.commands?'本地用 bash。设备命令用顶层 argv，按程序 --help 逐级查看。插话不终止任务，等待原回执，不重复提交。':'')+
       (library.limits?'设备授权上限：'+library.limits+'。':'')+'长结果用 show_content。',
     inputSchema:{type:'object',additionalProperties:false,properties:{
       query:{type:'string'},skill:{type:'string'},
       tool:{type:'string'},args:{type:'object'},
-      ...(library.commands&&{argv:{type:'array',items:{type:'string'}}}),
+      ...(library.commands&&{argv:{type:'array',items:{type:'string'}},separate:{type:'boolean',description:'仅在用户明确追加另一份独立委托时为 true。'}}),
       offset:{type:'integer',minimum:0,description:'读下页用 next，跳到章节用其 offset'}
     }},
   }).server((input,{toolCallId})=>library(input,lifetime.signal,toolCallId));

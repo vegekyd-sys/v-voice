@@ -3,8 +3,6 @@
 import {lookup} from 'node:dns/promises';
 import {get} from 'node:https';
 import {isIP} from 'node:net';
-import {writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
 
 const limit=1500000, count=6;
 export const wireLimit=96000+count*limit*4/3;
@@ -100,22 +98,4 @@ export function pictureBatch() {
     if (missing.length) files.forEach((data,i)=>{if (data) retained.set(refs[i],data);});
     return {files,missing};
   };
-}
-
-// Only generated basenames in a fresh private directory. No supplied name
-// becomes an argument or a file path. The CLI sees local Markdown embeds.
-export async function stagePictures(dir,{body,files}) {
-  if (!files?.length) return body;
-  if (illustrated(body)?.length!==files.length) throw Error('Mismatched files');
-  const names=[];
-  for (const item of files) {
-    const data=Buffer.from(item,'base64');
-    const ext=extension(data);
-    if (!ext || data.toString('base64')!==item) throw Error('Invalid file');
-    const name='asset-'+(names.length+1)+'.'+ext;
-    await writeFile(join(dir,name),data,{flag:'wx',mode:0o600});
-    names.push(name);
-  }
-  let index=0;
-  return body.replace(picture,(_,caption)=>'!['+caption+'](@./'+names[index++]+')');
 }

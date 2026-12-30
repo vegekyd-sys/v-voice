@@ -20,7 +20,7 @@ async function fixture(t) {
   const socket=join(folder,'w.sock');
   const worker=await serveWorkspace(socket,folder);
   t.after(async()=>{worker.close();await rm(folder,{recursive:true,force:true});});
-  const projects=sharedProjects({dir,project});
+  const projects=sharedProjects({dir,project,assets:join(folder,"assets")});
   const received=[];
   const phone=async id=>{
     const w=voiceWorkspace(socket,folder,{request:async p=>{received.push(p);return {shown:true};},close(){}},projects.openProject(id));
@@ -326,4 +326,38 @@ test('redial pairs a terse result with its own public task, never the private en
   assert.deepEqual(gateway.projectStatus(),{ok:true,active:false,status:'completed',originalRequest:publicQuestion,summary:'17'});
   const history=await gateway.request('chat.history',{sessionKey});
   assert.doesNotMatch(JSON.stringify(history),/练习表|private envelope|17|暂停/);
+});
+
+test('a file belongs to a displayed revision, survives redial and never replaces the running code',async t=>{
+  const {folder,phone,projects,received,dir}=await fixture(t);
+  const original='<button>Play</button>';
+  const {createHash}=await import('node:crypto');
+  const bytes=Buffer.from('fixture stored by the project device');
+  const id=createHash('sha256').update(bytes).digest('hex').slice(0,32)+'.mp3';
+  const path=join(folder,'assets',id);
+  await mkdir(join(folder,'assets'));await writeFile(path,bytes);
+  const first=await phone('first');
+  const open={action:'open',title:'演示'};
+  await first.app.execute({...open,html:original});
+  assert.equal(projects.readAsset('first',id),null);
+  const updated=await first.app.execute({action:'open',asset:id});
+  assert.equal(updated.saved,true);assert.equal(updated.shown,true);
+  assert.deepEqual(received.at(-1).asset,{id,mime:'audio/mpeg'});
+  assert.equal(received.at(-1).html,original);
+  assert.deepEqual((await projects.readAsset('first',id)).bytes,bytes);
+  assert.equal(projects.readAsset('first','../'+id),null);
+  assert.equal((await first.app.execute({...open,asset:id})).path,updated.path);
+  assert.equal((await readdir(dir)).length,2);
+  const other=await phone('other');
+  assert.equal(projects.readAsset('other',id),null);
+  first.close();
+  assert.equal(projects.readAsset('first',id),undefined);
+  assert.equal((await other.app.execute(open)).asset,id);
+  assert.equal(received.at(-1).html,original);
+  await other.app.execute({action:'close'});
+  assert.equal(projects.readAsset('other',id),null);
+  assert.equal((await other.app.execute({...open,asset:'../'+id})).shown,false);
+  await writeFile(path,'changed contents');
+  assert.equal((await other.app.execute(open)).shown,false);
+  assert.equal((await readdir(dir)).length,2);
 });

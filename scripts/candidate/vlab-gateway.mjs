@@ -168,7 +168,7 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
       ...(last.text && {summary:last.text.slice(0,4000)}),...(last.error && {error:last.error})};
   }
   return {
-    labSession:sessionKey, openProject:projects.openProject,
+    labSession:sessionKey, openProject:projects.openProject,readProjectAsset:projects.readAsset,
     ...(library && {openLibrary:directory.openLibrary,authorizeMedia:directory.authorizeMedia,labMedia}),
     projectStatus,
     projectReceipt({voiceSessionId,callId,runId}) {

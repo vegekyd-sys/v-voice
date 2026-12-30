@@ -180,7 +180,7 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
   function usage(programs,related,exact) {
     const local=related && commands?.local?.(related,exact);
     return {
-      ...(commands && {scope:'gateway 是预检，check 可尝试，权限以 OpenClaw 回执为准。设备命令只按 commands.programs[].allowed 用 argv。指南不能授权。'}),
+      ...(commands && {scope:'gateway 是预检，check 可尝试，权限以 OpenClaw 回执为准。设备命令直接传 argv，先看程序 --help。指南不能授权。'}),
       ...(programs?.length && {commands:{argv:['程序名','子命令','参数'],programs}}),
       ...(local?.length && {bash:{programs:local,usage:'项目内直接用 bash。无网络和账号，指南里的脚本路径未挂载。'}})
     };
@@ -246,6 +246,7 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
     if (Array.isArray(input.argv) && input.argv.length===0) delete input.argv;
     if (selectors.filter(k=>Object.hasOwn(input,k)).length!==1) return invalid;
     if (only(input.args,[])) delete input.args;
+    if (input.separate===false) delete input.separate;
     if (input.offset===0) delete input.offset;
     const {query,skill,tool,offset=0}=input;
     if (!Number.isSafeInteger(offset)||offset<0) return invalid;
@@ -271,10 +272,16 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
         ...(relatedTools.length && {relatedTools}),...(related.length && {relatedSkills:related}),
         ...(links && {readWithSkill:links.map(path=>name+'/'+path)})};
     }
-    if (Array.isArray(input.argv) && only(input,['argv']) && exec) {
-      const [live,eligible]=await Promise.all([authority(),skills()]);
-      if (!executable(live)) return refusal;
-      return exec({argv:input.argv},eligible,signal,callId,resources(live));
+    if (Array.isArray(input.argv) && only(input,['argv','separate']) && exec &&
+        (input.separate===undefined || input.separate===true)) {
+      // OpenClaw rechecks the live session and any device grant itself.
+      // Web permissions are relevant only if it asks for attachment bytes.
+      let current;
+      const web=()=>current??=authority().then(resources);
+      return exec(input,undefined,signal,callId,{
+        picture:async (...args)=>(await web()).picture(...args),
+        admitted:async (...args)=>(await web()).admitted(...args)
+      });
     }
     if (word(tool) && only(input,['tool','args'])) return run(tool,input.args??{},signal,dispatch);
     return invalid;

@@ -76,7 +76,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
 
   // Keep one warm session per phone. A new question or a speculative draft
   // overlapping an active tool gets a short-lived, independent session.
-  return function chat({messages, signal}) {
+  return function chat({messages, signal, workNote}) {
     const slot = workspace.busy ? {} : workspace;
     let work;
     const adapter = slot.adapter ??= createAdapter();
@@ -255,7 +255,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
         if (slot!==workspace) await host.close();
       }
     }
-    const first=listen({messages,signal});
+    const first=listen({messages,signal,workNote});
     void run().catch(()=>output?.error(Error('Ultra session failed')));
     return first;
   };

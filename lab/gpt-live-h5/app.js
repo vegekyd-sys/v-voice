@@ -1347,6 +1347,15 @@ async function startCall(options = {}) {
             return;
           }
           if (value.type === 'board.app') {
+            if (value.asset && value.action==='open') {
+              const {id,mime}=value.asset;
+              value.loadAsset=async signal=>{
+                const response=await fetch(apiUrl('project-asset'),{method:'POST',signal,
+                  headers:{'content-type':'application/json'},body:JSON.stringify({voiceSessionId:active.voiceSessionId,id})});
+                if (!response.ok || call!==active || response.headers.get('content-type')!==mime) throw Error('媒体不可用');
+                return response.blob();
+              };
+            }
             const receipt=result=>{
               if (call===active) active.relay.sendDeviceResult({...result,type:'board.app.receipt',id:value.id});
             };
@@ -1426,10 +1435,14 @@ async function startCall(options = {}) {
           if(value.type==='transcript'&&value.role==='assistant')active.vSpoke=true;
           if(value.type==='transcript'&&!(reservation.speakerRouting&&value.role==='user')) {
             active.relayTurns??={};
-            const id=active.relayTurns[value.role]??=crypto.randomUUID();
+            // Speech can close the row before its paced final arrives.
+            // A late final updates that same response, even across a newer one.
+            const id=value.role==='assistant' && value.responseId ?
+              'relay:'+value.responseId : active.relayTurns[value.role]??crypto.randomUUID();
+            if(!value.final)active.relayTurns[value.role]=id;
             renderTranscript(presentation.consume(value.final?{type:'turn.done',turn:{id,role:value.role,transcript:value.text,...(value.role==='user'&&typeof value.turnId==='string'?{sourceTurnId:value.turnId}:{}),...(value.role==='assistant'&&value.source==='V-backend-summary'?{spoken:true}:{})}}:
               {type:'output_transcript.delta',turn_id:id,delta:value.text}));
-            if(value.final)delete active.relayTurns[value.role];
+            if(value.final&&active.relayTurns[value.role]===id)delete active.relayTurns[value.role];
             if(value.final&&value.role==='user')view.thinking();
           }
           // Side talk the floor judge heard as not said to V: its line quietly steps back.

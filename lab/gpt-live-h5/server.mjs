@@ -1395,6 +1395,15 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       }
       if (!context.active || params.voiceSessionId !== context.active.reservation.voiceSessionId) return json(res, 409, { error: "通话已结束，请重新开始" });
       context.active.touchedAt = Date.now();
+      if (pathname==='/api/project-asset' && gateway?.labSession) {
+        const owner=context.active;
+        if (!owner.direct || owner.sessionKey!==gateway.labSession || typeof params.id!=='string') return json(res,404,{});
+        const file=await Promise.resolve().then(()=>gateway.readProjectAsset?.(params.voiceSessionId,params.id)).catch(()=>null);
+        if (!file || context.active!==owner) return json(res,404,{});
+        res.writeHead(200,{'Content-Type':file.mime,'Content-Length':file.bytes.length,'Cache-Control':'private, no-store',
+          'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});
+        return res.end(file.bytes);
+      }
       if(pathname==='/api/camera-off'){
         context.active.cameraEpoch=(context.active.cameraEpoch??0)+1;
         return json(res,200,{handedBack:directVoice?.cameraOff?.(params.voiceSessionId)===true});

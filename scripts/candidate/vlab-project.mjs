@@ -13,6 +13,10 @@ const digest = html => createHash('sha256').update(html).digest('hex');
 const titleKey = s => s.normalize().replaceAll(' ','');
 const max = 64 * 1024;
 const valid = html => html.trim().length && Buffer.byteLength(html) <= max;
+const types={mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',ogg:'audio/ogg',
+  mp4:'video/mp4',png:'image/png',jpg:'image/jpeg',webp:'image/webp'};
+const mediaId=/^([a-f0-9]{32})\.([a-z0-9]+)$/u;
+const attached=/^<!--project-asset:([a-f0-9]{32}\.[a-z0-9]+)-->\n/u;
 
 async function snapshot(dir) {
   const names = new Map();
@@ -40,9 +44,21 @@ async function readDraft(file) {
   } finally { await handle.close(); }
 }
 
-export function sharedProjects({dir,project}) {
+export function sharedProjects({dir,project,assets}) {
   if (!/^projects\/voice-d-[a-z0-9-]{1,18}$/u.test(project)) throw Error('Invalid VLab project');
   const calls = new Map();
+  async function readMedia(id) {
+    const m=typeof id==='string' && mediaId.exec(id);
+    if (!assets || !m || !Object.hasOwn(types,m[2])) throw Error('Unknown media');
+    const handle=await open(join(assets,id),fs.O_RDONLY|fs.O_NOFOLLOW|fs.O_NONBLOCK);
+    try {
+      const stat=await handle.stat();
+      if (!stat.isFile() || stat.nlink!==1 || stat.size>24*1024*1024 || !stat.size) throw Error('Invalid media');
+      const bytes=await handle.readFile();
+      if (digest(bytes).slice(0,32)!==m[1]) throw Error('Media changed');
+      return {bytes,mime:types[m[2]]};
+    } finally {await handle.close();}
+  }
   // This service is the sole publisher for the mounted directory. Serialize
   // just the comparison and atomic publication, never generation or speech.
   let tail = Promise.resolve();
@@ -65,7 +81,7 @@ export function sharedProjects({dir,project}) {
   function openProject(id) {
     const ready = snapshot(dir);
     void ready.catch(()=>{});
-    let screen, preparing, current, initial = true, view = 0;
+    let screen, preparing, current, initial = true, view = 0, exposed;
     const session = {
       attach(show,prepare) { screen = show; preparing = prepare; },
       published(name) { return revision.test(name); },
@@ -76,14 +92,32 @@ export function sharedProjects({dir,project}) {
       },
       focus(path,html) {
         view++;
+        if (!path) exposed=undefined;
         const name = path?.startsWith('widgets/') && path.slice(8);
         const m = name && revision.exec(name);
         current = m ? {name,title:m[1],stamp:Number(m[2] ?? 0),digest:digest(html)} : null;
       },
+      // The program never gets network access or a playable signed URL.
+      // A content reference, not binary data, lives with this exact revision.
+      ...(assets && {
+        async present(html,asset) {
+          const old=attached.exec(html)?.[1];
+          const id=asset??old;
+          if (!id) {exposed=undefined;return {html,source:html};}
+          const {mime}=await readMedia(id);
+          const code=html.replace(attached,'');
+          const source='<!--project-asset:'+id+'-->\n'+code;
+          if (!valid(source)) throw Error('Invalid page');
+          exposed=id;
+          return {html:code,source,asset:{id,mime},changed:old!==id};
+        },
+        readAsset:key=>exposed && exposed===key ? readMedia(key) : null,
+      }),
       async save(title,html) {
         const seen = await ready;
         const key = titleKey(title);
         const base = current && titleKey(current.title) === key ? current : seen.get(key);
+        if (base && digest(await readDraft(join(dir,base.name)))===digest(html)) return 'widgets/'+base.name;
         const saved = await publish(title,html,base);
         seen.set(key,saved);
         return 'widgets/'+saved.name;
@@ -127,7 +161,7 @@ export function sharedProjects({dir,project}) {
     calls.set(id,session);
     return session;
   }
-  return {openProject, begin(id) {
+  return {openProject, readAsset:(id,key)=>calls.get(id)?.readAsset?.(key), begin(id) {
     const session = calls.get(id);
     if (!session) throw Error('No active owner project');
     return session.begin();

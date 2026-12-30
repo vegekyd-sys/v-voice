@@ -7,7 +7,7 @@ import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';
 import {mediaCliInstructions,MEDIA_CLI_START_NOTICE,visualImages,SHORT_CALL_EXEC_ROUTE,withShortPrompt,mediaStatusQuestion,CALL_IMAGE_MODEL,CREATE_VISUAL_TOOL,RESEARCH_CHAIN_POLICY,createVisualExecution,withOriginalRequest} from './media-cli-policy.mjs';
 import {SELF_IMAGE,ASSET_POLICY,ASSET_CONTEXT_EMPTY,asksOnlyToFind} from '../gpt-live-h5/board-assets.mjs';
 import {mediaAccountScope} from './media-accounts.mjs';
-import {mediaArgv,cameraEdit,mediaCommandFromArgv} from './media-cli.mjs';
+import {mediaArgv,cameraEdit} from './media-cli.mjs';
 import {scriptOf,withScript} from './media-script.mjs';
 import {createMediaTurnRecovery} from './media-turn-recovery.mjs';
 import {DISCUSSION_NONE,DISCUSSION_NUDGE,OWN_ANSWER_CHARS,THINKING_ACK,THINKING_AGAIN,THINKING_NOTE,THINKING_QUIET,createDiscussionWatch,discussionContext} from './discussion.mjs';
@@ -1007,7 +1007,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       if(!current(s))throw Error('本次任务已取消');
     };
     const mediaRunner=()=>s.mediaRunner??=Promise.resolve().then(()=>mediaCli.forCall({
-      scope:s.mediaScope,authorize:authorizeMedia,
+      scope:s.mediaScope,call:s.id,authorize:authorizeMedia,
       register:async(chat,signal)=>{
         await authorizeMedia();
         signal?.throwIfAborted();
@@ -1394,23 +1394,9 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       } while (result?.status==='running' && current(s) && epoch===s.epoch);
       return result;
     }
-    // Skill-driven and fast creations share the admitted account, the
-    // request's single paid submission, its board and completion receipt.
-    const visualOptions={videoAspect:Boolean(projectMedia && mediaCli?.prepare)};
-    const projectHandlers=projectMedia && s.mediaCliAvailable ? {
-      progress:projectActivity?.refine,
-      turn:()=>s.latestUserTurn?.receivedAt,
-      async media(argv,signal,callId) {
-        let command;
-        try {command=(mediaCli.prepare??mediaCommandFromArgv)(argv);}
-        catch (e) {return {ok:false,status:'not-started',submission:'not-submitted',error:e.message.slice(0,250)};}
-        const epoch=s.epoch;
-        const r=await awaitMedia(await invoke('exec',{command},callId,signal,true),signal,epoch);
-        if (r?.isError || !r?.media) return {ok:false,status:r?.status??'unknown',submission:r?.submission,
-          error:r?.accountIssue?.message??(r?.submission==='not-submitted' ?
-            (r?.details?.code==='invalid_arguments'?r.error.slice(0,250):'未提交，未开始执行。'):'没有取得作品，不可重复扣费。')};
-        return {ok:true,media:r.media,presentation:r.presentation};
-      }
+    const visualOptions={videoAspect:Boolean(projectMedia && (mediaCli?.hasCatalog || mediaCli?.prepare))};
+    const projectHandlers=s.workspaceSocket && s.mediaScope?.owner ? {
+      scope:s.id,progress:projectActivity?.refine,turn:()=>s.latestUserTurn?.receivedAt,
     } : undefined;
     const onToolCall=async call=>{
       if(!current(s))return;
@@ -2162,7 +2148,9 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
             });
           } else undo();
         }
-        const caption=()=>emit(s,{type:'transcript',role,text,final,...(source?{source}:{}),...(role==='user'&&metadata.turnId?{turnId:metadata.turnId}:{}),...(metadata.typed?{typed:true}:{})});
+        const caption=()=>emit(s,{type:'transcript',role,text,final,...(source?{source}:{}),
+          ...(role==='assistant'&&metadata.responseId?{responseId:metadata.responseId}:{}),
+          ...(role==='user'&&metadata.turnId?{turnId:metadata.turnId}:{}),...(metadata.typed?{typed:true}:{})});
         // V's words go to the phone (and its board) with their audio, for a model that writes far ahead of it (capabilities.mjs).
         if(role==='assistant'&&s.downlink&&voiceTraits(s).captionsWithAudio===true)s.downlink.after(metadata.responseId,caption);else caption();audit({type:'transcript',voiceSessionId:s.id,role,text,final,...(source?{source}:{}),responseId:metadata.responseId,turnId:metadata.turnId,...(role==='user'&&metadata.voice?{voice:metadata.voice}:{})});
       },

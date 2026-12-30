@@ -3269,6 +3269,9 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .board-widget figcaption span { flex:1; min-width:0; color:var(--ink); font:500 16px/1.4 var(--hand); overflow-wrap:anywhere; }
 .board-widget figcaption button { display:inline-flex; align-items:center; gap:3px; min-height:38px; padding:0 2px; font-size:13px; color:var(--ink-soft); }
 .board-widget figcaption :is(button,small) { flex:none; }
+.board-widget .program-visual { display:block; max-height:320px; max-width:100%; margin:auto; border-radius:14px; }
+.board-widget figcaption button.program-audio { color:var(--ink); gap:6px; }
+.board-widget figcaption .program-audio svg { width:18px; height:18px; color:var(--accent,#a03565); }
 .board-widget figcaption button[aria-expanded=true] { color:var(--pen); }
 .board-widget figcaption svg { width:17px; height:17px; }
 .board .board-widget figcaption path { stroke:currentColor; stroke-width:1.6; fill:#f4cd6c55; }

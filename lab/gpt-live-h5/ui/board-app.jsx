@@ -61,7 +61,7 @@ function frameDocument(html) {
   return head+'<style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe title="交互内容" sandbox="allow-scripts" srcdoc="'+src+'"></iframe>';
 }
 
-function Program({app,visible,onState,interactive}) {
+function Program({app,visible,onState,interactive,media}) {
   const frame=useRef(null), ready=useRef(false), handled=useRef(null), sent=useRef(null);
   const measured=useRef(0);
   const src=React.useMemo(()=>frameDocument(app.html),[app.html]);
@@ -95,8 +95,10 @@ function Program({app,visible,onState,interactive}) {
       handled.current=app.id;
       const error=typeof data.error==='string' ? data.error.slice(0,140) : '';
       onState({serial:app.serial, failed:Boolean(error && error!=='button-not-found')});
-      app.receipt({shown:shown && !error,error,text:typeof data.text==='string'?data.text.slice(0,320):'',
-        buttons:Array.isArray(data.buttons)?data.buttons.slice(0,12).map(v=>typeof v==='string'?v.slice(0,60):''):[]});
+      const snapshot={shown:shown && !error,error,text:typeof data.text==='string'?data.text.slice(0,320):'',
+        buttons:Array.isArray(data.buttons)?data.buttons.slice(0,12).map(v=>typeof v==='string'?v.slice(0,60):''):[]};
+      if (app.asset && snapshot.shown) media.current.report(app.receipt,snapshot);
+      else app.receipt(snapshot);
     };
     window.addEventListener('message',receive);
     ask();
@@ -105,6 +107,79 @@ function Program({app,visible,onState,interactive}) {
   return <iframe ref={frame} inert={interactive ? undefined : ''} title={app.title} sandbox="allow-scripts" referrerPolicy="no-referrer"
     allow="camera 'none'; microphone 'none'; geolocation 'none'; fullscreen 'none'; autoplay 'none'; clipboard-write 'none'; clipboard-read 'none'"
     srcDoc={src}/>;
+}
+
+// Keep playback outside the untrusted iframe. Attaching a track to a live
+// program neither restarts it nor grants it a network or microphone policy.
+function ProjectMedia({app,visible,media}) {
+  const player=useRef(null), paused=useRef(false);
+  const [status,setStatus]=useState('loading');
+  const kind=app.asset.mime.split('/')[0];
+  const update=value=>{setStatus(value);media.current.update(value);};
+  const play=()=>{
+    const el=player.current;
+    if (el?.src && !document.hidden && visible && !paused.current)
+      el.play().catch(err=>{if (el===player.current && err.name!=='AbortError') update(err.name==='NotAllowedError'?'paused':'failed');});
+  };
+  useLayoutEffect(()=>{
+    const stop=new AbortController(),el=player.current;
+    let url;
+    update('loading');
+    app.loadAsset(stop.signal).then(blob=>{
+      if (stop.signal.aborted) return;
+      if (kind==='audio') el.volume=0.26;
+      el.src=url=URL.createObjectURL(blob);
+      if (kind==='audio' && !document.hidden && el.getClientRects().length===0) el.load();
+    },()=>{if(!stop.signal.aborted)update('failed');});
+    return ()=>{
+      stop.abort();
+      el.pause?.();
+      el.removeAttribute('src');
+      if (url) URL.revokeObjectURL(url);
+    };
+  },[app.asset.id]);
+  useLayoutEffect(()=>{
+    const sync=()=>{
+      if (document.hidden || !visible) player.current?.pause?.();
+      else if (kind==='audio') play();
+    };
+    sync();
+    document.addEventListener('visibilitychange',sync);
+    return ()=>document.removeEventListener('visibilitychange',sync);
+  },[visible]);
+  const events={ref:player,onPlaying:()=>update('playing'),onError:()=>update('failed'),
+    onPause:()=>{if(player.current?.paused)update('paused');}};
+  if (kind==='image') return <img ref={player} className="program-visual" alt="" onLoad={()=>update('ready')} onError={events.onError}/>;
+  if (kind==='video') return <video {...events} controls playsInline className="program-visual" onLoadedData={()=>update('ready')}/>;
+  const playing=status==='playing';
+  return <><audio {...events} loop preload="auto" onCanPlay={()=>{if(player.current?.paused)play();}}/>
+    <button type="button" className="program-audio" disabled={status==='failed'}
+      aria-label={playing?'暂停配乐':'播放配乐'} onClick={()=>{
+        paused.current=playing;
+        if (playing) player.current.pause(); else play();
+      }}>
+      <svg viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+        {playing ? <path d="M3 8v4m4-8v12m5-10v8m5-6v4"/> : <path d="m6 4 10 6-10 6Z" fill="none"/>}
+      </svg>
+      {playing?'配乐中':status==='failed'?'音频未加载':status==='loading'?'载入配乐':'播放配乐'}
+    </button></>;
+}
+
+function mediaReceipt() {
+  let state='loading';
+  const reports=new Set();
+  return {
+    update(value) {
+      state=value;
+      if (state!=='loading') for (const report of reports) report();
+    },
+    report(send,snapshot) {
+      const finish=()=>{clearTimeout(timer);reports.delete(finish);send({...snapshot,media:state});};
+      const timer=setTimeout(finish,1900);
+      if (state==='loading') reports.add(finish);
+      else finish();
+    }
+  };
 }
 
 // A report is Markdown in the same sheet. It never crosses the program
@@ -164,6 +239,7 @@ export function BoardApp(props) {
 function BoardProgram({app,visible,titled}) {
   const [state,setState]=useState(null), [help,setHelp]=useState(null);
   const box=useRef(null);
+  const media=React.useMemo(()=>({current:mediaReceipt()}),[app.asset?.id]);
   const ready=state && state.serial===app.serial;
   const failed=ready && state.failed;
   const reading=app.draft && app.reading && ready && !failed;
@@ -181,7 +257,7 @@ function BoardProgram({app,visible,titled}) {
   return <figure ref={box} className="board-widget" aria-busy={busy} data-state={busy?'drawing':failed?'failed':'ready'}>
     {titled && !/<h1\b/iu.test(app.html) && <h3 className="board-h">{app.title}</h3>}
     <div className="board-widget-paper" data-reading={reading || undefined}>
-      {app.html && <Program key={app.serial} app={app} visible={visible} interactive={visible && !busy && !failed} onState={setState}/>}
+      {app.html && <Program key={app.serial} app={app} visible={visible} interactive={visible && !busy && !failed} onState={setState} media={media}/>}
       {busy ? <div className="board-widget-draft" role="status">
         <svg viewBox="0 0 90 54" aria-hidden="true">
           <path pathLength="1" d="M6 40C21 40 29 6 47 9C71 13 40 49 32 35S67 21 80 32"/>
@@ -190,7 +266,11 @@ function BoardProgram({app,visible,titled}) {
         <span>{app.html && app.draft ? 'V 正在调整…' : 'V 正在画…'}</span>
       </div> : failed ? <div className="board-widget-draft" role="status">没能运行，试试让 V 改一下</div> : null}
     </div>
+    {app.asset && !app.asset.mime.startsWith('audio/') &&
+      <ProjectMedia key={app.asset.id} app={app} visible={visible && !failed} media={media}/>}
     <figcaption>
+      {app.asset?.mime.startsWith('audio/') &&
+        <ProjectMedia key={app.asset.id} app={app} visible={visible && !failed} media={media}/>}
       <span>{help === app.serial && app.saved ? '下次说「在讲解里打开我保存的'+app.title+'」' : reading ? 'V 正在看这份讲解…' : app.note}</span>
       {ready && !failed && app.saved === true && <button type="button" aria-expanded={help===app.serial}
         title="下次如何打开" onClick={()=>setHelp(help===app.serial ? null : app.serial)}>

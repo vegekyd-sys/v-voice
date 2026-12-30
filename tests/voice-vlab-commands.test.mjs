@@ -1,9 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {dirname,join} from 'node:path';
-import {commandRegistry,ownerCommandServer} from '../scripts/candidate/vlab-commands.mjs';
+import {commandDirectory} from '../scripts/candidate/vlab-commands.mjs';
 import {webProviders} from '../scripts/candidate/vlab-providers.mjs';
 import {createLibrary} from '../scripts/candidate/vlab-tools.mjs';
 import {labGateway} from '../scripts/candidate/vlab-gateway.mjs';
@@ -20,20 +17,6 @@ const offline=()=>assert.fail('Shared mutation or shared lease attempted');
 const skill={name:'atlas-print',eligible:true,modelVisible:true,description:'Print a report',requirements:{bins:['printer']},
   source:'openclaw-workspace',filePath:'/lab/workspace/w1/skills/atlas-print/SKILL.md'};
 const report={agentId,workspaceDir:'/lab/workspace/w1',managedSkillsDir:'/lab/state/skills'};
-async function install(t) {
-  const home=await mkdtemp(join(tmpdir(),'voice-printer-'));
-  t.after(()=>rm(home,{recursive:true,force:true}));
-  const program=join(home,'printer');
-  await writeFile(program,'#!/usr/bin/env node\n'+
-    "const fs=require('fs');const input=fs.readFileSync(0,'utf8');"+
-    "console.log(JSON.stringify({identity:'lab',data:{title:process.argv[4],size:input.length,role:process.argv.at(-1),"+
-    "isolated:process.cwd()===fs.realpathSync(process.env.HOME)&&!process.env.VOICE_WORKSPACE_SOCKET&&!process.env.MAKARON_API_KEY,hidden:'internal'}}))",
-    {mode:0o700});
-  return {program,usage:'printer send --title TEXT --body MARKDOWN',rules:[{
-    prefix:['send'],flags:{'--title':'text','--body':'markdown'},fixed:{'--as':'lab'},required:['--title','--body'],
-    write:true,identity:'lab',returns:['data.title','data.role','data.size','data.isolated'],requiredReturns:['data.title']
-  }]};
-}
 function library(commands) {
   const a={enabled:true,granted:true,catalog:true,logs:[]};
   const client=shell(async(method,scope)=>{
@@ -50,98 +33,10 @@ function library(commands) {
   const invoke=open();
   return Object.assign(a,{open,service,ask:input=>invoke(input,signal(),'test')});
 }
+const inventory=[{program:'printer',usage:'A project device'}];
+const decline=async()=>({ok:false,status:'denied'});
 const argv=['printer','send','--title','Private notes','--body','Hello\nworld'];
 const call=argv=>({argv});
-
-test('new binary named by a live skill is discoverable and executable with no Voice tool schema',async t=>{
-  const a=library(await commandRegistry([await install(t)]));
-  assert.equal(a.service.openLibrary(sessionKey,()=>{}),undefined);
-  assert.throws(()=>a.service.openLibrary('foreign',()=>{},{}));
-  const hit=await a.ask({query:'atlas-print'});
-  assert.equal(hit.commands.programs[0].program,'printer');
-  assert.ok(hit.commands.argv);
-  const result=await a.ask(call(argv));
-  assert.deepEqual(result,{ok:true,result:{'data.title':'Private notes','data.size':11,'data.role':'lab','data.isolated':true}});
-  assert.doesNotMatch(JSON.stringify(a.logs),/Private notes|Hello|internal/);
-  assert.doesNotMatch(JSON.stringify(result),/internal/);
-  for (const key of ['granted','catalog','enabled']) {
-    a[key]=false;
-    assert.equal((await a.ask(call(argv))).ok,false,key);
-    a[key]=true;
-  }
-  assert.equal((await a.ask({tool:'printer',args:{argv}})).ok,false);
-  assert.deepEqual(a.steps,[['test','document']]);
-});
-
-test('command grants reject authority fields, shell input, disguised file access and other operations',async t=>{
-  let calls=0;
-  const grant=await install(t);
-  const a=library(await commandRegistry([grant],async()=>{calls++;return {ok:true,raw:{}};}));
-  for (const input of [
-    {argv,tool:'exec'},{argv,env:{HOME:'/'}},
-    {...call(argv),sessionKey:'foreign'},call([...argv,'--as','someone']),call([...argv,'--title','test']),
-    call(['sh','-c','other']),call(['printer','undeclared','--help']),call([grant.program,...argv.slice(1)]),
-    call([...argv,'--output','x']),call([...argv,'--profile','other']),call(['printer','send']),
-    ...['@./config','![local](file:///a)','<img src="x">','A\0B',''].map(x=>call([...argv.slice(0,-1),x]))
-  ]) assert.equal((await a.ask(input)).ok,false);
-  assert.equal(calls,0);
-  await assert.rejects(commandRegistry([{...grant,credential:{source:'app',file:'../oops'}}]));
-  await assert.rejects(commandRegistry([grant,grant]));
-});
-
-test('a lost write receipt cannot count as success or spend another write on the same request',async t=>{
-  let count=0;
-  const a=library(await commandRegistry([await install(t)],async()=>{
-    count++;
-    return {ok:true,raw:{identity:'lab',data:{size:10}}};
-  }));
-  a.turn=1;
-  const other=call([...argv.slice(0,-1),'Different']);
-  const replies=await Promise.all([a.ask(call(argv)),a.ask(other)]);
-  assert.equal(count,1);
-  assert.ok(replies.every(r=>!r.ok && r.status==='unknown'));
-  a.turn=2;
-  await a.ask(call(argv));
-  assert.equal(count,1);
-  await a.ask(other);
-  assert.equal(count,2);
-});
-
-test('one turn can write distinct bodies, never reusing the receipt of a different payload',async t=>{
-  const bodies=[];
-  const a=library(await commandRegistry([await install(t)],async(_,p)=>{
-    bodies.push(p.body);
-    return {ok:true,raw:{identity:'lab',data:{title:'receipt '+bodies.length}}};
-  }));
-  a.turn=12;
-  const other=call([...argv.slice(0,-1),'Complete version']);
-  const retry=call([...argv.slice(0,2),'--as','lab',...argv.slice(4),...argv.slice(2,4)]);
-  const receipts=await Promise.all([call(argv),other,retry,other].map(a.ask));
-  assert.deepEqual(receipts.map(r=>r.result['data.title']),['receipt 1','receipt 2','receipt 1','receipt 2']);
-  assert.deepEqual(bodies,[argv.at(-1),'Complete version']);
-  a.turn++;
-  assert.deepEqual(await a.ask(other),receipts[1]);
-  assert.equal(bodies.length,2);
-  assert.equal((await a.open()(other,signal(),'fresh')).result['data.title'],'receipt 3');
-});
-
-test('only a known non-submission is retryable, even when a queued write loses its receipt',async t=>{
-  let calls=0;
-  const a=library(await commandRegistry([await install(t)],async()=>{
-    if (++calls===1) return {ok:false,status:'not-started',submission:'not-submitted'};
-    if (calls===2) return {ok:true,raw:{identity:'lab',data:{title:'first'}}};
-    throw Error('timed out');
-  }));
-  a.turn=1;
-  assert.equal((await a.ask(call(argv))).ok,false);
-  const other=call([...argv.slice(0,-1),'Second']);
-  const [first,lost]=await Promise.all([a.ask(call(argv)),a.ask(other)]);
-  assert.equal(first.result['data.title'],'first');
-  assert.equal(lost.status,'unknown');
-  a.turn++;
-  assert.equal((await a.ask(other)).status,'unknown');
-  assert.equal(calls,3);
-});
 
 test('search and fetch use the registered OpenClaw provider with a busy lab, and lose access on live denial',async()=>{
   let allowed=true,calls=0,attempts=0,submissions=0;
@@ -197,65 +92,6 @@ test('only the explicitly configured media runner accepts live catalog options, 
   for (const id of ['https://example.com','camera','/etc/hosts']) assert.throws(()=>mediaCommandFromArgv(args.map(x=>x==='v'?id:x)));
 });
 
-test('a workstation enforces its own command grant and returns only the projected receipt',async t=>{
-  const grant=await install(t);
-  const socket=join(await mkdtemp(join(tmpdir(),'vc-')),'s.sock');
-  t.after(()=>rm(dirname(socket),{recursive:true,force:true}));
-  const calls=[];
-  const server=await ownerCommandServer(grant,async(b,p)=>{
-    assert.equal(b,grant);
-    calls.push(p);
-    return {ok:true,raw:{identity:'lab',data:{title:'Receipt',size:3,password:'SECRET'}}};
-  });
-  await new Promise((resolve,reject)=>server.once('error',reject).listen(socket,resolve));
-  t.after(()=>server.close());
-  const client=async binding=>library(await commandRegistry([{...binding,socket}]));
-  const scoped=await commandRegistry([{...grant,socket,usage:'仅可创建私有文件。参数说明。'}]);
-  assert.equal(scoped.limits,'仅可创建私有文件');
-  const {service}=library(scoped);
-  assert.equal(service.openLibrary(sessionKey,()=>{},{turn:()=>1}).limits,scoped.limits);
-  assert.equal((await commandRegistry([{...grant,socket,usage:'项目'.repeat(60)}])).limits,'');
-  assert.equal((await commandRegistry([grant])).limits,'');
-  const a=await client(grant);
-  const [one,two]=await Promise.all([a.ask(call(argv)),a.ask(call(argv))]);
-  assert.deepEqual(one,{ok:true,result:{'data.title':'Receipt','data.size':3}});
-  assert.deepEqual(two,one);
-  assert.equal(calls.length,1);
-  assert.equal(calls[0].body,'Hello\nworld');
-  assert(!JSON.stringify([a.logs,one]).includes('SECRET'));
-  // An accidental wider grant on the caller cannot add a new operation.
-  const changed=await client({...grant,rules:[{...grant.rules[0],prefix:['read']}]});
-  assert.equal((await changed.ask(call(['printer','read',...argv.slice(2)]))).ok,false);
-  assert.equal(calls.length,1);
-  await new Promise(resolve=>server.close(resolve));
-  assert.equal((await (await client(grant)).ask(call(argv))).status,'offline');
-  await assert.rejects(client({...grant,credential:{variable:'ACCOUNT_KEY',source:'other'}}));
-  await assert.rejects(ownerCommandServer({...grant,socket},()=>{}));
-});
-
-test('the device and the caller must both approve the identity and the receipt',async t=>{
-  const grant=await install(t);
-  const socket=join(await mkdtemp(join(tmpdir(),'vc-')),'s.sock');
-  t.after(()=>rm(dirname(socket),{recursive:true,force:true}));
-  const server=await ownerCommandServer(grant,async()=>({ok:true,raw:{identity:'other',data:{title:'wrong'}}}));
-  await new Promise((resolve,reject)=>server.once('error',reject).listen(socket,resolve));
-  t.after(()=>server.close());
-  const a=library(await commandRegistry([{...grant,socket}]));
-  assert.equal((await a.ask(call(argv))).status,'unknown');
-});
-
-test('read-only subcommand discovery is separately authorized and never admits arbitrary argv',async t=>{
-  const grant=await install(t);
-  const ran=[];
-  const a=library(await commandRegistry([{...grant,subcommandHelp:true}],async(g,p,s,help)=>{
-    ran.push({args:p.args,help});return {ok:true,result:'doc'};
-  }));
-  assert.equal((await a.ask(call(['printer','layout','size','--help']))).ok,true);
-  for(const args of [['layout'],['layout','admin=1','--help'],['--profile','other','--help'],['../exec','--help']])
-    assert.equal((await a.ask(call(['printer',...args]))).ok,false);
-  assert.deepEqual(ran,[{args:['layout','size','--help'],help:true}]);
-});
-
 test('the live catalog rejects a mismatched option before creating a board job, with the available values',()=>{
   const model='new-video';
   const catalog={video:[{model,minSeconds:4,maxSeconds:10,resolutions:['480p','1080p']}]};
@@ -270,7 +106,7 @@ test('the live catalog rejects a mismatched option before creating a board job, 
 
 test('a newly discovered local dependency runs only through the isolated terminal',async()=>{
   const terminal=new Set(['printer']);
-  const a=library(await commandRegistry([],()=>assert.fail('unexpected host launch'),terminal));
+  const a=library(commandDirectory([],decline,terminal));
   const reply=await a.ask({query:'printer'});
   assert.equal(reply.matches[0].skill,skill.name);
   assert.deepEqual(reply.bash.programs,['printer']);
@@ -294,37 +130,6 @@ test('a valid option uses the catalog limits, including a duration outside the f
   assert.throws(()=>validateMediaArgv(argv.map(x=>x===row.model?'fal-h3-max':x)));
 });
 
-test('grant scope is visible with the skill, on help and on refusal without launching the full program',async t=>{
-  const grant=await install(t);
-  const a=library(await commandRegistry([grant],()=>assert.fail('help must not invoke this account')));
-  const hit=await a.ask({query:'atlas-print'});
-  const offered=hit.commands.programs[0];
-  assert.match(hit.scope,/commands\.programs\[\]\.allowed/u);
-  assert.deepEqual(offered.allowed,['send --title text --body markdown']);
-  assert.doesNotMatch(JSON.stringify(hit),/--as|--profile/);
-  const help=await a.ask(call(['printer','send','--help']));
-  assert.deepEqual(help.result.allowed,offered.allowed);
-  const fail=await a.ask(call(['printer','send','--title','A']));
-  assert.equal(fail.submission,'not-submitted');
-  assert.deepEqual(fail.allowed,offered.allowed);
-  assert.equal(fail.retryable,true);
-});
-
-test('a command handler owns its option schema, never the retry policy for an unknown result',async t=>{
-  const grant=await install(t);
-  const binding={...grant,rules:[{prefix:['poster'],handler:'render'}]};
-  const commands=await commandRegistry([binding],()=>assert.fail('unexpected launch'),new Set(),{render:([name])=>name+' --format VALUE'});
-  const options=commands.list([{skill:'atlas-print',bins:['printer']}])[0].allowed;
-  assert.deepEqual(options,['poster --format VALUE']);
-  for (const sent of [true,false]) {
-    const invoke=commands.forCall({render:async()=>sent?{ok:false,status:'unknown'}:
-      {ok:false,status:'not-started',submission:'not-submitted',error:'Choose a format'}});
-    const r=await invoke({argv:['printer','poster']},[{bins:['printer']}],signal());
-    assert.equal(r.retryable,sent?undefined:true);
-    assert.deepEqual(r.allowed,sent?undefined:options);
-  }
-});
-
 test('catalogue creation exposes only validated output options, never arbitrary audio or input files',()=>{
   const catalog={video:[{model:'new-video',minSeconds:4,maxSeconds:8,resolutions:['480p']}]};
   const command=['video','create','--video-model','new-video','--script','waves','--aspect','16:9'];
@@ -346,7 +151,7 @@ test('an exact project CLI lookup works without a matching skill or a new host p
   const bin='unlisted-utility';
   const asked=[];
   const terminal={has(n){asked.push(n);return [bin,'printer'].includes(n)}};
-  const a=library(await commandRegistry([await install(t)],offline,terminal));
+  const a=library(commandDirectory(inventory,decline,terminal));
   await a.ask({query:'制作图表'});
   assert.deepEqual(asked,[]);
   const hit=await a.ask({query:bin});
@@ -363,7 +168,7 @@ test('an exact project CLI lookup works without a matching skill or a new host p
   assert.deepEqual(asked.filter(n=>n!==skill.name),[bin]);
   asked.length=0;
   const client=shell(async method=>method==='skills.status'?{...report,skills:[]}:{agentId,groups:groups(false)});
-  const restricted=createLibrary({sessionKey,client,enter:offline,commands:await commandRegistry([],offline,terminal)});
+  const restricted=createLibrary({sessionKey,client,enter:offline,commands:commandDirectory([],decline,terminal)});
   const ask=restricted.openLibrary(sessionKey,()=>{},{});
   assert.equal((await ask({query:bin},signal(),'test')).bash,undefined);
   assert.deepEqual(asked,[]);
@@ -371,7 +176,7 @@ test('an exact project CLI lookup works without a matching skill or a new host p
 
 test('terminal completion offers mounted binaries only, never an implicit alias or a host command',async t=>{
   const bins=new Set(['printer','printenv','profile-check','prune','print-file','present','project','program','copy']);
-  const a=library(await commandRegistry([await install(t)],offline,bins));
+  const a=library(commandDirectory(inventory,decline,bins));
   const r=await a.ask({query:'pr'});
   assert.equal(r.bash.programs.length,6);
   assert.ok(r.bash.programs.includes('printenv'));
@@ -384,4 +189,30 @@ test('terminal completion offers mounted binaries only, never an implicit alias 
   assert.deepEqual((await a.ask({query:'PR'})).bash, r.bash);
   assert.deepEqual((await a.ask({query:'CoPY'})).bash.programs, ['copy']);
   assert.equal((await a.ask(call(['CoPY','--help']))).ok,false);
+});
+
+test('the live directory forwards new subcommands, even without a matching guide, and has no action grammar',async()=>{
+  const calls=[];
+  const a=library(commandDirectory(inventory,async input=>{
+    calls.push(input);
+    return {ok:true,result:'device answer'};
+  }));
+  const entry=(await a.ask({query:'printer'})).commands.programs[0];
+  assert.deepEqual(entry,inventory[0]);
+  assert.match((await a.ask({query:'printer'})).scope,/--help/);
+  a.enabled=false;a.turn=1;
+  const first=['printer','future','build','--aspect','3x5'];
+  const second=[...first.slice(0,-1),'tall'];
+  assert.equal((await a.ask(call(first))).ok,true);
+  await a.ask({...call(second),separate:true});
+  a.turn=2;
+  await a.ask(call(second));
+  a.turn=3;
+  await a.ask({...call(first),separate:true});
+  assert.deepEqual(calls.map(c=>c.argv),[first,second,second,first]);
+  assert.equal(new Set(calls.slice(0,3).map(c=>c.scope)).size,1);
+  assert.notEqual(calls[0].scope,calls[3].scope);
+  for (const bad of [{scope:'other'},{account:'me'},{program:'else'},{separate:'true'}])
+    assert.equal((await a.ask({...call(first),...bad})).ok,false);
+  assert.equal(calls.length,4);
 });

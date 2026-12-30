@@ -1,12 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {commandRegistry,ownerCommandServer} from '../scripts/candidate/vlab-commands.mjs';
+import {commandDirectory} from '../scripts/candidate/vlab-commands.mjs';
 import {argumentHints} from '../scripts/candidate/vlab-native.mjs';
 import {imageAddress,illustrated,pictureBatch} from '../scripts/candidate/vlab-attachments.mjs';
-import {verifiedLauncher} from '../scripts/candidate/vlab-receipts.mjs';
 import {createLibrary} from '../scripts/candidate/vlab-tools.mjs';
 
 const agentId='makaron',sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
@@ -138,7 +134,6 @@ test('image input rejects indirect paths and private or ambiguous destinations b
 });
 
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
-const content='A report\n![Chart](image:Chart)';
 test('one missing-image receipt lists every failed position and reuses only the unfinished batch',async()=>{
   const prepare=pictureBatch();
   const pending=Promise.withResolvers(),seen=[];
@@ -166,79 +161,21 @@ test('cancelling an image batch never waits for a stuck provider or submits a pa
   controller.abort();
   await assert.rejects(work,{name:'AbortError'});
 });
-const publish=body=>({argv:['publisher','publish','--title','Report','--input',body]});
-async function setup(t) {
-  const root=await mkdtemp(join(tmpdir(),'vp-'));
-  t.after(()=>rm(root,{recursive:true,force:true}));
-  const program=join(root,'publisher'),socket=join(root,'x.sock');
-  await writeFile(program,'',{mode:0o700});
-  const p={program,usage:'Make a report',rules:[{
-    prefix:['publish'],flags:{'--title':'text','--input':'illustrated'},required:['--title','--input'],fixed:{'--as':'test'},
-    write:true,identity:'test',returns:['link'],requiredReturns:['link'],
-    verify:{domain:'example.org',prefix:'/report/',url:'link',id:'id',read:['inspect','$id'],content:'body',title:'--title',titlePath:'title'}
-  }]};
-  const state={admitted:true,read:true,received:[],reads:0,lookups:0};
-  const launcher=verifiedLauncher({dir:root,admit:async b=>b===p && state.admitted,
-    async execute(args,_,input,cwd){
-      if (args[0]==='inspect') {
-        state.reads++;
-        assert.deepEqual(args,['inspect','fresh']);
-        return {ok:true,raw:{identity:'test',id:'fresh',title:'Report',body:'<p>A report</p>'+(state.read?'<img src="resource_123"/>':'')}};
-      }
-      state.received.push(input);
-      assert.equal(input,'A report\n![Chart](@./asset-1.png)');
-      assert.deepEqual(await readFile(join(cwd,'asset-1.png')),png);
-      return {ok:true,raw:{identity:'test',link:'https://example.org/report/fresh',id:'fresh',unrelated:'hidden'}};
-    }});
-  const server=await ownerCommandServer(p,launcher);
-  await new Promise((done,fail)=>server.once('error',fail).listen(socket,done));
-  t.after(()=>server.close());
-  const commands=await commandRegistry([{...p,socket}]);
-  const a=lab({commands,findPicture:async query=>{
-    state.lookups++;
-    if (state.revoke) a.enabled=false;
-    if (!state.bad && query==='Chart') return {bytes:png};
-  }});
-  return Object.assign(a,{state,root,p,launcher});
-}
 
-test('a different CLI can publish a staged image, verify its own new resource and discard the file',async t=>{
-  const {run,state,root,logs}=await setup(t);
-  assert.match((await run({skill:'unregistered'})).error,/未/);
-  assert.match((await run({query:'publish'})).commands.programs[0].allowed[0],/image:/);
-  const one=await run(publish(content));
-  assert.deepEqual(one,{ok:true,result:{link:'https://example.org/report/fresh'},proof:{text:true,pictures:1}});
-  assert.deepEqual(await run(publish(content)),one);
-  assert.deepEqual([state.lookups,state.received.length,state.reads],[1,1,1]);
-  assert.equal((await readdir(root)).some(n=>n.startsWith('input-')),false);
-  assert.doesNotMatch(JSON.stringify([logs,one]),/iVBOR|resource_123|Chart|hidden|@\.\/asset/);
-});
-
-test('missing pictures or a revoked skill prevent submission, partial readback cannot create twice',async t=>{
-  const {run,state}=await setup(t);
-  state.bad=true;
-  assert.equal((await run(publish(content))).submission,'not-submitted');
-  state.bad=false;
-  state.read=false;
-  const first=await run(publish(content));
-  assert.equal(first.status,'partial');assert.equal(first.ok,false);
-  assert.equal((await run(publish(content))).status,'partial');
-  assert.equal(state.received.length,1);
-  const b=await setup(t);
-  b.state.revoke=true;
-  assert.equal((await b.run(publish(content))).ok,false);
-  assert.equal(b.state.received.length,0);
-});
-
-test('only the returned identifier can be verified, with a durable intent scoped to this call',async t=>{
-  const {state,p,launcher}=await setup(t);
-  const go=id=>launcher(p,{args:['publish','--title','Report'],body:content,files:[png.toString('base64')]},signal(),false,p.rules[0],id);
-  await Promise.all([go('a'),go('a')]);
-  await go('a');
-  assert.equal(state.received.length,1);
-  state.admitted=false;
-  assert.equal((await go('a')).ok,false);
-  state.admitted=true;
-  await go('b');
-  assert.equal(state.received.length,2);
+test('account requests bytes before admission, and a revocation during staging prevents the second request',async()=>{
+  for (const revoke of [false,true]) {
+    const steps=[];
+    const commands=commandDirectory([{program:'printer',usage:'test',skills:['publish']}],async args=>{
+      steps.push(args);
+      return args.attachments?{ok:true}:{ok:false,submission:'not-submitted',attachments:['image:Chart']};
+    });
+    const a=lab({commands,findPicture:async()=>{if(revoke) a.enabled=false;return {bytes:png};}});
+    const answer=await a.run({argv:['printer','make']});
+    assert.equal(answer.ok,!revoke);
+    assert.equal(steps.length,revoke?1:2);
+    if (!revoke) {
+      assert.equal(steps[0].scope,steps[1].scope);
+      assert.deepEqual(steps[1].attachments,[png.toString('base64')]);
+    }
+  }
 });

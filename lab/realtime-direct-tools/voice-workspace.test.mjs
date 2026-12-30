@@ -540,7 +540,7 @@ test('a provider that invents one more action on the answer-only step cannot str
   h.say('请读指南。');
   await wait(()=>h.spoken.length===1 && !h.workspace.busy);
   assert.deepEqual(calls,['one','two']);
-  assert.match(h.spoken[0],/再说一遍/);
+  assert.match(h.spoken[0],/没拿到可确认的结果/);
   h.say('还在吗？');
   await wait(()=>h.spoken.length===2);
   assert.equal(h.spoken[1],'你好。');
@@ -680,4 +680,49 @@ test('a returned project binary is a search hit even without a tool or guide nam
   await wait(()=>h.spoken.length===1 && !h.workspace.busy);
   assert(h.requests[2].tools.some(t=>t.function.name==='bash'));
   assert(h.requests[2].tools.some(t=>t.function.name==='openclaw'));
+});
+
+test('a new question does not revoke a committed device action or orphan its next step',async t=>{
+  const box=await sandbox(t),waiter=Promise.withResolvers(),started=Promise.withResolvers(),seen=[];
+  box.library=async (input,signal)=>{
+    seen.push(input);
+    if (!input.argv) return {ok:true,skill:'manual',guide:'Read result'};
+    started.resolve();
+    const response=await waiter.promise;
+    assert(!signal.aborted);
+    return response;
+  };
+  box.library.commands=true;
+  const h=await phone(t,box,[tool('device','openclaw',{argv:['new-service','submit']}),
+    reply('四。'),tool('lookup','openclaw',{skill:'finish'}),reply('文档已经核实了。')]);
+  h.say('把那份资料做好。');
+  await Promise.race([started.promise,delay(1200,undefined,{ref:false})]);
+  h.say('二加二是多少？');
+  await wait(()=>h.spoken.length===1);
+  assert.deepEqual(h.spoken,['四。']);
+  const running=h.requests[1].messages.filter(m=>m.tool_call_id==='device');
+  assert.equal(JSON.parse(running[0].content).status,'running');
+  waiter.resolve({ok:true,proof:{text:true,pictures:1},result:'verified'});
+  await wait(()=>h.spoken.length===2 && !h.workspace.busy);
+  assert.deepEqual(seen,[{argv:['new-service','submit']},{skill:'finish'}]);
+  assert.equal(h.requests[2].messages.filter(m=>m.tool_call_id==='device').length,1);
+  assert.equal(JSON.parse(h.requests[2].messages.find(m=>m.tool_call_id==='device').content).result,'verified');
+  assert.match(h.requests[2].messages.at(-1).content,/接着做未完部分/);
+  assert.deepEqual(h.spoken,['四。','文档已经核实了。']);
+});
+
+test('a malformed terminal after a verified operation never asks the caller to repeat it',async t=>{
+  const box=await sandbox(t),seen=[];
+  box.library=async input=>{
+    seen.push(input);
+    return input.argv ? {ok:true,result:'saved',proof:{text:true,pictures:1}} : {ok:false};
+  };
+  box.library.commands=true;
+  const h=await phone(t,box,[tool('saved','openclaw',{argv:['printer','make']}),
+    tool('a','openclaw',{query:'more'}),tool('b','openclaw',{query:'again'}),
+    tool('bad','openclaw',{argv:['printer','make']})]);
+  h.say('请把内容整理好。');
+  await wait(()=>h.spoken.length===1&&!h.workspace.busy);
+  assert.equal(seen.filter(x=>x.argv).length,1);
+  assert.match(h.spoken[0],/核对过了/);
 });
