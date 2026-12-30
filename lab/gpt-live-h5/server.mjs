@@ -329,8 +329,14 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   // SeedRealtime and its live camera: the owner's entry and every Feishu group or DM phone (a caller Gateway admitted).
   // Unidentified guests and Public do not get it. Making pictures and keeping reference images stay with the owner (ownerMedia, referenceAllowed).
   // Some profiles offer a video track only on nodes explicitly testing it.
-  const directVision = id => modelTraits(id).directVision === true ||
-    (modelTraits(id).videoInput==='h264' && phoneModels().some(m=>m.id===id&&m.available&&m.directVision));
+  // X can run without a camera provider. For optional video, the
+  // configured catalog, not the transport's potential, controls access.
+  const directVision = id => {
+    const traits=modelTraits(id);
+    if (traits.workspace || traits.videoInput==='h264')
+      return phoneModels().some(m=>m.id===id && m.available && m.directVision);
+    return traits.directVision===true;
+  };
   const visionAllowed = binding => ['personal-tianyi','feishu-current'].includes(binding.permissionProfile) && phoneModels().some(m => m.directVision && m.available);
   // Server binding, not a model string in a URL, owns the project. Native,
   // lesson-only and non-owner entries never inherit the web trial.

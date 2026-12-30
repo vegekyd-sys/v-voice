@@ -591,6 +591,22 @@ test('a trial link cannot turn a regular service into X or confer a workspace',a
   assert.equal((await f.request('/voice/api/session',cookie,{model:'x',workspaceOwner:true})).status,403);
 });
 
+test('the authenticated X phone can dial audio-only on a host with no camera provider',async t=>{
+  const {createDirectVoiceService}=await import('../realtime-direct-tools/session.mjs');
+  const directVoice=createDirectVoiceService({wsModule:await import('ws'),apiKeys:{},gateway:{request:async()=>({groups:[]})},
+    ultra:{workspaceSocket:'/tmp/no-workspace-in-this-test.sock',asrKey:'fixture',chat:async function*(){},speak:async()=>{}}});
+  const f=await fixture(t,{directVoice,defaultModel:'ultra',candidateRelease:{label:'X'}});
+  const cookie=await f.visitor();
+  const status=await (await f.request('/voice/api/status',cookie)).json();
+  assert.equal(status.directVision,undefined);
+  assert.equal(status.models.some(m=>m.id==='x'&&m.available&&!m.directVision),true);
+  const dial=await f.request('/voice/api/session?entry=tianyi',cookie,{model:'x'});
+  assert.equal(dial.status,200);
+  const {voiceSessionId,provider}=await dial.json();
+  assert.equal(provider,'x');
+  assert.equal((await f.request('/voice/api/close',cookie,{voiceSessionId})).status,200);
+});
+
 test('the personal H5 dial offers X beside default Ultra and keeps workspace tools when the browser supports live video', async t => {
   const wsModule=await import('ws');
   const {createDirectVoiceService}=await import('../realtime-direct-tools/session.mjs');

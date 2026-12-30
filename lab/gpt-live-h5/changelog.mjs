@@ -1,9 +1,9 @@
 // Private development builds only. Excluded from the public VOICE_UPDATES feed.
 export const VOICE_D_LIBRARY_UPDATE = {
-  version:'voice-x.20261230.1',date:'2026-12-30',
+  version:'voice-x.20261230.2',date:'2026-12-30',
   title:'选 X，和 V 边聊边做',status:'candidate-validation',
   items:[
-    '专属试用入口可以在模型里选 X，用上电话和后台共用的项目。平时打开电话仍默认选 Ultra。',
+    '专属试用入口可以在模型里选 X，用上电话和后台共用的项目。没有开启实时看图也能拨语音电话。平时打开电话仍默认选 Ultra。',
     '接到要动手的事，V 会先说准备做什么。多等一会儿、有了新进展，可以接着听到下一步。连续小操作合起来讲。',
     '查程序用法时，V 可以直接看帮助。读说明遇到多余的空参数，也能继续查。',
     '追问进度时，V 会查看电话里正在做的事，原任务继续执行，做完再告诉你。插话时迟到的字幕也会回到原来的那一行。',
