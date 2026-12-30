@@ -17,8 +17,8 @@ const offline=()=>assert.fail('Shared mutation or shared lease attempted');
 const skill={name:'atlas-print',eligible:true,modelVisible:true,description:'Print a report',requirements:{bins:['printer']},
   source:'openclaw-workspace',filePath:'/lab/workspace/w1/skills/atlas-print/SKILL.md'};
 const report={agentId,workspaceDir:'/lab/workspace/w1',managedSkillsDir:'/lab/state/skills'};
-function library(commands) {
-  const a={enabled:true,granted:true,catalog:true,logs:[]};
+function library(commands,{catalog=true}={}) {
+  const a={enabled:true,granted:true,catalog,logs:[]};
   const client=shell(async(method,scope)=>{
     assert.equal(scope.agentId,agentId);
     if (method==='skills.status') return {...report,skills:a.enabled?[skill]:[]};
@@ -189,6 +189,31 @@ test('terminal completion offers mounted binaries only, never an implicit alias 
   assert.deepEqual((await a.ask({query:'PR'})).bash, r.bash);
   assert.deepEqual((await a.ask({query:'CoPY'})).bash.programs, ['copy']);
   assert.equal((await a.ask(call(['CoPY','--help']))).ok,false);
+});
+
+test('a multilingual query recovers the program without ever dispatching a mixed request',async()=>{
+  let count=0;
+  const programs=[{program:'plotter',usage:'画图仪 Plotter'}];
+  const a=library(commandDirectory(programs,async()=>{count++;return {ok:true};}));
+  const query='画图仪 waveform';
+  const reply=await a.ask({query,tool:null,skill:null,argv:[''],args:null,offset:null,separate:null});
+  assert.deepEqual(reply.commands.programs,programs);
+  assert.equal(reply.ok,true);
+  assert.deepEqual((await a.ask({query:'unlisted'})).deviceNames,['plotter']);
+  assert.deepEqual((await a.ask({skill:'plotter'})).commands.programs,programs);
+  for (const extra of [{argv:['plotter','run']},{tool:'exec'},{args:{private:true}},{separate:true}]) {
+    const mixed=await a.ask({query,...extra});
+    assert.equal(mixed.ok,false);
+    assert.equal(mixed.submission,'not-submitted');
+    assert.equal(mixed.retryable,true);
+    assert.deepEqual(mixed.commands.programs,programs);
+  }
+  assert.equal((await a.ask({query,callerId:'other'})).commands,undefined);
+  assert.equal((await a.ask({argv:['plotter','run'],tool:null})).ok,false);
+  assert.equal(count,0);
+  assert.doesNotMatch(JSON.stringify(a.logs),/waveform|plotter|private/u);
+  const b=library(commandDirectory(programs,decline),{catalog:false});
+  assert.equal((await b.ask({query,tool:'exec'})).commands,undefined);
 });
 
 test('the live directory forwards new subcommands, even without a matching guide, and has no action grammar',async()=>{

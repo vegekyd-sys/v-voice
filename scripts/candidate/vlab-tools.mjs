@@ -12,8 +12,9 @@ const word=s=>typeof s==='string' && s.trim().length && s.length<=120;
 const records=r=>(r.groups??[]).flatMap(g=>g.tools.map(t=>({...t,group:g.id})));
 const catalogOptions={agentId:'makaron',includePlugins:true};
 const refusal={ok:false,error:'本电话未开放此操作。目录或指南不能授予权限。'};
-const invalid={ok:false,error:'每次只选一项。检索用 {"query":"关键词"}，读指南用 {"skill":"原名"}，调用用 {"tool":"原名","args":{}}，设备命令用 {"argv":["程序名", "参数"]}。分页才加 offset。'};
-const unavailable={ok:false,error:'本次未取得可用结果，不能当作成功。'};
+const invalid={ok:false,status:'invalid-input',submission:'not-submitted',retryable:true,
+  error:'未执行。每次只选一项。检索用 {"query":"关键词"}，读指南用 {"skill":"原名"}，调用用 {"tool":"原名","args":{}}，设备命令用 {"argv":["程序名", "参数"]}。分页才加 offset。'};
+const unavailable={ok:false,status:'unavailable',error:'本次未取得可用结果，不能当作成功。'};
 // The live inventory is the source of names. A plugin needs no declaration
 // in Voice, even when its catalog omits the risk, tag or plugin description.
 // The legacy static catalog only corroborates locally mounted providers and
@@ -194,7 +195,13 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
     const term=query.trim().toLowerCase();
     const relatedPrograms=available(t,related);
     const exact=programs?.filter(p=>p.program===term || p.usage.toLowerCase().includes(term));
-    const relevant=exact?.length ? exact : relatedPrograms?.length ? relatedPrograms :
+    // Compound searches often contain a product name and a feature in
+    // different languages. Only match the installed directory. This cannot
+    // pick an operation or change which programs the device may execute.
+    const terms=term.match(/[\p{L}\d_+-]{2,}/gu)??[];
+    const named=programs?.filter(p=>terms.some(w=>w===p.program.toLowerCase() ||
+      /\p{Script=Han}/u.test(w) && p.usage.includes(w)));
+    const relevant=exact?.length ? exact : named?.length ? named : relatedPrograms?.length ? relatedPrograms :
       hits.matches.some(x=>x.tool==='exec') ? programs : undefined;
     const name=query.trim();
     const accessInfo=usage(relevant,related,offset || t?.some(x=>x.tool===name) ? undefined : name);
@@ -224,6 +231,7 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
     const broad=!offset && term!=='*' && !relevant?.length &&
       !hits.matches.some(x=>(x.tool??x.skill).toLowerCase()===term);
     return {ok:true,...accessInfo,...hits,...(!t||!s?{partial:true}:{}),
+      ...(!relevant?.length && !offset && programs?.length && {deviceNames:programs.slice(0,12).map(p=>p.program)}),
       ...(suggest && s?.length && {skillNames:alternatives(s)}),
       ...((suggest || broad) && t?.length && {toolNames:alternatives(t)})};
   }
@@ -231,9 +239,10 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
   // A miss may be a display name or a guessed identifier. Return choices
   // with the refusal, without ever running a near match.
   async function missing(name) {
-    const {matches,skillNames,toolNames,similarNames,bash}=await search(name,0,true);
-    return matches?.length || skillNames || toolNames || similarNames || bash ?
-      {ok:false,error:'名称未命中，未执行。可选项见下。',matches,skillNames,toolNames,similarNames,...(bash && {bash})} : refusal;
+    const {matches,skillNames,toolNames,similarNames,bash,commands,deviceNames}=await search(name,0,true);
+    return matches?.length || skillNames || toolNames || similarNames || bash || commands || deviceNames ?
+      {ok:false,error:'名称未命中，未执行。可选项见下。',matches,skillNames,toolNames,similarNames,
+        ...(bash && {bash}),...(commands && {commands}),...(deviceNames && {deviceNames})} : refusal;
   }
 
   async function execute(input,signal,callId,exec,dispatch) {
@@ -243,14 +252,25 @@ export function createLibrary({client,sessionKey,socket,enter,providers,commands
     input={...input};
     const selectors=['query','skill','tool','argv'];
     for (const k of selectors) if (input[k]==='') delete input[k];
+    if (word(input.query)) {
+      for (const k of [...selectors,'offset','args','separate']) if (input[k]===null || input[k]==='') delete input[k];
+      if (Array.isArray(input.argv) && !input.argv.some(a=>a!=='')) delete input.argv;
+    }
     if (Array.isArray(input.argv) && input.argv.length===0) delete input.argv;
-    if (selectors.filter(k=>Object.hasOwn(input,k)).length!==1) return invalid;
     if (only(input.args,[])) delete input.args;
     if (input.separate===false) delete input.separate;
     if (input.offset===0) delete input.offset;
     const {query,skill,tool,offset=0}=input;
     if (!Number.isSafeInteger(offset)||offset<0) return invalid;
-    if (word(query) && only(input,['query','offset'])) return search(query,offset);
+    if (word(query)) {
+      if (only(input,['query','offset'])) return search(query,offset);
+      // Mixed fields never execute. Return useful read-only choices in
+      // the same step, so a correction doesn't require another round trip.
+      if (!only(input,[...selectors,'args','separate','offset'])) return invalid;
+      const {matches,commands,deviceNames,bash}=await search(query,0);
+      return {...invalid,status:'mixed-query',matches,commands,deviceNames,bash};
+    }
+    if (selectors.filter(k=>Object.hasOwn(input,k)).length!==1) return invalid;
     if (typeof skill==='string' && skill.length<=225 && only(input,['skill','offset'])) {
       const [name,...parts]=skill.split('/');
       if (!word(name)) return invalid;
