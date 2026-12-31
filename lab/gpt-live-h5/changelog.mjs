@@ -1,4 +1,13 @@
 // Private development builds only. Excluded from the public VOICE_UPDATES feed.
+export const GLIMMER_ATELIER_CANDIDATE_UPDATE = {
+  version:'glimmer-atelier-1231',date:'2026-12-31',
+  title:'微光的衣橱与对坐动作',status:'candidate-validation',
+  items:[
+    '点「衣橱」即可在初雪立领短袖和鸢尾针织开衫之间切换，通话和口型会继续。',
+    '微光听你说话时会微微前倾、收拢手指。接话或被打断时，肩膀和手腕会自然放松。',
+    '半身可以拖动查看两侧。切到近景可环看，轻触桌上的手会收到回应。',
+  ],
+};
 export const ULTRA_CAPTURE_CANDIDATE_UPDATE = {
   version:'voice-ultra-duplex.20261230.2',date:'2026-12-30',
   title:'Ultra 外放收音保护',status:'candidate-validation',

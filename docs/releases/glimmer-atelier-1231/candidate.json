@@ -1,0 +1,22 @@
+{
+  "version": "glimmer-atelier-1231",
+  "date": "2026-12-31",
+  "title": "微光的衣橱与对坐动作",
+  "status": "candidate-validation",
+  "items": [
+    "点「衣橱」即可在初雪立领短袖和鸢尾针织开衫之间切换，通话和口型会继续。",
+    "微光听你说话时会微微前倾、收拢手指。接话或被打断时，肩膀和手腕会自然放松。",
+    "半身可以拖动查看两侧。切到近景可环看，轻触桌上的手会收到回应。"
+  ],
+  "base": "dba85b9ad8260f93cb02372b8e5d3ee4b6c450d0",
+  "surface": "personal-web",
+  "provider": "ultra",
+  "productionDeployment": false,
+  "gatewayRestart": false,
+  "portrait": {
+    "sourceCommit": "13cae52fae0edd1925906e26201ba36392726af6",
+    "manifestSha256": "eea624b9c722d4a06cf447f858fc852b830c35adbca45bbf9e857dff9366998d",
+    "assetCount": 18
+  },
+  "validation": "docs/candidates/glimmer-atelier-1231.md"
+}

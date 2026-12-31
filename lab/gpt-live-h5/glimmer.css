@@ -233,3 +233,51 @@ body.glimmer {
 @media(max-width:1140px) and (max-height:685px) and (orientation:portrait) {
   .glimmer[data-glimmer-shot=seated] .chat-panel .conversation[data-history=false] {max-height:85px}
 }
+
+/* Keep the costume choice clear of the call controls at both distances. */
+#glimmerStage #glimmerWardrobe {
+  top:calc(var(--g-top) + 2px);right:calc(max(18px,env(safe-area-inset-right)) + 143px);
+  width:82px;height:42px;border-radius:24px;gap:6px;
+  font-size:14px;letter-spacing:.02em;font-weight:580;
+}
+#glimmerStage #glimmerWardrobe svg {width:21px;height:21px;stroke-width:1.74}
+#glimmerStage #glimmerWardrobe[aria-expanded=true] {color:white;background:var(--g-ink);border-color:#ffffff61}
+#glimmerLooks {
+  position:fixed;z-index:4;top:calc(var(--g-top) + 54px);right:max(18px,env(safe-area-inset-right));
+  padding:6px;display:grid;grid-template-columns:1fr 1fr;gap:3px;width:min(328px,calc(100vw - 36px));border:1px solid #ffffffc4;
+  border-radius:23px;background:#f3f7fff0;box-shadow:0 10px 28px #18355224,inset 0 1px #ffffffbf;
+  -webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px);
+}
+#glimmerLooks[hidden] {display:none}
+#glimmerStage #glimmerLooks button {
+  position:static;padding:6px;gap:9px;height:58px;width:100%;border-radius:17px;
+  display:flex;justify-content:flex-start;border:0;box-shadow:none;text-align:left;
+  background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none;
+}
+#glimmerStage #glimmerLooks button:active {transform:scale(.97)}
+#glimmerStage #glimmerLooks button[aria-pressed=true] {background:white;box-shadow:0 2px 7px #19375712}
+#glimmerLooks img {display:block;border-radius:12px;background:#c4d3eb;object-fit:cover}
+#glimmerLooks span {white-space:nowrap;font-size:14.5px;font-weight:610;letter-spacing:.07em;line-height:1.4}
+#glimmerLooks small {display:block;font-size:11.5px;font-weight:460;color:#526883;letter-spacing:.024em}
+#glimmerStage #glimmerLooks svg {margin-left:auto;margin-right:6px;width:18px;height:18px;stroke-width:2.25;color:#345e9f}
+#glimmerLooks button[aria-pressed=false] svg {opacity:0}
+@media(max-width:364px), (max-height:620px) {
+  #glimmerStage #glimmerLooks button {height:46px;gap:6px;padding:5px}
+  #glimmerStage #glimmerLooks svg {margin-right:2px;width:15px;height:15px}
+  #glimmerLooks img {width:36px;height:36px}
+  #glimmerLooks span {font-size:13.5px}
+  #glimmerLooks small {font-size:11px}
+}
+@media(max-width:294px) {
+  #glimmerLooks small {display:none}
+  #glimmerStage #glimmerLooks svg {display:none}
+}
+@media(max-width:364px) {
+  #glimmerStage #glimmerWardrobe {width:42px}
+  #glimmerStage #glimmerWardrobe span {display:none}
+}
+@media(max-width:307px) {
+  #glimmerStage #glimmerLens {min-width:42px;width:42px;padding:0}
+  #glimmerStage #glimmerLens span {display:none}
+  #glimmerStage #glimmerWardrobe {right:calc(max(18px,env(safe-area-inset-right)) + 102px)}
+}

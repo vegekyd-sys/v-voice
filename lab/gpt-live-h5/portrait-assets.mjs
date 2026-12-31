@@ -7,7 +7,8 @@ import {gzipSync} from 'node:zlib';
 const here = fileURLToPath(new URL('.', import.meta.url));
 export const portraitPrefix = '/api/glimmer/';
 const fixed = new Set(['scene.mjs','speech.mjs','motion.bin','wardrobe.bin','portrait.bin','arc.bin',
-  'articulation.bin','expressions.bin','silver.bin','seat.bin','atelier.webp','back.webp','cover.webp']);
+  'articulation.bin','expressions.bin','silver.bin','seat.bin','figure.bin','dawn.bin','iris.bin',
+  'dawn.webp','iris.webp','atelier.webp','back.webp','cover.webp']);
 const interfaceFiles = new Map([['presentation.mjs','glimmer-client.mjs'],['presentation.css','glimmer.css']]);
 const mime = {mjs:'text/javascript; charset=utf-8',webp:'image/webp',bin:'application/octet-stream',css:'text/css; charset=utf-8'};
 export function ownerPortrait(binding) {

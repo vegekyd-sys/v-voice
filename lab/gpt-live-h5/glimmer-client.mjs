@@ -6,6 +6,9 @@ const smile=icon('M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8.4 10v.8m7.2-.8v.8M8.2 
 const circle=icon('M8 7.1a12 6 0 0 1 8-.1m2.8 1.1c5.8 3.4 2.4 8.5-6.8 8.5S-.6 11.5 5.2 8.1M9.6 13.6l-3.3 2.6L9.6 20M12 3.6v9');
 const restore=icon('M4 10a8.2 8.2 0 1 1 1.6 7M4 4.8V10h5.2');
 const lens=icon('M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM7.5 17.5c.9-4.7 8.1-4.7 9 0');
+const hanger=icon('M9.7 6.2a2.3 2.3 0 1 1 3.35 2.04c-.65.33-1.05.72-1.05 1.44V11m0 0 9.24 5.92c1.06.68.54 2.28-.72 2.28H3.48c-1.26 0-1.78-1.6-.72-2.28L12 11Z');
+const check=icon('m5 12 4.4 4.4L19 6.8');
+const outfits=[['dawn','初雪','立领短袖'],['iris','鸢尾','针织开衫']];
 const cc=icon('M5 4.5h14A2.5 2.5 0 0 1 21.5 7v10a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17V7A2.5 2.5 0 0 1 5 4.5ZM6.5 10h1m3 0h7M6.5 14h7m3 0h1');
 const paper=icon('M3 5h18v13H3zM7 9h10M7 13h6M12 18v3M9 21h6');
 const button=(id,name,svg)=>'<button id="'+id+'" title="'+name+'" aria-label="'+name+'" type="button">'+svg+'</button>';
@@ -29,6 +32,10 @@ export async function present(view) {
   screen.hidden=true;
   screen.innerHTML='<img id="glimmerCover" alt=""><canvas id="glimmerCanvas" aria-label="拖动环看微光，长按引导视线"></canvas>'+
     '<div class="glimmer-brand"><i>V</i><div><strong>微光</strong><small><span class="glimmer-light"></span><span id="glimmerState"></span><span class="glimmer-level" aria-hidden="true"><b></b><b></b><b></b><b></b><b></b></span></small></div></div>'+
+    button('glimmerWardrobe','衣橱',hanger+'<span>衣橱</span>')+
+    '<div id="glimmerLooks" role="group" aria-label="选择服装" hidden>'+
+      outfits.map(([id,name,cut],k)=>'<button type="button" aria-pressed="'+(k===0)+'" aria-label="'+name+'，'+cut+'">'+
+        '<img width="46" height="46" alt="" src="'+asset(id+'.webp')+'"><span>'+name+'<small>'+cut+'</small></span>'+check+'</button>').join('')+'</div>'+
     button('glimmerLens','切换到近景',lens+'<span>近景</span>')+button('glimmerSmile','笑一笑',smile)+button('glimmerOrbit','环看',circle)+button('glimmerCaptions','显示字幕',cc)+button('glimmerBoard','查看画面',paper);
   screen.querySelector('img').src=asset('cover.webp');
   await styles();
@@ -41,6 +48,35 @@ export async function present(view) {
   let stage,last={},ready=false,visible=false,disposed=false,controller,sink;
   const camera=element('glimmerLens'),shotLabel=camera.querySelector('span');
   let near=false,active=false,rotated=false,subtitles=true,failures=0,framed=false;
+  // The renderer and microphone stay mounted across wardrobe and shot changes.
+  let look=0;
+  const menu=element('glimmerLooks'),wardrobe=element('glimmerWardrobe');
+  const options=Array.from(menu.querySelectorAll('button'));
+  const closetEvents=new AbortController();
+  attribute(wardrobe,'aria-controls',menu.id);
+  const expand=open=>{
+    menu.hidden=!open;
+    attribute(wardrobe,'aria-expanded',String(open));
+  };
+  expand(false);
+  wardrobe.onclick=()=>expand(menu.hidden);
+  options.forEach((choice,index)=>{
+    choice.onclick=()=>{
+      if(!stage?.dress(index))return;
+      look=index;
+      options.forEach((b,k)=>attribute(b,'aria-pressed',String(k===look)));
+      expand(false);
+      wardrobe.focus({preventScroll:true});
+    };
+  });
+  const closeOutside=e=>{
+    if(!menu.hidden&&!menu.contains(e.target)&&!wardrobe.contains(e.target))expand(false);
+  };
+  for(const event of ['pointerdown','focusin'])document.addEventListener(event,closeOutside,{capture:true,signal:closetEvents.signal});
+  document.addEventListener('keydown',e=>{
+    if(e.key!=='Escape'||menu.hidden)return;
+    expand(false);wardrobe.focus({preventScroll:true});
+  },{signal:closetEvents.signal});
   const callPage=document.querySelector('.call-page');
   const stats={phase:'idle',level:0};
   function controls(){
@@ -62,7 +98,7 @@ export async function present(view) {
       spin.title=rotated?'回到正面':'环看';
       attribute(spin,'aria-label',spin.title);
     }
-    joy.hidden=state.call!=='idle';joy.disabled=spin.disabled=camera.disabled=!ready;
+    joy.hidden=state.call!=='idle';joy.disabled=spin.disabled=camera.disabled=wardrobe.disabled=!ready;
     spin.hidden=state.call==='dialing'||(connected&&!rotated);
     captions.hidden=!connected;
     desk.hidden=!inCall||!ready||state.glimmerOpened||!(state.board?.title||state.board?.blocks?.length);
@@ -86,6 +122,7 @@ export async function present(view) {
     const next=relay&&!watching;
     if(next!==visible){
       visible=next;
+      if(!visible)expand(false);
       body.classList.toggle('glimmer',visible);
       if(color)color.content=visible?'#acbdd9':original;
       screen.hidden=!visible;
@@ -94,7 +131,7 @@ export async function present(view) {
     if(!visible)return;
     const busy=s.call!=='idle';
     if(busy!==active){
-      active=busy;
+      active=busy;expand(false);
       if(active)stage?.restore();
       else subtitles=true;
       stage?.resize();
@@ -139,7 +176,7 @@ export async function present(view) {
     if(w>h*1.28&&h<540)return {top:10,bottom:34,seatTop:safe+10,seatBottom:active?dockHeight+12:32,landscape:true};
     const bottom=Math.min(188,Math.max(136,h*.235))+base*.65;
     const compact=h<=685,footer=Math.max(base,compact?7:16);
-    const seatTop=safe+(compact?43:48);
+    const seatTop=safe+(compact?58:65);
     const captionHeight=compact&&w<h?85:91;
     const home=footer+(compact?103:121);
     const dockFloor=Math.max(dockHeight,footer+104);
@@ -150,7 +187,7 @@ export async function present(view) {
   };
   function stop(){
     if(disposed)return;
-    disposed=true;off();observer.disconnect();dock.disconnect();stage?.destroy();
+    disposed=true;closetEvents.abort();off();observer.disconnect();dock.disconnect();stage?.destroy();
     view.set({glimmerFocus:false,glimmerOpened:false});
     visible=false;body.classList.remove('glimmer');screen.remove();
     if(color)color.content=original;
@@ -164,12 +201,13 @@ export async function present(view) {
       },
       progress:value=>{
         if(value!==100)return;
+        stage?.dress(look);
         ready=true;screen.classList.add('live');update();
         if(near)stage?.closeUp(true);
         controls();
       },
       lost(){
-        ready=false;screen.classList.remove('live');update();
+        ready=false;expand(false);screen.classList.remove('live');update();
         if(failures++>0){stop();return}
         // A phone may reclaim WebGL while another application has focus.
         // The call owns its context and runs continuously through recovery.
