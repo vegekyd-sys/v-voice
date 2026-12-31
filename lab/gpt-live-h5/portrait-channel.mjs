@@ -3,6 +3,7 @@
 // Keep the scene feed and its playback cursor intact. Only the presentation
 // waits for a tap. Ordinary Voice, cameras, explicit lessons and live shows
 // retain their own layouts. useSyncExternalStore requires stable snapshots.
+import {spatialCue} from './portrait-space.mjs';
 export function portraitView(view) {
   let previous, snapshot;
   return {
@@ -34,6 +35,7 @@ export function portraitChannel() {
     current?.end();
     let sink, muted = false, epoch = 0;
     const session = {
+      get spatial(){return sink?.spatial===true;},
       bind() {
         if (current !== session || sink) return;
         sink = invoke(stage?.face, context);
@@ -121,9 +123,10 @@ export function portraitMeaning({sink,request,active,visible,observe=()=>{},
     flight={controller,item};
     const end=set(()=>controller.abort(),2150);
     try{
+      const spatial=sink.spatial===true;
       const tone=role==='user'?item.tone:sink.tone?.(role);
       observe({phase:'requested',role,partial,id,tone});
-      const result=await request({glimmer:true,turns,partial,revision:id,tone},{signal:controller.signal});
+      const result=await request({glimmer:true,turns,partial,revision:id,tone,...(spatial?{spatial:true}:{})},{signal:controller.signal});
       if(owner!==generation||controller.signal.aborted||!usable()||result?.revision!==id)return;
       if(!result.look){
         observe({phase:'unavailable',id,role,reason:result?.reason});
@@ -134,12 +137,14 @@ export function portraitMeaning({sink,request,active,visible,observe=()=>{},
       // gestures until the caller finishes that thought.
       if(partial&&role==='user'&&(!open||!user.startsWith(item.text)))return;
       if(role==='assistant'&&open)return;
-      const gesture=handCues.has(result.gesture)&&(role==='assistant'||(listeningCues.has(result.gesture)&&(!partial||result.gesture==='listen')))
+      const gesture=!spatial&&handCues.has(result.gesture)&&(role==='assistant'||(listeningCues.has(result.gesture)&&(!partial||result.gesture==='listen')))
         ? result.gesture : 'rest';
-      const cue={kind:'meaning',role,look:result.look,gesture,movement:partial?'still':result.movement,
+      if(spatial!==(sink.spatial===true))return;
+      const motion=spatial?{space:spatialCue(result.space,role,partial)}:{gesture};
+      const cue={kind:'meaning',role,look:result.look,...motion,movement:partial?'still':result.movement,
         partial,revision:id};
       send(cue);
-      observe({phase:'applied',role,partial,id,look:result.look,gesture,ms:Math.round(now()-lastAt)});
+      observe({phase:'applied',role,partial,id,look:result.look,...motion,ms:Math.round(now()-lastAt)});
     }catch{
       if(owner===generation&&!closed)observe({phase:'unavailable',id,role,reason:'transport'});
     }finally{

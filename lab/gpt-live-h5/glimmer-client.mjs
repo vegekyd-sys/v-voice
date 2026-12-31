@@ -230,7 +230,7 @@ export async function present(view) {
       if(disposed)return;
       controller=context;
       sink=stage.face(context);
-      const bridge={};
+      const bridge={get spatial(){return stage?.spatial===true;}};
       for(const key of ['pcm','tail','cursor','hear','mute','clear','signal','tone'])bridge[key]=(...args)=>sink?.[key]?.(...args);
       bridge.end=()=>{sink?.end();controller=sink=null};
       return bridge;

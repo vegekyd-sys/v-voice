@@ -1,6 +1,7 @@
 // Owner-only Ultra portrait. One bounded visual decision, never a routing,
 // turn-taking, permission, tool or speech decision. No generated strings
 // are sent to the renderer. The caller and V remain the only speakers.
+import {spaceQuestions,spatialCue} from './portrait-space.mjs';
 const expressions = Object.freeze({
   attend: '专心聆听，平静。话题普通中性，确实没有情感线索。',
   welcome: '熟悉亲切，眼睛亮起来，嘴角带一点笑。招呼、感谢、重逢。',
@@ -37,6 +38,7 @@ const question = {
     shake:'微光自己正在温和否认或明确否定，才轻轻摇一下。用户诉苦不摇头。'
   }}
 };
+const continuous={look:question.look,movement:question.movement,...spaceQuestions};
 const signals = new Set(['soft','even','bright','rising','falling','animated']);
 const pick = (answer, choices) => answer?.type === 'choice' && Object.hasOwn(choices, answer.choice) &&
   typeof answer.choice === 'string' ? answer.choice : null;
@@ -65,11 +67,16 @@ export function portraitResponder(evaluate, now=Date.now) {
         turns, speaking:turns.at(-1).role, unfinished:context.partial===true,
         tone:signals.has(context.tone)?context.tone:'unknown'
       };
-      const raw=await evaluate(state,question,controller.signal);
+      const spatial=context.spatial===true;
+      const raw=await evaluate(state,spatial?continuous:question,controller.signal);
       if(controller.signal.aborted||owners.get(owner)!==entry||!isCurrent())return outcome('superseded');
       const look=pick(raw?.answers?.look,expressions);
       const movement=pick(raw?.answers?.movement,question.movement.criteria)??'still';
       if(!look)return outcome('invalid');
+      if(spatial){
+        const axes=Object.fromEntries(Object.entries(spaceQuestions).map(([k,q])=>[k,pick(raw?.answers?.[k],q.criteria)]));
+        return outcome('selected',{look,movement,space:spatialCue(axes,state.speaking,state.unfinished)});
+      }
       const cue=pick(raw?.answers?.gesture,gestures);
       const hearing=state.speaking==='user';
       const gesture=cue&&(!hearing||cue==='listen'||!state.unfinished&&['ease','heart'].includes(cue))?cue:'rest';

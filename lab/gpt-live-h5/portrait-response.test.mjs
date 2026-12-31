@@ -231,3 +231,91 @@ test('a replaced or interrupted draft cannot move the arms of its successor',asy
     assert.ok(!signals.some(x=>x.gesture==='wave'));
   }
 });
+
+test('a spatial renderer asks once for visual meaning, with no clip, vectors or arbitrary text',async()=>{
+  const sent=[];
+  const responder=portraitResponder(async (state,q)=>{
+    sent.push([state,Object.keys(q)]);
+    const choice=value=>({type:'choice',choice:value});
+    return {answers:{look:choice('consider'),movement:choice('still'),gesture:choice('wave'),
+      subject:choice('second'),direction:choice('gather'),extent:choice('clear'),extra:choice('ignored')}};
+  });
+  const result=await responder.select({owner:'fixture',context:{turns:[{role:'assistant',text:'一段文字'}],
+    revision:42,tone:'rising',spatial:true},isCurrent:()=>true});
+  assert.equal(sent.length,1);
+  assert.deepEqual(sent[0][1],['look','movement','subject','direction','extent']);
+  assert.deepEqual(result.space,{subject:'second',direction:'gather',extent:'clear'});
+  assert.equal(result.gesture,undefined);
+  assert.equal(result.extra,undefined);
+  assert.equal(result.revision,42);
+});
+
+test('spatial clipping, late delivery and the listening role survive the client boundary',async()=>{
+  const out=[],calls=[];
+  const channel=portraitChannel();
+  const sink=channel.attach({});
+  assert.equal(sink.spatial,false);
+  await channel.load(()=>({visible:true,face:()=>({spatial:true,signal:e=>out.push(e)})}));
+  assert.equal(sink.spatial,true);
+  const requests=[];
+  const stream=portraitMeaning({sink,visible:()=>true,active:()=>true,now:()=>10000,
+    set:(fn,delay)=>{if(!delay)requests.push(fn);return fn;},cancel:()=>{},
+    request:async params=>{
+      calls.push(params);
+      return {revision:params.revision,look:'curious',movement:'still',gesture:'wave',
+        space:{subject:'first',direction:'outward',extent:'broad',text:'unused'}};
+    }});
+  stream.receive({type:'transcript',role:'user',text:'一段文字',final:true});
+  await requests.shift()();
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].spatial,true);
+  assert.deepEqual(out.at(-1),{kind:'meaning',role:'user',look:'curious',movement:'still',
+    partial:false,revision:1,space:{subject:'partner',direction:'stay',extent:'quiet'}});
+  stream.dispose();sink.end();
+});
+test('a malformed scene description never becomes an emphatic action',async()=>{
+  for(const bad of [null,'injected',{},'constructor','__proto__',false,['broad']]){
+    const responder=portraitResponder(async()=>({answers:{
+      look:{type:'choice',choice:'curious'},direction:{type:'choice',choice:bad},
+      subject:{type:'choice',choice:bad},extent:{type:'choice',choice:bad}
+    }}));
+    const cue=await responder.select({owner:'example',context:{revision:1,spatial:true,turns:[{role:'assistant',text:'内容'}]},isCurrent:()=>true});
+    assert.deepEqual(cue.space,{subject:'neutral',direction:'stay',extent:'quiet'});
+  }
+});
+
+
+test('an incomplete spatial result stays still without losing the expression',async()=>{
+  const choice=value=>({type:'choice',choice:value});
+  for(const missing of ['subject','direction','extent',null]){
+    const answers={look:choice('welcome'),movement:choice('nod'),subject:choice('pair'),
+      direction:choice('spread'),extent:choice('broad')};
+    if(missing)delete answers[missing];
+    const responder=portraitResponder(async()=>({answers}));
+    const result=await responder.select({owner:'fixture',isCurrent:()=>true,
+      context:{turns:[{role:'assistant',text:'两种选择'}],partial:true,revision:1,spatial:true}});
+    assert.equal(result.space.extent,missing?'quiet':'clear');
+    assert.equal(result.look,'welcome');
+    assert.equal(result.movement,'nod');
+    assert.equal(result.gesture,undefined);
+  }
+});
+
+test('a changed character or cleared response drops an old spatial decision',async()=>{
+  for(const reason of ['character','stop','response-replaced']){
+    const ready=[],signals=[];
+    const sink={spatial:true,signal:msg=>signals.push(msg)};
+    let finish;
+    const stream=portraitMeaning({sink,visible:()=>true,active:()=>true,now:()=>4000,
+      set:(fn,delay)=>{if(!delay)ready.push(fn);return fn;},cancel:()=>{},
+      request:()=>new Promise(resolve=>{finish=resolve;})});
+    stream.receive({type:'transcript',role:'assistant',text:'两种选择',final:true});
+    const task=ready.shift()();
+    if(reason==='character')sink.spatial=false;
+    else stream.receive({type:'audio.clear',reason});
+    finish({revision:1,look:'welcome',space:{subject:'pair',direction:'spread',extent:'clear'}});
+    await task;
+    assert.deepEqual(signals.map(e=>e.kind),reason==='character'?[]:[reason==='stop'?'cut':'replacement']);
+    stream.dispose();
+  }
+});
