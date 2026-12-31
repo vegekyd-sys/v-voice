@@ -8,7 +8,7 @@ export const commands = new Set([
 export const events = new Set([
   'onReady','onTranscript','onEvent','onInputCaption','onResponseDone','onClearAudio',
   'onReplyClosed','onInputSpeech','onFloorAnswer','onFloorInputProgress','onFloorRevision',
-  'previewYield','resumePlaying','playbackProbe','onBoardNotes','onDiagnostic','onToolCall','onAudioSegmentDone','onProtocolEvent'
+  'previewYield','finalYield','resumePlaying','playbackProbe','onBoardNotes','onDiagnostic','onToolCall','onAudioSegmentDone','onProtocolEvent'
 ]);
 export const limit = 2 * 1024 * 1024;
 export function write(ws, data) {

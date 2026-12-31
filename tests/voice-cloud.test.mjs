@@ -24,7 +24,12 @@ test('Trial credits are tenant-scoped and idempotent, markup applied once and mi
   Object.assign(call.usage,{audioBytes16k:32000,ttsChars:2,prompt:10,cached:4,completion:5,chatRequests:1});
   assert.equal(call.settle().unconfirmed,1);
   call.settle();
-  assert.equal(db.balance('a'),1000-2*(100+6+16+20));
+  assert.equal(db.balance('a'),1000);
+  assert.equal(db.held('a'),2*(100+6+16+20));
+  assert.equal(db.available('a'),1000-2*(100+6+16+20));
+  assert.equal(db.decide('a','call/'+call.id,'confirm','已核对服务单','operator').change,-284);
+  assert.equal(db.balance('a'),716);
+  assert.equal(db.held('a'),0);
   assert.equal(db.balance('b'),0);
   const next=db.open('a',{});
   next.usage.ttsChars=3;

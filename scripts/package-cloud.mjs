@@ -6,6 +6,7 @@ import {cp,lstat,mkdir,readFile,readdir,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {isBuiltin} from 'node:module';
 import {build} from 'esbuild';
+import {buildPortal} from './build-portal.mjs';
 import {CLOUD_UPDATES} from '../lab/gpt-live-h5/web-feishu/changelog.mjs';
 
 const root=resolve(import.meta.dirname,'..');
@@ -14,9 +15,9 @@ if(!process.argv[2])throw Error('Specify a new directory for the private service
 if(git('status','--porcelain'))throw Error('Commit and test the exact source before packaging');
 const commit=git('rev-parse','HEAD'),target=resolve(process.argv[2]);
 await mkdir(target,{recursive:false});
-const dependencies=['ws','pinyin-pro','opencc-js'];
+const dependencies=['ws','pinyin-pro','opencc-js','stripe'];
 const output=await build({
-  absWorkingDir:root,entryPoints:['cloud/main.mjs','cloud/nexus-broker.mjs'],
+  absWorkingDir:root,entryPoints:['cloud/main.mjs','cloud/nexus-broker.mjs','cloud/portal-main.mjs'],
   platform:'node',target:'node22',format:'esm',charset:'utf8',bundle:true,packages:'external',
   // The personal service's unused lazy loader is tree-shaken. No operator
   // adapter, private configuration or local path is bundled into either entry.
@@ -40,12 +41,13 @@ for(const meta of Object.values(output.metafile.outputs)){
       throw Error('Review external service import '+dependency.path);
   }
 }
-for(const name of ['main.mjs','nexus-broker.mjs']){
+for(const name of ['main.mjs','nexus-broker.mjs','portal-main.mjs']){
   const text=await readFile(join(target,name),'utf8');
   if(/openrouter\.ai\/api|\/opt\/openclaw-voice|天懿|\/Users\//iu.test(text))
     throw Error('Review service-only build boundary in '+name);
 }
 for(const file of ['admin.css','index.html','admin.mjs'])await cp(join(root,'cloud/admin',file),join(target,'admin',file));
+await buildPortal(join(target,'portal'));
 const lock=JSON.parse(await readFile(join(root,'package-lock.json'),'utf8'));
 for(const name of dependencies){
   const path='node_modules/'+name,source=join(root,path);

@@ -142,6 +142,7 @@ export class CloudBridge {
       ...(modelId==='ultra'?{}:{voice,nativeDuplex:request.nativeDuplex,yieldToModel:request.yieldToModel,
         greetingText:request.greetingText,contextFree:request.withoutContext?.(instructions)}),
       boardHintRules,board:!!request.onBoardNotes,agentYield,agentFloor:this.agentFloor,
+      floorSync:modelId==='ultra'&&this.agentFloor&&agentYield===true,
       floor:this.answersFloor,resume:modelId==='ultra' && resume && {turns:resume.turns,remaining:resume.remaining}};
     this.sequence=0;
     if(['seedrealtime','seeduplex'].includes(modelId))this.sendTypedSpeech=text=>this.action('typed',text);
@@ -174,7 +175,18 @@ export class CloudBridge {
   replyOpen(){return !!this.active;}
   sync(){
     const r=this.request;
-    const state=JSON.stringify({op:'state',position:r.spokenSoFar?.(),paused:!!r.pausedOnDevice?.(),
+    const position=r.spokenSoFar?.();
+    const id=this.start.floorSync&&(position?.responseId||this.audioResponseId);
+    // Relay the actual playback queue's hold, scoped to the same reply. A
+    // released promise wakes the engine without waiting for the next cursor.
+    const wait=id&&r.synthesisWait?.(id);
+    if(wait&&wait!==this.queueWait){
+      this.queueWait=wait;
+      const wake=()=>{if(this.ready&&wait===this.queueWait){this.queueWait=null;this.sync();}};
+      wait.then(wake,wake);
+    }
+    const state=JSON.stringify({op:'state',position,paused:!!r.pausedOnDevice?.(),
+      ...(this.start.floorSync&&{preview:id&&r.previewHeld?.(id)?id:null,backlog:wait?id:null}),
       waiting:!!r.awaitingFloorAnswer?.(),scripted:!!r.scriptedPlaying?.()});
     if (state!==this.state) {this.state=state; write(this.ws,JSON.parse(state));}
   }
@@ -195,7 +207,12 @@ export class CloudBridge {
         try {
           if (binary) {
             if (!this.ready) throw Error();
-            this.request.onAudio?.(...readAudio(data));
+            const [pcm,meta]=readAudio(data);
+            this.request.onAudio?.(pcm,meta);
+            if(this.start.floorSync&&this.request.pausedOnDevice?.()&&meta?.responseId){
+              this.audioResponseId=meta.responseId;
+              this.sync();
+            }
             return;
           }
           const {op,args,active,responseId,id,value,error}=JSON.parse(data);

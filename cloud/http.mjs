@@ -62,7 +62,8 @@ export function siteApi(ledger,providers){
       const models=permitted(account,providers);
       if(req.method==='GET'&&req.url==='/v1/catalog'){
         return json(res,200,{models,enabled:account.enabled,funded:ledger.available(account.tenant)>0,
-          revision:account.revision,trial:true,...(models.includes('ultra')?{ultraModel:providers.ultraModel}:{})});
+          revision:account.revision,trial:ledger.trial,...(models.includes('ultra')?{ultraModel:providers.ultraModel}:{}),
+          ...(providers.upstreamFunded===false?{funded:false}:{})});
       }
       if(req.method!=='POST'||req.url!=='/v1/images')return json(res,404,{});
       if(!models.includes('images'))return json(res,403,{});

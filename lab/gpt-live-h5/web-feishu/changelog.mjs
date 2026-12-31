@@ -1,5 +1,15 @@
+// Only the hosted connector installs this entry into its customer feed.
+const VOICE_PORTAL_CANDIDATE_UPDATE = {
+  version:'voice-cloud.20261231.1',date:'2026-12-31',status:'candidate-validation',
+  title:'语音用量与充值',
+  items:[
+    '已接入的站点可在电话设置里打开「用量与充值」。用客户账号或已获授权的本站飞书身份登录。',
+    '按通话查看音频、合成字数和模型用量，按日期与服务导出账单。试用积分可申请充值，管理员确认后到账。',
+    '回执不完整的新账单会标为待核对，先预留积分。通话权限、记忆查询和后台任务仍由本站管理。',
+  ],
+};
 // The standalone build displays only updates relevant to installed customers.
-export const CLOUD_UPDATES = [{
+export const CLOUD_UPDATES = [VOICE_PORTAL_CANDIDATE_UPDATE,{
   version:'voice-cloud.20261226.1', date:'2026-12-26', title:'语音服务与讲解配图',
   items:[
     '可以在设置里选择本站开通的语音模型。Ultra、豆包、Gemini Live 和 Grok Voice 由语音云提供，GPT Live 使用本站自己的登录。',

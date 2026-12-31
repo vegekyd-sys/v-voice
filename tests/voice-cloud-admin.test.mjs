@@ -120,11 +120,14 @@ test('legacy ledger migration preserves historical attribution, crash settlement
   assert.equal(db.balance('demo'),998);
   assert.equal(db.recover(),1);
   assert.equal(db.recover(),0);
-  assert.equal(db.balance('demo'),898);
-  assert.equal(db.held('demo'),0);
+  assert.equal(db.balance('demo'),998);
+  assert.equal(db.held('demo'),100);
   const [newest,previous]=db.statement('demo').entries;
   assert.equal(newest.detail.status,'interrupted');
   assert.equal(previous.detail.route,undefined);
+  assert.equal(db.decide('demo',newest.id,'waive','中断未恢复','operator').change,0);
+  assert.equal(db.held('demo'),0);
+  assert.equal(db.balance('demo'),998);
   db.close();
 });
 

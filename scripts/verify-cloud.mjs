@@ -34,7 +34,11 @@ assert.ok(!connector.files.some(f=>/^(cloud\/|lab\/realtime-direct-tools\/(ultra
 const browser=await readFile(join(site,'lab/gpt-live-h5/app-bundle.mjs'),'utf8');
 assert.ok(browser.includes(connector.version));
 assert.doesNotMatch(browser,/VOICE_CLOUD_TOKEN|X-Subscription-Token|VOICE_BOARD_BRAVE_KEY|VOICE_CLOUD_NEXUS_SOCKET/i);
-for(const name of ['main.mjs','nexus-broker.mjs'])execFileSync(process.execPath,['--check',join(engine,name)]);
+for(const name of ['main.mjs','nexus-broker.mjs','portal-main.mjs','portal/portal.js'])execFileSync(process.execPath,['--check',join(engine,name)]);
+assert.ok(browser.includes('用量与充值'));
+const js=await readFile(join(engine,'portal/portal.js'),'utf8');
+assert.doesNotMatch(js,/VOICE_STRIPE_KEY|VOICE_STRIPE_WEBHOOK|VOICE_CLOUD_TOKEN|VOICE_PORTAL_SITE_KEY|sk_live_|whsec_/);
+assert.ok(service.files.some(f=>f.path==='portal/wave.webp'));
 const temp=await mkdtemp(join(tmpdir(),'voice-web-'));
 try{
   const copy=join(temp,'phone');

@@ -11,7 +11,7 @@ export function adminServer({ledger,services,port,defaults={},assets=new URL('./
   const files=new Map([['/','index.html','text/html'],['/admin.css','admin.css','text/css'],['/admin.mjs','admin.mjs','text/javascript']]
     .map(([path,name,type])=>[path,{type,bytes:readFileSync(new URL(name,assets))}]));
   const overview=()=>({
-    trial:true,models,prices,unit,markup,services,defaults,
+    trial:ledger.trial,models,prices,unit,markup,services,defaults,
     tenants:ledger.tenants().map(a=>({...a,balance:ledger.balance(a.tenant),held:ledger.held(a.tenant),pending:ledger.pending(a.tenant)})),
   });
   const operate=(path,input)=>{

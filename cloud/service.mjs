@@ -61,6 +61,7 @@ export function voiceService({tls,accounts,providers,ledger}) {
         clearInterval(progress);
         clearTimeout(setup);
         clearInterval(heartbeat);
+        state.backlog?.resolve();
         try{bridge?.close();}catch{outcome??='provider-error';}
         active.set(tenant,active.get(tenant)-1);
         try {call?.settle(outcome??(!started?'setup-failed':code===1006?'interrupted':'complete'));} catch {console.error('Voice trial settlement failed',call?.id);}
@@ -84,6 +85,10 @@ export function voiceService({tls,accounts,providers,ledger}) {
           boardHintRules:m.boardHintRules,agentYield:m.agentYield===true,
           pausedOnDevice:()=>state.paused,spokenSoFar:()=>state.position,scriptedPlaying:()=>state.scripted,
           awaitingFloorAnswer:()=>state.waiting,isPlaybackEcho:(text,opts)=>echo.echo(text,opts),
+          ...(m.floorSync===true&&{
+            previewHeld:id=>Boolean(id&&state.preview===id),
+            synthesisWait:id=>id&&state.backlog?.id===id?state.backlog.promise:undefined,
+          }),
           onAudio(pcm,meta){
             if(ws.readyState!==1||!pcm.length)return;
             call.usage.outputBytes+=pcm.length;
@@ -106,6 +111,7 @@ export function voiceService({tls,accounts,providers,ledger}) {
         };
         for (const op of events) {
           if (op==='onBoardNotes'&&!m.board || op==='onFloorAnswer'&&!m.floor) continue;
+          if (op==='finalYield'&&m.floorSync!==true) continue;
           if(op==='onProtocolEvent')continue;
           request[op]=(...args)=>{
             if(!started&&op!=='onReady'&&op!=='onDiagnostic')return;
@@ -161,6 +167,12 @@ export function voiceService({tls,accounts,providers,ledger}) {
           if (m.op==='state') {
             const {paused,position,scripted,waiting}=m;
             Object.assign(state,{paused,position,scripted,waiting});
+            state.preview=paused&&typeof m.preview==='string'?m.preview:null;
+            const id=paused&&typeof m.backlog==='string'?m.backlog:null;
+            if(state.backlog?.id!==id){
+              state.backlog?.resolve();
+              state.backlog=id?{id,...Promise.withResolvers()}:null;
+            }
           } else {
             if (!commands.has(m.op)||!Array.isArray(m.args)||m.args.length>4) throw Error();
             if(typeof bridge[m.op]==='function')Promise.resolve(bridge[m.op](...m.args)).catch(()=>stop('command-error'));

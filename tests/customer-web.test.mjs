@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {request} from 'node:http';
+import {createHmac} from 'node:crypto';
 import {mkdtemp,writeFile,rm,symlink,chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -77,9 +78,9 @@ async function fixture(t,options={}) {
     callReportsDirectory:join(dir,'reports'),board:{available:true,...options.board},boardPhotos:options.photos,enableGrok:!!options.cloud,boardAudience:'all',publicTools:true});
   await new Promise(r=>bridge.server.listen(0,'127.0.0.1',r));
   t.after(()=>bridge.dispose());
-  const send=(url,body,host=new URL(web.origin).host)=>new Promise((resolve,reject)=>{
+  const send=(url,body,host=new URL(web.origin).host,headers={})=>new Promise((resolve,reject)=>{
     const req=request({hostname:'127.0.0.1',port:bridge.server.address().port,path:url.startsWith('/voice')?url:'/voice'+url,
-      method:body?'POST':'GET',headers:{host,...(body?{origin:web.origin}:{}),cookie:[...cookies].map(kv=>kv.join('=')).join('; ')}},res=>{
+      method:body?'POST':'GET',headers:{host,...(body?{origin:web.origin}:{}),...headers,cookie:[...cookies].map(kv=>kv.join('=')).join('; ')}},res=>{
       for (const c of res.headers['set-cookie']??[]) {const [k,...v]=c.split(';')[0].split('=');cookies.set(k,v.join('='));}
       let text='';res.on('data',b=>text+=b);res.on('end',()=>resolve({status:res.statusCode,text,headers:res.headers,json:()=>JSON.parse(text)}));
     });
@@ -95,6 +96,33 @@ async function fixture(t,options={}) {
   }
   return {send,login,bridge,calls,rpc,cookies,origins,setActor:id=>actor=id,group:()=>kind='group',revoke:()=>deny=true};
 }
+
+test('billing OAuth revalidates the site owner without returning the caller identity or opening a phone',async t=>{
+  const key='d'.repeat(64);
+  const f=await fixture(t,{VOICE_PORTAL_SITE_KEY:key});
+  const nonce='n'.repeat(43);
+  const sign=(fx,headers)=>fx.send('/portal-owner',{},undefined,{'x-voice-challenge':nonce,...headers});
+  assert.equal((await sign(f,{origin:'https://wrong.example'})).status,403);
+  assert.equal((await sign(f,{'x-voice-challenge':'x'})).status,400);
+  const a=await sign(f);
+  assert.equal(a.status,200);
+  const state=new URL(a.json().authorize).searchParams.get('state');
+  assert.equal(f.cookies.get('__Secure-voice-billing'),state);
+  const redirect=await f.send('/feishu/callback?code=mock&state='+state);
+  assert.equal(redirect.headers.location,'/console/#feishu');
+  const proof=createHmac('sha256',key).update(JSON.stringify(['vvoice-owner-v1',origin,nonce])).digest('hex');
+  assert.deepEqual((await sign(f)).json(),{proof});
+  f.revoke();
+  assert.equal((await sign(f)).status,403);
+  assert.equal(f.calls.length,0);
+  const other=await fixture(t,{VOICE_PORTAL_SITE_KEY:key});
+  other.setActor('ou_other');
+  await other.login(phone);
+  assert.equal((await sign(other)).status,403);
+  assert.equal(other.calls.length,0);
+  assert.throws(()=>customerWeb({...env,VOICE_PORTAL_SITE_KEY:key,VOICE_PORTAL_PATH:'//wrong.example'}));
+  assert.throws(()=>customerWeb({...env,VOICE_PORTAL_SITE_KEY:key,V_OWNER_FEISHU_OPEN_ID:''}));
+});
 
 test('browser OAuth enters exactly the authenticated DM, all calls remain subject to the Gateway',async t=>{
   const f=await fixture(t);

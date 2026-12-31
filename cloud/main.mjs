@@ -11,13 +11,13 @@ import {VolcAsrStream} from '../lab/volc-speaker/volc-asr.mjs';
 process.umask(0o077);
 const env=process.env;
 const config=JSON.parse(readFileSync(env.VOICE_CLOUD_CONFIG));
-const db=ledger(config.db);
+const db=ledger(config.db,{trial:config.trial??true});
 for(const account of config.accounts??[])db.bootstrap(account);
 const [action,tenant,receipt,amount]=process.argv.slice(2);
 if (action==='credit'||action==='statement') {
   if (!db.profile(tenant)) throw Error('Unknown tenant');
   if (action==='credit') db.credit(tenant,receipt,Number(amount));
-  console.log(JSON.stringify({tenant,trial:true,balance:db.balance(tenant),entries:db.recent(tenant)}));
+  console.log(JSON.stringify({tenant,trial:db.trial,balance:db.balance(tenant),entries:db.recent(tenant)}));
   db.close();
 } else if (action==='serve') {
   const route=nexusRoute(env);

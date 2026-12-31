@@ -1,0 +1,19 @@
+{
+  "version": "voice-cloud.20261231.1",
+  "date": "2026-12-31",
+  "status": "candidate-validation",
+  "title": "语音用量与充值",
+  "items": [
+    "已接入的站点可在电话设置里打开「用量与充值」。用客户账号或已获授权的本站飞书身份登录。",
+    "按通话查看音频、合成字数和模型用量，按日期与服务导出账单。试用积分可申请充值，管理员确认后到账。",
+    "回执不完整的新账单会标为待核对，先预留积分。通话权限、记忆查询和后台任务仍由本站管理。"
+  ],
+  "base": "0fa70b1ef7f89f637a14791e7dc67651a9b3f2a2",
+  "surface": "standalone-portal-and-connector",
+  "productionDeployment": false,
+  "gatewayRestart": false,
+  "ledger": "trial",
+  "connector": "v1",
+  "ultra": "fireworks-nexus",
+  "markup": 2
+}

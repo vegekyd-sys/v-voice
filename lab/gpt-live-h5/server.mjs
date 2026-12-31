@@ -747,6 +747,24 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
       let pathname = basePath ? url.pathname.slice(basePath.length) : url.pathname;
       if (web) {
         if (nativeOnlyPath(pathname,url.searchParams)) return json(res,404,{error:'没有这个入口'});
+        if(pathname==='/portal-owner'&&web.portal&&phoneLogin&&req.method==='POST'){
+          if(req.headers.origin!==publicOrigin)return json(res,403,{error:'请从本站登录'});
+          const nonce=req.headers['x-voice-challenge'];
+          if(typeof nonce!=='string'||!/^[a-zA-Z0-9_-]{43}$/.test(nonce))return json(res,400,{error:'登录请求已失效'});
+          if(!phoneLogin.read(req)){
+            const authorize=phoneLogin.begin(req,res);
+            const state=new URL(authorize).searchParams.get('state');
+            res.setHeader('set-cookie',[res.getHeader('set-cookie'),
+              `__Secure-voice-billing=${state}; Path=${basePath}/feishu/callback; Max-Age=300; HttpOnly; Secure; SameSite=Lax`]);
+            return json(res,200,{authorize});
+          }
+          // Re-admit the current DM. A URL, group grant or phone access
+          // alone never authorizes the tenant's wallet.
+          const binding=await Promise.resolve().then(()=>phoneLogin.select(req)).catch(()=>null);
+          if(!binding||!web.isOwner(binding)||!phoneLogin.permits(req,binding))
+            return json(res,403,{error:'仅本站已授权的飞书所有者可登录账单'});
+          return json(res,200,{proof:web.portal.proof(nonce)});
+        }
         if (pathname === '/' && req.method === 'GET' && !url.searchParams.has('phone') && !url.searchParams.has('lesson')) {
           if (!phoneLogin && !web.publicCalls) return json(res,403,{error:'请使用管理员提供的网页电话链接。'});
           const location = phoneLogin ? basePath+'/feishu' : basePath+'/?phone=public';
@@ -1010,6 +1028,10 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
               else location = `${basePath}/?phone=${encodeURIComponent(selected.id)}${callIdValid(url.searchParams.get('call'))?'&call='+url.searchParams.get('call'):''}`;
             } else location = phoneLogin.begin(req, res, url.searchParams.get('phone'),url.searchParams.get('call'),{promptConsent:url.searchParams.get('retry')==='1'});
           }
+          if(web?.portal&&pathname==='/feishu/callback'&&location&&url.searchParams.get('state')&&
+              String(req.headers.cookie??'').split(/;\s*/).includes('__Secure-voice-billing='+url.searchParams.get('state'))){
+            location=web.portal.path+'#feishu';
+          }
           if (location) { res.writeHead(302, {location, 'cache-control': 'no-store'}); res.end(); return; }
         } catch (error) {
           if(guestAccess&&parseFeishuConversationPhone(error.recoveryPhone)) {
@@ -1127,6 +1149,7 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
           }
           if(clientLoginConfig)html=(feishuDesktopContainer(req.headers['user-agent'])==='embedded'?html:html.replace('</head>','<link rel="preconnect" href="https://lf1-cdn-tos.bytegoofy.com"><link rel="preload" as="script" href="https://lf1-cdn-tos.bytegoofy.com/goofy/lark/op/h5-js-sdk-1.5.26.js"></head>')).replace('<script type="module" src="./entry-startup.mjs"></script>',`<script type="application/json" id="login-config">${JSON.stringify(clientLoginConfig).replaceAll('<','\\u003c')}</script><script type="module" src="./entry-startup.mjs"></script>`);
           if(speakerRouting)html=html.replace('<body','<body data-speaker-routing="true"');
+          if(web?.portal)html=html.replace('<body','<body data-voice-portal="'+web.portal.path+'"');
           if(candidateRelease)html=html.replace('<script type="module" src="./app.js"></script>',`<script type="application/json" id="voiceCandidateRelease">${JSON.stringify(candidateRelease).replaceAll('<','\\u003c')}</script><script type="module" src="./app.js"></script>`);
           // Only an authenticated request receives an entry snapshot. It is a
           // presentation hint; every session/tool request still authorizes itself.

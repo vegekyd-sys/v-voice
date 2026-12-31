@@ -1,0 +1,284 @@
+// Optional one-site adapter for an existing v1 trial engine. It owns the
+// wallet locally and never needs an engine admin key, DB or filesystem.
+// Only wire-delivered units are sold. This is not a provider invoice.
+import {createServer} from 'node:https';
+import {WebSocketServer} from 'ws';
+import {limit, nexusModel, readAudio, write} from '../lab/realtime-direct-tools/cloud-wire.mjs';
+import {spokenPart} from '../lab/realtime-direct-tools/typed-speech.mjs';
+import {identify, permitted, siteApi, json} from './http.mjs';
+import {realtime} from './catalog.mjs';
+
+const valid = n => Number.isSafeInteger(n) && n >= 0 && n <= 1e12;
+export function deliveryMeter(model, rate, u) {
+  const turns = new Set(),
+    spoken = new Set(),
+    typing = new Map();
+  let missing = false;
+  function input(data, binary) {
+    if (binary) {
+      if (!data.length || data.length % 2 || data.length > 48000) throw Error('Invalid PCM');
+      u.inputTicks += (data.length * 24000) / rate;
+      if (model === 'ultra') u.audioBytes16k = Math.round((u.inputTicks * 2) / 3);
+      return;
+    }
+    if (data.op === 'picture') u.frames++;
+    if (data.op === 'typed' && ['seedrealtime', 'seeduplex'].includes(model) && typeof data.value === 'string') {
+      if (typing.size || data.value.length > 4000) throw Error('Invalid speech request');
+      typing.set(data.id, Array.from(spokenPart(data.value).text).length);
+    }
+  }
+  function output(data, binary) {
+    if (binary) {
+      u.outputBytes += readAudio(data)[0].length;
+      return;
+    }
+    if (data.op === 'result' && typing.has(data.id)) {
+      if (data.value === true) u.ttsChars += typing.get(data.id);
+      else if (data.error) u.ttsFailed++;
+      typing.delete(data.id);
+    }
+    if (model !== 'ultra') return;
+    if (data.op === 'onTranscript') {
+      const [role, caption, final, , meta] = data.args;
+      if (role === 'assistant' && final === false && typeof caption === 'string') {
+        // Count each released caption once. Final transcripts overlap them.
+        u.ttsChars += Array.from(caption).length;
+        if (meta?.responseId) spoken.add(meta.responseId);
+      }
+    }
+    if (data.op !== 'onDiagnostic') return;
+    const [event] = data.args;
+    if (event.stage === 'ultra-tts-failed') u.ttsFailed++;
+    if (event.stage === 'ultra-failed') missing = true;
+    if (event.stage !== 'ultra-turn') return;
+    if (!event.responseId || turns.has(event.responseId)) {
+      missing = true;
+      return;
+    }
+    turns.add(event.responseId);
+    u.chatRequests++;
+    const {prompt, completion, cached} = event.usage ?? {};
+    if (event.failed || !valid(prompt) || !valid(completion) || !valid(cached ?? 0) || cached > prompt) return;
+    u.receipts++;
+    u.prompt += prompt;
+    u.completion += completion;
+    u.cached += cached ?? 0;
+  }
+  function close() {
+    if (typing.size) u.ttsFailed++;
+    if (model === 'ultra' && (missing || (u.outputBytes && !u.ttsChars) || [...spoken].some(id => !turns.has(id))))
+      u.chatRequests++;
+  }
+  return {input, output, close};
+}
+
+export async function edgeService({tls, ledger, tenant, request, dial}) {
+  if (!ledger.trial || !ledger.profile(tenant)) throw Error('An isolated trial account is required');
+  const services = [];
+  let loading,
+    last = 0;
+  const providers = {native: {}, upstreamFunded: false};
+  async function refresh() {
+    if (Date.now() - last < 5000) return;
+    if (loading) return loading;
+    loading = (async () => {
+      const {status, data} = await request('/v1/catalog');
+      if (status !== 200 || data?.trial !== true || !Array.isArray(data.models))
+        throw Error('Unverified voice upstream');
+      const list = data.enabled ? data.models : [];
+      const ultra = list.includes('ultra') && data.ultraModel === nexusModel;
+      Object.assign(providers, {
+        ultraModel: ultra ? nexusModel : undefined,
+        chat: ultra,
+        createAsr: ultra,
+        speak: ultra,
+        upstreamFunded: data.funded === true,
+        native: Object.fromEntries(realtime.filter(id => list.includes(id)).map(id => [id, true])),
+        search: list.includes('images')
+          ? async (query, signal) => {
+              const r = await request('/v1/images', {query}, signal);
+              if (r.status !== 200 || !Array.isArray(r.data?.results))
+                throw Object.assign(Error('Search unavailable'), {status: r.status});
+              return r.data;
+            }
+          : null,
+      });
+      services.splice(
+        0,
+        services.length,
+        ...(ultra ? ['ultra'] : []),
+        ...Object.keys(providers.native),
+        ...(providers.search ? ['images'] : [])
+      );
+      last = Date.now();
+    })()
+      .catch(e => {
+        providers.upstreamFunded = false;
+        services.length = 0;
+        throw e;
+      })
+      .finally(() => {
+        loading = null;
+      });
+    return loading;
+  }
+  // An upstream outage cannot take down login, statements or reconciliation.
+  await refresh().catch(() => {});
+  const allowed = req => {
+    const account = identify(ledger, req);
+    return account?.tenant === tenant ? account : null;
+  };
+  const api = siteApi(ledger, providers);
+  const server = createServer(tls, async (req, res) => {
+    if (!allowed(req)) return json(res, 401, {});
+    try {
+      await refresh();
+    } catch {
+      return json(res, 503, {});
+    }
+    if (req.url !== '/v1/catalog' && !providers.upstreamFunded) return json(res, 402, {});
+    return api(req, res);
+  });
+  const sockets = new WebSocketServer({noServer: true, maxPayload: limit, perMessageDeflate: false});
+  let active = 0;
+  server.on('upgrade', (req, socket, head) => {
+    const account = allowed(req);
+    const probe = req.url === '/v1/probe';
+    const model = req.url === '/v1/ultra' ? 'ultra' : /^\/v1\/call\/([a-z0-9-]+)$/.exec(req.url)?.[1];
+    const ok = a =>
+      a?.enabled &&
+      providers.upstreamFunded &&
+      services.includes(model) &&
+      model !== 'images' &&
+      permitted(a, providers).includes(model) &&
+      ledger.available(tenant) > 0;
+    if (!account?.enabled || (!probe && (!ok(account) || active >= account.concurrency))) return socket.destroy();
+    sockets.handleUpgrade(req, socket, head, ws => {
+      socket.setMaxSendFragment(2048);
+      if (!probe) active++;
+      let upstream,
+        call,
+        meter,
+        opening,
+        ready = false,
+        outcome;
+      const probeQueue = [];
+      const setup = setTimeout(() => stop('setup-failed'), 16000);
+      const progress = setInterval(() => {
+        try {
+          if (!allowed(req)?.enabled) return stop('revoked', 4003);
+          if (call && !call.checkpoint()) stop('balance', 4002);
+        } catch {
+          stop('accounting');
+        }
+      }, 1000);
+      function stop(reason, code = 1011) {
+        outcome ??= reason;
+        if (ws.readyState === 1) ws.close(code, reason);
+        if (upstream?.readyState < 2) upstream.close();
+      }
+      ws.on('error', () => stop('interrupted'));
+      ws.once('close', code => {
+        clearInterval(progress);
+        clearTimeout(setup);
+        if (!probe) active--;
+        if (upstream?.readyState < 2) upstream.close();
+        try {
+          meter?.close();
+          call?.settle(outcome ?? (!ready ? 'setup-failed' : code === 1006 ? 'interrupted' : 'complete'));
+        } catch {
+          console.error('Trial settlement pending', call?.id);
+        }
+      });
+      try {
+        // Start upstream TLS during the same warm-up as the direct connector.
+        // An idle warm socket never opens a meter or starts a model.
+        upstream = dial(probe, model);
+      } catch {
+        return stop('setup-failed');
+      }
+      upstream.on('error', () => stop(ready ? 'interrupted' : 'setup-failed'));
+      upstream.on('close', code =>
+        stop(
+          code === 4002 ? 'balance' : code === 4003 ? 'revoked' : 'provider-error',
+          [4002, 4003].includes(code) ? code : 1011
+        )
+      );
+      upstream.on('ping', () => {
+        if (ws.readyState === 1) ws.ping();
+      });
+      upstream.on('message', (data, binary) => {
+        if (ws.readyState !== 1 || outcome) return;
+        try {
+          const frame = binary ? data : JSON.parse(data);
+          if (!probe) {
+            if (!meter) throw Error();
+            if (frame.op === 'onReady') {
+              clearTimeout(setup);
+              ready = true;
+            }
+            if (!ready && frame.op !== 'onDiagnostic') throw Error();
+            meter.output(frame, binary);
+          }
+          if (!write(ws, frame)) stop('interrupted');
+        } catch {
+          stop('provider-error');
+        }
+      });
+      const sendOpen = () => {
+        if (!opening || !upstream || upstream.readyState !== 1 || ws.readyState !== 1 || outcome) return;
+        try {
+          const a = allowed(req);
+          if (!ok(a) || active > a.concurrency) return stop('revoked', 4003);
+          call = ledger.open(
+            tenant,
+            a.rates,
+            model,
+            a.revision,
+            model === 'ultra' ? nexusModel : model,
+            'delivered'
+          );
+          meter = deliveryMeter(model, opening.inputSampleRate, call.usage);
+          if (!write(upstream, opening)) stop('setup-failed');
+          opening = null;
+        } catch {
+          stop('setup-failed');
+        }
+      };
+      if (!probe) upstream.once('open', sendOpen);
+      else
+        upstream.once('open', () => {
+          for (const frame of probeQueue) write(upstream, frame);
+          probeQueue.length = 0;
+        });
+      ws.on('message', (data, binary) => {
+        if (outcome || ws.readyState !== 1) return;
+        try {
+          if (probe) {
+            if (!binary || data.length !== 960) throw Error();
+            if (upstream.readyState === 1) write(upstream, data);
+            else if (probeQueue.length < 150) probeQueue.push(data);
+            else throw Error();
+            return;
+          }
+          const frame = binary ? data : JSON.parse(data);
+          if (
+            !meter &&
+            !opening &&
+            frame.op === 'open' &&
+            frame.version === 1 &&
+            [16000, 24000].includes(frame.inputSampleRate)
+          ) {
+            opening = frame;
+            return sendOpen();
+          }
+          if (!ready || frame.op === 'open' || !write(upstream, frame)) throw Error();
+          meter.input(frame, binary);
+        } catch {
+          stop('interrupted');
+        }
+      });
+    });
+  });
+  return {server, services};
+}
