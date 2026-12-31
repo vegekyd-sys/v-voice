@@ -97,6 +97,7 @@ export async function present(view) {
       active=busy;
       if(active)stage?.restore();
       else subtitles=true;
+      stage?.resize();
     }
     if(!s.callerCaption&&!s.transcript?.current?.length&&!s.transcript?.history?.length){
       attribute(body,'data-glimmer-words','empty');
@@ -105,6 +106,16 @@ export async function present(view) {
   }
   const observer=new MutationObserver(update);
   observer.observe(callPage,{attributes:true,attributeFilter:['data-board','data-history','data-camera']});
+  // The real dock includes the microphone state, elapsed time and safe area.
+  // A long reply must not push a subtitle through the resting fingers.
+  let dockSize=0;
+  const dock=new MutationObserver(()=>{
+    const value=parseFloat(callPage.style.getPropertyValue('--controls-height'))||0;
+    if(value===dockSize)return;
+    dockSize=value;
+    if(visible&&active)stage?.resize();
+  });
+  dock.observe(callPage,{attributes:true,attributeFilter:['style']});
   const off=view.subscribe(update);
   desk.onclick=()=>view.set({glimmerOpened:true});
   captions.onclick=()=>{subtitles=!subtitles;controls()};
@@ -124,16 +135,22 @@ export async function present(view) {
   const layout=(w,h)=>{
     const safe=parseFloat(getComputedStyle(screen).paddingTop)||0;
     const base=parseFloat(getComputedStyle(screen).paddingBottom)||0;
-    if(w>h*1.28&&h<540)return {top:10,bottom:34,seatTop:safe+10,seatBottom:framed?base+91:32,landscape:true};
+    const dockHeight=Math.max(dockSize,base+95);
+    if(w>h*1.28&&h<540)return {top:10,bottom:34,seatTop:safe+10,seatBottom:active?dockHeight+12:32,landscape:true};
     const bottom=Math.min(188,Math.max(136,h*.235))+base*.65;
     const compact=h<=685,footer=Math.max(base,compact?7:16);
-    const seatTop=safe+(compact?31:41);
-    const reserve=framed&&w<=1140?(compact?166:184):compact?103:121;
-    return {top:Math.min(h*.096,79)+safe*.64,bottom,seatTop,seatBottom:footer+reserve,landscape:false};
+    const seatTop=safe+(compact?43:48);
+    const captionHeight=compact&&w<h?85:91;
+    const home=footer+(compact?103:121);
+    const dockFloor=Math.max(dockHeight,footer+104);
+    const captionsSoon=framed||subtitles&&view.get().call==='dialing';
+    const panels=captionsSoon&&w<=1140?captionHeight+26:16;
+    const seatBottom=active?Math.max(home,dockFloor+panels):home;
+    return {top:Math.min(h*.096,79)+safe*.64,bottom,seatTop,seatBottom,landscape:false};
   };
   function stop(){
     if(disposed)return;
-    disposed=true;off();observer.disconnect();stage?.destroy();
+    disposed=true;off();observer.disconnect();dock.disconnect();stage?.destroy();
     view.set({glimmerFocus:false,glimmerOpened:false});
     visible=false;body.classList.remove('glimmer');screen.remove();
     if(color)color.content=original;

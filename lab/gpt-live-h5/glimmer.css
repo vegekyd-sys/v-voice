@@ -227,8 +227,9 @@ body.glimmer {
 }
 @media(max-width:1140px) and (orientation:portrait), (max-width:1140px) and (min-height:541px) {
   .glimmer[data-glimmer-shot=seated] .chat-panel .conversation[data-history=false] {max-height:91px}
-  .glimmer[data-glimmer-shot=seated] .chat-panel .conversation[data-history=false] .turns {padding:10px 17px}
+  .glimmer[data-glimmer-shot=seated] .chat-panel .conversation[data-history=false] .turns {padding-top:10px;padding-bottom:10px}
+  .glimmer .chat-panel .conversation[data-history=false]:has(.conversation-toggle) .turns {padding-right:68px}
 }
 @media(max-width:1140px) and (max-height:685px) and (orientation:portrait) {
-  .glimmer[data-glimmer-shot=seated] .chat-panel .conversation[data-history=false] {max-height:77px}
+  .glimmer[data-glimmer-shot=seated] .chat-panel .conversation[data-history=false] {max-height:85px}
 }
