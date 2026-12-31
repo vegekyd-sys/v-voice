@@ -10,14 +10,18 @@ import {portraitChannel,portraitView} from './portrait-channel.mjs';
 import {createCallView} from './call-view.mjs';
 import {VOICE_UPDATES} from './changelog.mjs';
 
-test('United portrait is listed as a private candidate only',async()=>{
-  const registry=new URL('../../docs/releases/glimmer-united-1231/candidate.json',import.meta.url);
+test('Speech portrait is listed as a private candidate only',async()=>{
+  const registry=new URL('../../docs/releases/glimmer-speech-0101/candidate.json',import.meta.url);
   const item=JSON.parse(await readFile(registry,'utf8'));
   assert.equal(item.productionDeployment,false);
   assert.equal(item.gatewayRestart,false);
   assert.equal(item.portrait.assetCount,19);
-  assert.equal(item.version,'glimmer-united-1231');
+  assert.equal(item.version,'glimmer-speech-0101');
   assert.equal(item.status,'candidate-validation');
+  assert.equal(item.provider,'ultra');
+  assert.equal(item.surface,'personal-web');
+  assert.match(item.portrait.sourceCommit,/^[0-9a-f]{40}$/);
+  assert.match(item.portrait.manifestSha256,/^[0-9a-f]{64}$/);
   assert.equal(VOICE_UPDATES.some(update=>update.version===item.version),false);
 });
 
@@ -120,7 +124,7 @@ test('private likeness needs a real owner cookie, the selected build and an exac
   const manifest=JSON.stringify(files);
   await writeFile(join(dir,'assets.json'),manifest);
   const portrait=await loadPortrait(dir,sum(manifest));
-  const {get,cookie}=await owner(t,'glimmer-united-1231',portrait);
+  const {get,cookie}=await owner(t,'glimmer-speech-0101',portrait);
   assert.equal((await get(prefix+'portrait.bin')).status,401);
   assert.equal((await get(prefix+'scene.mjs?callerId=tianyi')).status,401);
   assert.equal((await get(prefix+'seat.bin')).status,401);
@@ -143,6 +147,9 @@ test('private likeness needs a real owner cookie, the selected build and an exac
   assert.equal(gunzipSync(r.body).toString(),'portrait.bin');
   assert.equal(JSON.parse((await get('/voice/api/status',cookie)).body).glimmer,true);
   for (const path of ['assets.json','raw.dna','body.npz','gestures.npz','gestures.json','Glimmer-Atelier.blend','Glimmer-Hands.blend','child/scene.mjs','other.webp',''])assert.equal((await get(prefix+path,cookie)).status,404);
+  const previous=await owner(t,'glimmer-united-1231',portrait);
+  assert.equal((await previous.get(prefix+'scene.mjs',previous.cookie)).status,404);
+  assert.equal(JSON.parse((await previous.get('/voice/api/status',previous.cookie)).body).glimmer,undefined);
   const prior=await owner(t,'glimmer-hands-1231',portrait);
   assert.equal((await prior.get(prefix+'portrait.bin',prior.cookie)).status,404);
   assert.equal(JSON.parse((await prior.get('/voice/api/status',prior.cookie)).body).glimmer,undefined);

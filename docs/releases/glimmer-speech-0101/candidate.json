@@ -1,0 +1,21 @@
+{
+  "version": "glimmer-speech-0101",
+  "date": "2027-01-01",
+  "title": "微光 · 自然说话",
+  "status": "candidate-validation",
+  "items": [
+    "说话时，嘴唇在双唇音上合拢，圆唇和展唇随连读过渡。",
+    "八颗下牙随下颌运动，带笑展唇时可以露出。保留对坐、手势、表情和衣橱。"
+  ],
+  "base": "7b5480de7a3303fe537ffc95b103bd4462019215",
+  "surface": "personal-web",
+  "provider": "ultra",
+  "productionDeployment": false,
+  "gatewayRestart": false,
+  "portrait": {
+    "sourceCommit": "dcb5e19dee0167f5bf8bc2bae38e9e66ae14d57d",
+    "manifestSha256": "51c53fa9008bf93c832e4eede449880ce9c9a4240d054e9f58cd400c00550047",
+    "assetCount": 19
+  },
+  "validation": "docs/candidates/glimmer-speech-0101.md"
+}
