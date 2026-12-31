@@ -1,0 +1,21 @@
+{
+  "version": "glimmer-united-1231",
+  "date": "2026-12-31",
+  "title": "微光 · 连读与对坐",
+  "status": "candidate-validation",
+  "items": [
+    "口周肤色平滑过渡，闭唇时下颌独立运动。",
+    "沿用五指和衣橱，手势随空间语义和语音变化。"
+  ],
+  "base": "633c9b169a4090dfe7d6508156b4edf21482d041",
+  "surface": "personal-web",
+  "provider": "ultra",
+  "productionDeployment": false,
+  "gatewayRestart": false,
+  "portrait": {
+    "sourceCommit": "727f33ff7a0cf7334925ba2c460f8b394af98dc7",
+    "manifestSha256": "1fb45d84f07f01fdcf984d76c4f93f98582f3efbe45f17827f503a3580e1e6cd",
+    "assetCount": 19
+  },
+  "validation": "docs/candidates/glimmer-united-1231.md"
+}
