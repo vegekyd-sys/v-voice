@@ -74,14 +74,38 @@ class UltraAdapter extends OpenAIBaseChatCompletionsTextAdapter {
 const silent = {debug() {}, info() {}, warn() {}, error() {}};
 const unavailable = {ok:false,reason:'not-available'};
 
-// Lookups can return the same page under different spellings. Conversely
-// different work (e.g. writing each page) can produce the same short "OK".
-// Keep only fingerprints, not an extra copy of every command and result.
+// Compare the work and its outcome. A different file can yield the same
+// "saved", and correcting a command can yield the same validation error.
+// A guide copied from an earlier page is the same page even if the model
+// omits the default offset. Retain fingerprints, never full command bodies.
 function observation(input,result) {
-  const operation=input.tool ? [input.tool,input.args??{}] : null;
+  const operation=input.skill && result?.ok && result.guide ? null : input;
   return createHash('sha256').update(JSON.stringify([operation,result],(_,value)=>
     value && typeof value==='object' && !Array.isArray(value)
       ? Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])) : value)).digest('base64');
+}
+
+// Stop only on a repeated sequence of identical operations AND observations.
+// One unchanged reread is fine. A live poll breaks the sequence, as does
+// work outside OpenClaw. Parallel results constitute one observation.
+function cycleDetector() {
+  const history=[], last=new Map();
+  return batch=>{
+    if (!batch.length) {
+      history.length=0;
+      last.clear();
+      return false;
+    }
+    const key=batch.sort().join(','), previous=last.get(key), current=history.length;
+    last.set(key,current);
+    history.push(key);
+    if (previous===undefined) return false;
+    const period=current-previous;
+    if (period===1) return previous>0 && history[previous-1]===key;
+    if (previous+1<period) return false;
+    for (let i=1;i<period;i++) if (history[current-i]!==history[previous-i]) return false;
+    return true;
+  };
 }
 
 // The model never receives credentials. Use the injected Nexus route, with
@@ -110,13 +134,9 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
     const adapter = slot.adapter ??= createAdapter();
     const host = slot.host ??= createHarnessHost({persistence:memoryPersistence(),logger:silent});
     let operation, stop, output, gate, approved, malformed, results, discardDraft;
-    // Compare the returned pages within this run, independent of how the
-    // model spells defaults or orders the arguments. Parallel reads are
-    // one step. A new page in that batch still permits a continuation.
-    const seenLookups=new Set(), corrections=new Set();
-    let stalled=0, statusRead=false, answerOnly=false, received=false;
+    const repeatedCycle=cycleDetector();
+    let statusRead=false, answerOnly=false, received=false;
     function offered(tool) {
-      if (tool.name==='openclaw') return stalled<2;
       // Project status is a snapshot. Progress is pushed to the phone. A
       // new turn can ask again but a directory miss cannot start polling.
       if (workspace.openclaw && tool.name==='openclaw_agent_control') return !statusRead;
@@ -196,7 +216,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
         approved=null;
         // A validation failure may contain source code. Only deliver a
         // bounded refusal. Pair parallel results even when completion races.
-        let lookup=false, progress=false, failed=false;
+        const batch=[];
         const receipts=actions.map(({id,name,arguments:body})=>{
           const r=results?.find(item=>item.toolCallId===id);
           const result=!r || r.state==='output-error' ? unavailable : r.result ?? null;
@@ -211,38 +231,13 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
           if (workspace.openclaw && result===unavailable && !adapter.schemas.some(t=>t.function.name===name))
             answerOnly=true;
           if (name==='openclaw') {
-            lookup=true;
-            if (!result?.ok) {
-              // A different preflight error is useful information, but a
-              // submitted or ambiguous job must never earn a second try.
-              const reason=result?.error;
-              if (result?.retryable===true && result.submission==='not-submitted' && reason &&
-                  !corrections.has(reason)) {
-                corrections.add(reason);
-                progress=true;
-              } else failed=true;
-            } else if (result.matches?.length!==0) {
-              const input=JSON.parse(body || '{}');
-              // A live process can legitimately be quiet for many polls.
-              // Reissuing its launch command is still a repeated observation.
-              if (result.status==='running' && input.tool==='process' && input.args?.action==='poll')
-                progress=true;
-              else {
-                const key=observation(input,result);
-                if (seenLookups.has(key)) failed=true;
-                else progress=true;
-                seenLookups.add(key);
-              }
-            }
+            const input=JSON.parse(body || '{}');
+            const polling=result?.ok && result.status==='running' && input.tool==='process' && input.args?.action==='poll';
+            if (!polling) batch.push(observation(input,result));
           }
           return {id,result};
         });
-        if (lookup) {
-          stalled=progress ? 0 : stalled+1;
-          // Two empty searches can still fall back to the project. After
-          // repeated errors or pages, close the loop with the receipts.
-          if (stalled>=2 && failed) answerOnly=true;
-        }
+        if (repeatedCycle(batch.length===actions.length ? batch : [])) answerOnly=true;
         const ready=Promise.withResolvers();
         const resume=input=>{
           const stream=input && listen(input);

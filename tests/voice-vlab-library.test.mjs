@@ -141,6 +141,8 @@ test('a mixed search still offers relevant names without invoking the guessed sk
   for (const extra of [{skill:'atlas-tasks'},{tool:'create_collection',args:{title:'private title'}},{separate:true}]) {
     const result=await f.run({query:'插画书架',...extra});
     assert.equal(result.ok,false);
+    assert.equal(result.status,'mixed-query');
+    assert.match(result.error,/删掉 query/);
     assert.equal(result.submission,'not-submitted');
     assert.equal(result.matches[0].skill,'atlas-book');
     assert.doesNotMatch(JSON.stringify(result),/private title/);

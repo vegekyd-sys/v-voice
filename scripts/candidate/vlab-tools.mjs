@@ -154,7 +154,8 @@ export function createLibrary({client,sessionKey,enter,preview,now=Date.now}) {
       // Even a mixed lookup can offer the real names. Never read a guide
       // or execute an action guessed in the same request as the search.
       const {matches}=await search(query,offset);
-      return matches?.length ? {...invalid,matches} : invalid;
+      return {...invalid,status:'mixed-query',matches,
+        error:'只检索了目录，未执行。下一次删掉 query。读指南只传 {"skill":"原名"}，执行只传 {"tool":"原名","args":{}}。'};
     }
     if (typeof skill==='string' && skill.length<=225 && only(input,['skill','offset'])) {
       const [name,...parts]=skill.trim().split('/');
