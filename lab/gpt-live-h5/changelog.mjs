@@ -1,9 +1,9 @@
 // Private development builds only. Excluded from the public VOICE_UPDATES feed.
 export const VOICE_D_LIBRARY_UPDATE = {
-  version:'voice-x.20261231.9',date:'2026-12-31',
+  version:'voice-x.20261231.10',date:'2026-12-31',
   title:'选 X，和 V 边聊边做',status:'candidate-validation',
   items:[
-    '工具没返回明确结果时，V 可以在这通电话里继续核查。相同操作仍会防止重复提交。',
+    '查完进度、工具名用错或环境暂时忙，V 仍能接着做其他事。相同操作仍会防止重复提交。',
     '长任务不再做到固定步数就停。V 可以连续核对多份资料，等正在运行的操作完成。连续两次遇到不同的问题也能换方法继续，真正卡住时会说明进度。',
     '专属试用入口可以在模型里选 X，用上电话和后台共用的项目。没有开启实时看图也能拨语音电话。平时打开电话仍默认选 Ultra。',
     '接到要动手的事，V 会先说准备做什么。中途插话后，V 会接着做。画面上能看到任务在运行，有新的阶段成果再说一句。',

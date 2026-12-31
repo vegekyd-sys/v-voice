@@ -6,8 +6,6 @@ import {summary} from './vlab-skills.mjs';
 const invalid={ok:false,status:'not-started',submission:'not-submitted',retryable:true,
   error:'未提交。请按工具签名提供参数。'};
 const uncertain={ok:false,status:'unknown',error:'结果未确认。先用独立查询核实原操作，勿换写法重做。不能据此推断网络或权限问题。'};
-const skipped={ok:false,status:'not-started',submission:'not-submitted',
-  error:'同批前一步结果未确认，这一步未提交。请先独立回查前一步。'};
 const names=/^[a-zA-Z][\w.-]{0,78}$/u;
 
 // RPC fields never come from a model. Hints contain parameter names and
@@ -26,53 +24,34 @@ export function argumentHints(report) {
 
 const control=/^(?:__proto__|prototype|constructor|senderIsOwner|confirm|confirmation|approvals?|approvalId|authorization|authToken|accessToken|privateKey|callerId|operatorScopes?|conversationReadOrigin|idempotencyKey|actor|senderId|gateway(?:Token|Url)|elevated|apiKey|credential|password|secret)$/iu;
 
-// Receipts belong to the operation *and its input*. A turn is only a
-// barrier for already queued work, never a receipt key or a turn-wide lock.
-// Keep no command bodies in the ledger. Each call gets its own ledger.
+// Coalesce one exact submission, never the tool or caller turn. OpenClaw
+// owns admission and execution. Keep only a digest of the input in memory.
 function writeLedger() {
-  const receipts=new Map(),tails=new Map(),finished=new Map(),refused=new Map();
+  const receipts=new Map();
   return (operation,input,turn,start,{separate=false,trace}={})=>{
     const canonical=JSON.stringify([operation,input],(_,value)=>
       value && typeof value==='object' && !Array.isArray(value)
         ? Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])) : value);
     const key=createHash('sha256').update(canonical).digest('hex');
-    // Native tools may not declare side effects. A new ASR segment alone
-    // cannot authorize another identical submission. A requested fresh
-    // operation needs a later human turn and a terminal success.
-    if (separate && turn!=null && finished.has(key) && finished.get(key)!==turn) {
-      receipts.delete(key);
-      finished.delete(key);
+    const prior=receipts.get(key);
+    // A different ASR segment alone must not repeat an external write.
+    const fresh=separate && prior?.completed && turn!=null && turn!==prior.turn;
+    if (prior && !fresh) {
+      trace?.('cached');
+      return prior.pending.then(r=>({...r,cached:true,
+        note:'之前的回执，本次没有重新执行，不能用来证明最新状态。'}));
     }
-    // Only a server refusal proves non-admission. Recheck on a later turn
-    // in case OpenClaw has since granted access; never replay on our own.
-    if (turn!=null && refused.has(key) && refused.get(key)!==turn) {
-      receipts.delete(key);
-      refused.delete(key);
-    }
-    if (receipts.has(key)) {trace?.('cached');return receipts.get(key);}
-    const lane=JSON.stringify([operation,turn??key]);
-    const previous=tails.get(lane);
-    let started=false;
-    const pending=Promise.resolve(previous).then(result=>{
-      if (result===skipped || result?.status==='unknown' || result?.status==='partial') {
-        trace?.('queued-skip');
-        return skipped;
-      }
-      started=true;
-      return start();
-    }).catch(()=>uncertain);
-    receipts.set(key,pending);
-    tails.set(lane,pending);
-    void pending.then(result=>{
-      if (started && ['approval','denied','not-found'].includes(result?.status)) refused.set(key,turn);
-      if (started && result?.ok && result.status!=='running') finished.set(key,turn);
-      if (!started || result?.submission==='not-submitted' || result?.status==='offline')
+    const entry={turn};
+    entry.pending=Promise.resolve().then(start).catch(()=>uncertain).then(result=>{
+      // A refusal is OpenClaw's decision for this invocation, not a grant
+      // or denial to carry forward. No automatic retry or self-approval.
+      if (result.submission==='not-submitted' || ['offline','denied','not-found'].includes(result.status))
         receipts.delete(key);
-      // Later calls can verify a lost receipt via the same tool. The exact
-      // submission stays pinned in receipts, even on the next user turn.
-      if (tails.get(lane)===pending) tails.delete(lane);
+      entry.completed=result.ok && result.status!=='running';
+      return result;
     });
-    return pending;
+    receipts.set(key,entry);
+    return entry.pending;
   };
 }
 
@@ -121,8 +100,9 @@ function projected(output) {
 
 function receipt(reply,name,args,trace) {
   if (!reply || reply.toolName!==undefined && reply.toolName!==name) return uncertain;
-  if (reply.output?.details?.status==='approval-pending' || reply.requiresApproval || reply.error?.code==='requires_approval')
-    return {ok:false,status:'approval',error:'OpenClaw 要求额外批准，尚未执行。请告知用户，不能自行确认或换入口。'};
+  const pending=reply.output?.details?.status==='approval-pending';
+  if (pending || reply.requiresApproval || reply.error?.code==='requires_approval')
+    return {ok:false,status:'approval',...(!pending && {submission:'not-submitted'}),error:'OpenClaw 要求额外批准，尚未执行。请告知用户，不能自行确认或换入口。'};
   if (reply.ok===false) {
     const code=reply.error?.code;
     if (code==='not_found' || code==='forbidden' || code==='tool_call_blocked')
@@ -169,21 +149,17 @@ export function nativeRequest({client,scope,enter}) {
 
 export function gatewayCalls({request,sessionKey,turn}) {
   const submit=writeLedger();
-  // A lease is shared by all native tools. Keep the refusal local to
-  // this caller turn. Later requests still check live admission.
-  let busyTurn;
-  const busy={ok:false,status:'not-started',submission:'not-submitted',retryable:false,
-    error:'测试环境正忙，本次未提交，也未排队。不会自动重试。'};
+  const busy={ok:false,status:'not-started',submission:'not-submitted',
+    error:'测试环境此刻正忙，本次未提交，也未排队。后续请求会重新检查。'};
   return async (name,values,signal,separate=false,trace)=>{
-    if (!values || Object.getPrototypeOf(values)!==Object.prototype || !names.test(name)) return invalid;
+    if (!values || Object.getPrototypeOf(values)!==Object.prototype || typeof name!=='string' || !name.trim()) return invalid;
     const args=values.sessionKey==='current'?{...values,sessionKey}:values;
     const current=turn?.();
     const call=async()=>{
       if (signal.aborted) return {ok:false,status:'not-started',submission:'not-submitted',error:'已取消，未提交。'};
-      if (current!=null && busyTurn===current) return busy;
       const reply=await request(name,args,signal,{onStart:()=>trace?.('rpc')});
       if (reply?.cancelled) return {ok:false,submission:'not-submitted'};
-      if (reply?.busy) {busyTurn=current;return busy;}
+      if (reply?.busy) return busy;
       return receipt(reply,name,args,trace);
     };
     // A poll or a re-read must observe changes, including an edit made by V.

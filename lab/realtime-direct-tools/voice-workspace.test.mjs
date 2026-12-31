@@ -646,7 +646,7 @@ test('distinct empty searches can still find a tool, repeating a search cycle ca
     Array.from({length:13},(_,i)=>i!==11));
 });
 
-test('the project status snapshot cannot be polled after a discovery miss and returns next turn',async t=>{
+test('project status stays available after a discovery miss and across turns',async t=>{
   const box=await sandbox(t), control='openclaw_agent_control', dispatched=[];
   box.library=async()=>({ok:true,matches:[]});
   box.tools=[{name:control,parameters:{type:'object',properties:{mode:{type:'string'}}}}];
@@ -658,7 +658,7 @@ test('the project status snapshot cannot be polled after a discovery miss and re
   h.say('上个任务做完了吗？');
   await wait(()=>h.spoken.length===2 && !h.workspace.busy);
   assert.deepEqual(dispatched,[control,control]);
-  assert.deepEqual(h.requests.map(r=>r.tools.some(t=>t.function.name===control)),[true,true,true,false,true,false]);
+  assert.deepEqual(h.requests.map(r=>r.tools.some(t=>t.function.name===control)),[true,true,true,true,true,true]);
   assert(h.requests[3].tools.some(t=>t.function.name==='bash'));
 });
 
@@ -713,17 +713,30 @@ test('different spellings of the same returned page cannot keep the search alive
   assert.deepEqual(h.requests.at(-1).tools,[]);
 });
 
-test('an unoffered call after a status read is not executed or repeatedly sent back to the model',async t=>{
+test('status can change within a turn and does not prevent another lookup',async t=>{
   const box=await sandbox(t),name='openclaw_agent_control', dispatched=[];
-  box.library=async()=>({ok:true,matches:[]});
+  box.library=async()=>({ok:true,matches:['found']});
   box.tools=[{name,parameters:{type:'object',properties:{mode:{type:'string'}}}}];
-  box.receiver=call=>{dispatched.push(call.name);return {ok:true,status:'none'};};
-  const h=await phone(t,box,[tool('a',name,{mode:'status'}),tool('b',name,{mode:'status'}),reply('没有在运行的任务。')]);
-  h.say('上一件事呢？');
+  box.receiver=call=>{
+    dispatched.push(call.name);
+    return {ok:true,source:'call',active:dispatched.length===1,status:dispatched.length===1?'running':'done'};
+  };
+  const h=await phone(t,box,[tool('a',name,{mode:'status'}),tool('b',name,{mode:'status'}),
+    tool('c','openclaw_search',{query:'report'}),reply('找到了。')]);
+  h.say('查进度，再找一下报告。');
   await wait(()=>h.spoken.length===1 && !h.workspace.busy);
-  assert.deepEqual(dispatched,[name]);
-  assert.equal(h.requests.length,3);
-  assert.deepEqual(h.requests.at(-1).tools,[]);
+  assert.deepEqual(dispatched,[name,name]);
+  assert.match(h.requests.at(-1).messages.at(-1).content,/found/);
+});
+
+test('an unoffered tool is never executed and the model can correct its choice',async t=>{
+  const box=await sandbox(t), seen=[];
+  box.library=async input=>{seen.push(input);return {ok:true,matches:['found']};};
+  const h=await phone(t,box,[tool('a','missing_tool',{}),tool('b','openclaw_search',{query:'report'}),reply('查到了。')]);
+  h.say('查一下报告。');
+  await wait(()=>h.spoken.length===1 && !h.workspace.busy);
+  assert.deepEqual(seen,[{query:'report'}]);
+  assert.match(h.requests.at(-1).messages.at(-1).content,/found/);
 });
 
 test('a provider that invents one more action on the answer-only step cannot strand the phone',async t=>{
@@ -919,7 +932,11 @@ test('recovering from unrelated errors never resubmits a completed or uncertain 
     await wait(()=>h.spoken.length && !h.workspace.busy);
     assert.deepEqual(submitted,['printer make','printer status']);
     const history=h.requests.at(-1).messages;
-    assert.equal(history.find(m=>m.tool_call_id==='first').content,history.find(m=>m.tool_call_id==='duplicate').content);
+    const first=JSON.parse(history.find(m=>m.tool_call_id==='first').content);
+    const {cached,note,...duplicate}=JSON.parse(history.find(m=>m.tool_call_id==='duplicate').content);
+    assert.deepEqual(duplicate,first);
+    assert.equal(cached,true);
+    assert.match(note,/没有重新执行/);
     assert.match(history.at(-1).content,/verified/);
   }
 });

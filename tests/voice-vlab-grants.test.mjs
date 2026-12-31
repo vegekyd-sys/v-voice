@@ -55,7 +55,6 @@ test('even a positive preview cannot authorize, approve or cause a retry',async(
   const approval=await invoke('a');
   assert.equal(approval.status,'approval');
   assert.doesNotMatch(JSON.stringify(approval),/private/);
-  await invoke('a');
   assert.equal(a.calls.length,1);
   a.answer={ok:false,error:{code:'forbidden'}};
   assert.equal((await invoke('b')).status,'denied');
@@ -69,7 +68,9 @@ test('a disabled dependency is different from a denial, exposes no provider deta
   const result=await a.run({tool:fake.id});
   assert.equal(result.status,'unavailable');
   assert.doesNotMatch(JSON.stringify([result,a.logs]),/private/);
-  assert.deepEqual(await a.run({tool:fake.id}),result);
+  const {cached,note,...again}=await a.run({tool:fake.id});
+  assert.equal(cached,true);
+  assert.deepEqual(again,result);
   assert.equal(a.calls.length,1);
 });
 
@@ -88,25 +89,27 @@ test('Gateway submissions deduplicate normalized payloads, including a lost rece
   assert.deepEqual(a.logs.slice(-3).map(row=>row.route),['empty-output','cached','rpc']);
   a.turn=2;
   assert.equal((await ask('C')).status,'unknown');
-  await ask('A');
+  const previous=await ask('A');
+  assert.equal(previous.cached,true);
+  assert.match(previous.note,/没有重新执行/);
   assert.equal(a.calls.length,4);
   assert.equal((await a.run({tool:fake.id,args:{shelf:'A',n:1},separate:true})).result.rows.length,1);
   assert.equal(a.calls.length,5);
 });
 
-test('an ambiguous exec holds queued work but allows a later independent check in the same turn',async()=>{
+test('an ambiguous exec cannot suppress concurrent requests or later independent checks',async()=>{
   const a=lab();
   const run=(command,separate)=>a.run({tool:'exec',args:{command},separate});
   a.answer={ok:false,error:{code:'internal_error',message:'private'}};
-  const batch=await Promise.all(['make','append','publish'].map(cmd=>run(cmd)));
-  assert.deepEqual(batch.map(r=>r.status),['unknown','not-started','not-started']);
-  assert.deepEqual(a.logs.map(row=>row.route),['gateway-error','queued-skip','queued-skip']);
+  const batch=await Promise.all(['make','inspect','version'].map(cmd=>run(cmd)));
+  assert.deepEqual(batch.map(r=>r.status),['unknown','unknown','unknown']);
+  assert.deepEqual(a.logs.map(row=>row.route),['gateway-error','gateway-error','gateway-error']);
   assert.doesNotMatch(JSON.stringify([batch,a.logs]),/private/);
   a.answer={ok:true,output:{details:{rows:[{}]}}};
   assert.equal((await run('verify')).ok,true);
   a.turn=2;
   assert.equal((await run('make',true)).status,'unknown');
-  assert.deepEqual(a.calls.map(c=>c.args.command),['make','verify']);
+  assert.deepEqual(a.calls.map(c=>c.args.command),['make','inspect','version','verify']);
 });
 
 test('only the server can identify this call and a JSON result omits private routing data',async()=>{
@@ -125,17 +128,13 @@ test('only the server can identify this call and a JSON result omits private rou
   assert.equal((await a.run({tool:fake.id})).status,'failed');
 });
 
-test('a busy lease stays unsubmitted for the rest of the turn, then checks again',async()=>{
+test('a busy lease is not remembered when OpenClaw becomes available in the same turn',async()=>{
   let attempts=0;
   const a=lab({enter:async()=>{if (++attempts===1) throw Error('busy');return ()=>{};}});
-  for (let i=0;i<2;i++) {
-    const result=await a.run({tool:fake.id});
-    assert.equal(result.submission,'not-submitted');
-    assert.equal(result.retryable,false);
-    assert.match(result.error,/未排队/);
-  }
+  const result=await a.run({tool:fake.id});
+  assert.equal(result.submission,'not-submitted');
+  assert.match(result.error,/未排队/);
   assert.deepEqual([attempts,a.calls.length],[1,0]);
-  a.turn=2;
   assert.equal((await a.run({tool:fake.id})).ok,true);
   assert.deepEqual([attempts,a.calls.length],[2,1]);
 });
@@ -163,7 +162,7 @@ test('business identifiers needed for a follow-up survive projection while secre
   assert.doesNotMatch(JSON.stringify(a.logs),/ou_|private|team/);
 });
 
-test('a real approval can change between turns and a batch signature is discovery only',async()=>{
+test('OpenClaw can change admission on the next request without a new caller turn',async()=>{
   const fields='path=string, edits=[{before=string, after=string}]';
   const a=lab({preview:{version:2,entries:[{name:fake.id,args:fields}]}});
   assert.equal((await a.run({query:fake.id})).matches[0].args,fields);
@@ -171,10 +170,39 @@ test('a real approval can change between turns and a batch signature is discover
   a.answer={ok:false,requiresApproval:true};
   assert.equal((await a.run(input)).status,'approval');
   a.answer={ok:true,output:{content:[{type:'text',text:'edited'}]}};
-  assert.equal((await a.run(input)).status,'approval');
-  a.turn=2;
+  assert.equal(a.calls.length,1);
   assert.equal((await a.run(input)).ok,true);
   assert.equal(a.calls.length,2);
   assert.equal(a.calls[1].confirm,undefined);
   assert.deepEqual(a.calls[1].args,input.args);
+});
+
+test('only OpenClaw decides whether a previously refused tool can run',async()=>{
+  for (const code of ['not_found','forbidden','tool_call_blocked']) {
+    const a=lab(),input={tool:fake.id};
+    const success=a.answer;
+    a.answer={ok:false,error:{code}};
+    assert.equal((await a.run(input)).ok,false);
+    assert.equal(a.calls.length,1);
+    a.answer=success;
+    assert.equal((await a.run(input)).ok,true);
+    assert.equal(a.calls.length,2);
+  }
+});
+
+test('a pending approval request is not submitted twice',async()=>{
+  const a=lab();
+  a.answer={ok:true,output:{details:{status:'approval-pending'}}};
+  for(const separate of [false,true]){
+    a.turn=separate?2:1;
+    assert.equal((await a.run({tool:fake.id,separate})).status,'approval');
+  }
+  assert.equal(a.calls.length,1);
+});
+
+test('a name outside the offline hints format still goes to the Gateway',async()=>{
+  const a=lab(), tool='plugin:'+ 'new-tool-'.repeat(15);
+  a.answer={ok:false,error:{code:'not_found'}};
+  assert.equal((await a.run({tool})).status,'not-found');
+  assert.equal(a.calls[0].name,tool);
 });

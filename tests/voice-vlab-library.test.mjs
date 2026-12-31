@@ -85,9 +85,11 @@ test('an MCP entry carries the exact args and cannot bypass an explicit denial',
   assert.equal(result.status,'denied');
   assert.deepEqual(f.calls.at(-1)[1].args,input.args);
   assert.doesNotMatch(JSON.stringify(result),/do not log/);
-  f.tools[0].pluginId='unrelated';
-  assert.equal((await f.run(input)).ok,false);
   assert.equal(f.state.runs,1);
+  f.tools[0].pluginId='unrelated';
+  assert.equal((await f.run(input)).status,'denied');
+  assert.equal(f.state.runs,2);
+  assert.deepEqual(f.calls.at(-1)[1].args,input.args);
 });
 
 test('a partial skill hit also offers a starting tool per family once per turn, even across languages',async()=>{

@@ -169,7 +169,7 @@ export function createLibrary({client,sessionKey,enter,preview,now=Date.now}) {
       if (related.length) page.relatedTools=related.map(t=>describe(t));
       return page;
     }
-    if (!word(tool) || !only(input,['tool','args','separate']) ||
+    if (typeof tool!=='string' || !tool.trim() || !only(input,['tool','args','separate']) ||
         (input.separate!=null && input.separate!==true)) return invalid;
     const response=await dispatch(tool,input.args??{},signal,input.separate,trace);
     if (response.status==='not-found' || response.status==='not-started' && response.retryable) {

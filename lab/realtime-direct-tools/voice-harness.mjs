@@ -135,13 +135,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
     const host = slot.host ??= createHarnessHost({persistence:memoryPersistence(),logger:silent});
     let operation, stop, output, gate, approved, malformed, results, discardDraft;
     const repeatedCycle=cycleDetector();
-    let statusRead=false, answerOnly=false, received=false;
-    function offered(tool) {
-      // Project status is a snapshot. Progress is pushed to the phone. A
-      // new turn can ask again but a directory miss cannot start polling.
-      if (workspace.openclaw && tool.name==='openclaw_agent_control') return !statusRead;
-      return true;
-    }
+    let answerOnly=false, received=false;
     function cancel() {
       gate?.resolve();
       void operation?.cancel().catch(()=>{});
@@ -163,7 +157,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
         // terminal request. Keep the tool receipts and history intact.
         const providerMessages=answerOnly && workspace.openclaw
           ? [...messages,{role:'system',content:'本轮不再调用工具。只说已确认的进展和卡在哪里。没有仍在运行的回执就明确已经停下，不许诺继续或稍后通知。'}] : messages;
-        return {providerMessages,tools:answerOnly ? [] : config.tools.filter(offered).map(workspace.adapt)};
+        return {providerMessages,tools:answerOnly ? [] : config.tools.map(workspace.adapt)};
       },
       onChunk(_,event) {
         if (event.type==='TOOL_CALL_END' && (!event.input || Array.isArray(event.input))) malformed=true;
@@ -220,22 +214,15 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
         const receipts=actions.map(({id,name,arguments:body})=>{
           const r=results?.find(item=>item.toolCallId===id);
           const result=!r || r.state==='output-error' ? unavailable : r.result ?? null;
-          if (name==='openclaw_agent_control') {
-            statusRead=true;
-            // An in-call status read observes a different, live TanStack
-            // run. That run owns the next action and its completion.
-            if (actions.length===1 && result?.source==='call' && result.active) answerOnly=true;
-          }
-          // Some providers keep emitting a tool present only in the
-          // history. The SDK refuses it. Reserve the next step for speech.
-          if (workspace.openclaw && result===unavailable && !adapter.schemas.some(t=>t.function.name===name))
-            answerOnly=true;
-          if (workspace.openclaw?.some(t=>t.name===name)) {
+          // Reading status or requesting an unknown tool must not disable
+          // unrelated actions. Include both in the same no-progress check.
+          const unknown=result===unavailable && !adapter.schemas.some(t=>t.function.name===name);
+          if (workspace.openclaw && (unknown || name==='openclaw_agent_control' || workspace.openclaw.some(t=>t.name===name))) {
             const input=JSON.parse(body || '{}');
             const polling=result?.ok && result.status==='running' && input.tool==='process' && input.args?.action==='poll';
             // A live poll is neither a stalled loop nor a new milestone.
             if (polling) return {id,result,polling};
-            batch.push(observation(input,result));
+            batch.push(observation(unknown || name==='openclaw_agent_control' ? {name,input} : input,result));
           }
           return {id,result};
         });

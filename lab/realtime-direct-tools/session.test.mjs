@@ -5657,7 +5657,8 @@ test('D reports ongoing call work ahead of a stale backend snapshot and only res
  say('做完了吗？',1200);
  assert(await until(()=>spoken.length));
  const status=requests[3];
- assert.deepEqual(status.tools,[]);
+ assert(status.tools.some(t=>t.function.name==='openclaw'));
+ assert(status.tools.some(t=>t.function.name==='openclaw_agent_control'));
  assert.doesNotMatch(JSON.stringify(status.messages),/long manual/);
  const receipt=JSON.parse(status.messages.find(m=>m.tool_call_id==='where').content);
  assert.equal(receipt.source,'call');
