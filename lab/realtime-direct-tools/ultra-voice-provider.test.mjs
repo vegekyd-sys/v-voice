@@ -2633,7 +2633,8 @@ test('a receipt between two opening audio packets preserves both before the answ
 });
 
 test('D keeps a third playback read for the settled revision without acting on old decisions',async t=>{
-  t.mock.timers.enable({apis:['setTimeout']});
+  // The settle deadline and its timer must advance on the same clock.
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
   for(const mode of ['hold','continue','closed','other reply','older revision']) {
     const b=Object.create(UltraVoiceBridge.prototype), held=[], gates=[];
     let id='r1';
