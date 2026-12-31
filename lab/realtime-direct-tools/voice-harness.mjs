@@ -115,7 +115,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
     toolDefinition({name,description,inputSchema:parameters ?? {type:'object', properties:{}}})
       .server((args, {toolCallId}) => invoke({name,args,callId:toolCallId})));
   if (workspace.cancel) tools.push(workspace.cancel);
-  if (workspace.openclaw) tools.push(workspace.openclaw);
+  if (workspace.openclaw) tools.push(...workspace.openclaw);
   if (workspace.app) tools.push(workspace.app);
   const createAdapter = () => {
     const client = createOpenAIClient({apiKey:'managed',baseURL:endpoint.replace(/\/chat\/completions$/u,''),
@@ -230,10 +230,12 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
           // history. The SDK refuses it. Reserve the next step for speech.
           if (workspace.openclaw && result===unavailable && !adapter.schemas.some(t=>t.function.name===name))
             answerOnly=true;
-          if (name==='openclaw') {
+          if (workspace.openclaw?.some(t=>t.name===name)) {
             const input=JSON.parse(body || '{}');
             const polling=result?.ok && result.status==='running' && input.tool==='process' && input.args?.action==='poll';
-            if (!polling) batch.push(observation(input,result));
+            // A live poll is neither a stalled loop nor a new milestone.
+            if (polling) return {id,result,polling};
+            batch.push(observation(input,result));
           }
           return {id,result};
         });

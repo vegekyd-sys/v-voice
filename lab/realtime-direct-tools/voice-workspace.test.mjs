@@ -342,6 +342,49 @@ test('a failed or superseded draft clears only its own cue and never executes a 
   assert.equal((await h.workspace.app.execute({action:'open',html:'大'.repeat(22000)})).shown,false);
 });
 
+test('X declares disjoint lookup, manual and execution inputs and a lookup cannot launch a command',async t=>{
+  const box=await sandbox(t), seen=[];
+  box.library=async input=>{seen.push(input);return {ok:true,matches:[{skill:'export'}]};};
+  const h=await phone(t,box,[
+    tool('mixed','openclaw_search',{query:'export',tool:'exec',args:{command:'private'}}),
+    tool('guide','openclaw_skill',{tool:'exec',args:{command:'private'}}),
+    tool('find','openclaw_search',{query:'export'}),reply('找到了。')]);
+  h.say('查一下导出能力。');
+  await wait(()=>h.spoken.length && !h.workspace.busy);
+  const shapes=h.requests[0].tools.map(t=>t.function).filter(t=>t.name.startsWith('openclaw'));
+  assert.deepEqual(shapes.map(t=>[t.name,t.parameters.required,Object.keys(t.parameters.properties)]),[
+    ['openclaw_search',['voice','query'],['voice','query','offset']],
+    ['openclaw_skill',['voice','skill'],['voice','skill','offset']],
+    ['openclaw',['voice','tool'],['voice','tool','args','separate']],
+  ]);
+  assert.deepEqual(seen,[{query:'export'}]);
+  assert.equal(h.requests.length,4);
+  assert.doesNotMatch(JSON.stringify(h.requests.at(-1).messages.filter(m=>m.role==='tool')),/private/);
+});
+
+test('a live poll stays visible without inviting another spoken update until it finishes',async t=>{
+  const box=await sandbox(t), progress=[];
+  let now=100, polls=0;
+  box.activity=workspaceActivity(e=>progress.push(e.stage));
+  box.library=async input=>{
+    now+=14000;
+    if(input.tool==='process' && ++polls<=3) return {ok:true,status:'running',sessionId:'active'};
+    return {ok:true,result:'ready'};
+  };
+  const h=await phone(t,box,[
+    ...Array.from({length:4},(_,i)=>tool('poll'+i,'openclaw',{tool:'process',args:{action:'poll',sessionId:'active'},
+      voice:i ? '还在处理。' : ''})),
+    tool('check','openclaw',{tool:'read',args:{path:'output'},voice:'处理好了，核对一下。'}),reply('已核实。')]);
+  h.b.now=()=>now;
+  h.say('把结果核对一下。');
+  await wait(()=>h.spoken.includes('已核实。') && !h.workspace.busy);
+  assert.equal(polls,4);
+  assert.equal(h.spoken.join(''),'处理好了，核对一下。已核实。');
+  assert.deepEqual(h.requests.map(r=>r.messages.at(-1).content?.includes('刚确认的')), [false,false,false,false,true,true]);
+  assert.equal(progress.filter(v=>v==='run').length,4);
+  assert.equal(progress.at(-1),'end');
+});
+
 test('a long lookup can share a finding on the next step, without an extra request or persistent prompt',async t=>{
   const box=await sandbox(t), progress=[], last=Promise.withResolvers();
   let now=100;
@@ -352,9 +395,9 @@ test('a long lookup can share a finding on the next step, without an extra reque
     return input.skill ? {ok:true,guide:'private detail'} : {ok:true,matches:['one']};
   };
   const h=await phone(t,box,[
-    tool('lookup','openclaw',{query:'private subject'}),
-    tool('manual','openclaw',{skill:'private guide',voice:'找到一份说明。'}),
-    tool('more','openclaw',{skill:'private guide',offset:3,voice:'再等等。'}),last.promise]);
+    tool('lookup','openclaw_search',{query:'private subject'}),
+    tool('manual','openclaw_skill',{skill:'private guide',voice:'找到一份说明。'}),
+    tool('more','openclaw_skill',{skill:'private guide',offset:3,voice:'再等等。'}),last.promise]);
   h.b.now=()=>now;
   h.say('帮忙看下使用说明。');
   await wait(()=>h.requests.length===4 && h.spoken.length);
@@ -409,9 +452,9 @@ test('X can give a second update after another long step, without extra requests
     return {ok:true,guide:'page '+calls};
   };
   const h=await phone(t,box,[
-    tool('go','openclaw',{voice:'我先查一下。',query:'subject'}),
-    tool('one','openclaw',{voice:'找到两份，我先核对第一份。',skill:'one'}),
-    tool('two','openclaw',{voice:'第一份能用，我再看另一份。',skill:'two'}),reply('都能用。')]);
+    tool('go','openclaw_search',{voice:'我先查一下。',query:'subject'}),
+    tool('one','openclaw_skill',{voice:'找到两份，我先核对第一份。',skill:'one'}),
+    tool('two','openclaw_skill',{voice:'第一份能用，我再看另一份。',skill:'two'}),reply('都能用。')]);
   h.b.now=()=>now;
   h.say('帮我看看两份资料。');
   await wait(()=>h.spoken.includes('都能用。'));
@@ -465,10 +508,10 @@ test('a long aside is skipped whole and a quick result retires an unheard short 
     if (text==='有新发现。') await delayed.promise;
   };
   const h=await phone(t,box,[
-    tool('query-1','openclaw',{query:'one'}),
-    tool('read-1','openclaw',{skill:'one',voice:'这段进度实在是太长了，不应该挡住用户正等着听的正式答案。'}),reply('第一份好了。'),
-    tool('query-2','openclaw',{query:'two'}),
-    tool('read-2','openclaw',{skill:'two',voice:'有新发现。'}),reply('第二份好了。')]);
+    tool('query-1','openclaw_search',{query:'one'}),
+    tool('read-1','openclaw_skill',{skill:'one',voice:'这段进度实在是太长了，不应该挡住用户正等着听的正式答案。'}),reply('第一份好了。'),
+    tool('query-2','openclaw_search',{query:'two'}),
+    tool('read-2','openclaw_skill',{skill:'two',voice:'有新发现。'}),reply('第二份好了。')]);
   h.b.now=()=>now;
   h.say('请看第一份。');
   await wait(()=>h.spoken.includes('第一份好了。') && !h.workspace.busy);
@@ -486,8 +529,8 @@ test('a quick catalogue receipt cannot silence the opening while the agent reads
   const heard=[];
   box.library=async()=>({ok:true});
   box.beforeAudio=text=>text.includes('看看')?lead.promise:undefined;
-  const h=await phone(t,box,[tool('index','openclaw',{query:'例子',voice:'我看看。'}),
-    tool('guide','openclaw',{skill:'example',voice:'再等等。'}),answer.promise]);
+  const h=await phone(t,box,[tool('index','openclaw_search',{query:'例子',voice:'我看看。'}),
+    tool('guide','openclaw_skill',{skill:'example',voice:'再等等。'}),answer.promise]);
   h.b.request.onTranscript=(role,text,final)=>{if(role==='assistant'&&!final)heard.push(text);};
   h.say('找一下使用说明。');
   await wait(()=>h.requests.length===3);
@@ -502,7 +545,7 @@ test('playback resuming during a long typed follow-up withdraws the aside, not t
   const box=await sandbox(t), next=Promise.withResolvers();
   let now=100;
   box.library=async()=>{now+=9000;return {ok:true,guide:'note'};};
-  const h=await phone(t,box,[tool('first','openclaw',{skill:'guide'}),next.promise,reply('一共两页。')]);
+  const h=await phone(t,box,[tool('first','openclaw_skill',{skill:'guide'}),next.promise,reply('一共两页。')]);
   h.b.now=()=>now;
   h.b.sendUserMessage('查一下说明。',{typed:true});
   await wait(()=>h.requests.length===2);
@@ -510,7 +553,7 @@ test('playback resuming during a long typed follow-up withdraws the aside, not t
   h.b.playbackState(true);
   now+=1000;
   h.b.playbackState(false);
-  next.resolve(tool('second','openclaw',{skill:'guide',offset:4,voice:'查到第一页了。'}));
+  next.resolve(tool('second','openclaw_skill',{skill:'guide',offset:4,voice:'查到第一页了。'}));
   await wait(()=>h.spoken.includes('一共两页。'));
   assert.deepEqual(h.spoken,['一共两页。']);
 });
@@ -538,7 +581,7 @@ test('a ready answer overtakes only the still unheard directory preface',async t
   box.library=async()=>({ok:true});
   box.beforeAudio=(text,signal)=>text.includes('看看')?
     new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true})):undefined;
-  const h=await phone(t,box,[tool('index','openclaw',{query:'例子',voice:'我看看。'}),reply('有五个。')]);
+  const h=await phone(t,box,[tool('index','openclaw_search',{query:'例子',voice:'我看看。'}),reply('有五个。')]);
   const heard=[];
   h.b.request.onTranscript=(role,text,final)=>{if(role==='assistant'&&!final)heard.push(text);};
   h.say('数一下例子。');
@@ -590,7 +633,7 @@ test('the same operation with reordered arguments and a stale receipt still ends
 test('distinct empty searches can still find a tool, repeating a search cycle cannot spin',async t=>{
   const box=await sandbox(t);
   box.library=async ({query})=>({ok:true,matches:query==='target'?[{tool:'read'}]:[]});
-  const search=(query,i)=>tool('q'+i,'openclaw',{query});
+  const search=(query,i)=>tool('q'+i,'openclaw_search',{query});
   const h=await phone(t,box,[...['first','second','third','target'].map(search),reply('找到了。'),
     ...['x','y','z','x','y','z'].map(search),reply('没找到。'),reply('在。')]);
   for (const [i,text] of ['找合适的工具。','另一个呢？','还在吗？'].entries()) {
@@ -608,7 +651,7 @@ test('the project status snapshot cannot be polled after a discovery miss and re
   box.library=async()=>({ok:true,matches:[]});
   box.tools=[{name:control,parameters:{type:'object',properties:{mode:{type:'string'}}}}];
   box.receiver=call=>{dispatched.push(call.name);return {ok:true,active:false,status:'none'};};
-  const h=await phone(t,box,[tool('a','openclaw',{query:'one'}),tool('b','openclaw',{query:'two'}),
+  const h=await phone(t,box,[tool('a','openclaw_search',{query:'one'}),tool('b','openclaw_search',{query:'two'}),
     tool('s',control,{mode:'status'}),reply('没有找到。'),tool('t',control,{mode:'status'}),reply('没有任务。')]);
   h.say('帮我查一下。');
   await wait(()=>h.spoken.length===1 && !h.workspace.busy);
@@ -622,8 +665,8 @@ test('the project status snapshot cannot be polled after a discovery miss and re
 test('a search and a missing guide must actually repeat before switching to a final answer',async t=>{
   const box=await sandbox(t);
   box.library=async input=>input.query?{ok:true,matches:[]}:{ok:false,error:'找不到这份指南。'};
-  const h=await phone(t,box,[tool('a','openclaw',{query:'unknown'}),tool('b','openclaw',{skill:'unknown'}),
-    tool('c','openclaw',{query:'unknown'}),tool('d','openclaw',{skill:'unknown'}),
+  const h=await phone(t,box,[tool('a','openclaw_search',{query:'unknown'}),tool('b','openclaw_skill',{skill:'unknown'}),
+    tool('c','openclaw_search',{query:'unknown'}),tool('d','openclaw_skill',{skill:'unknown'}),
     reply('没找到，能说一下全名吗？'),reply('在。')]);
   h.say('读一下指南。');
   await wait(()=>h.spoken.length===1 && !h.workspace.busy);
@@ -643,15 +686,17 @@ test('a search and a missing guide must actually repeat before switching to a fi
 
 test('a command failure followed by a different malformed lookup still allows a corrected read',async t=>{
   const box=await sandbox(t);
-  const invalid={ok:false,status:'invalid-input',submission:'not-submitted',retryable:true,error:'one field at a time'};
-  const responses=[invalid,{ok:false,status:'failed'},invalid,{ok:true,result:'verified'}];
-  box.library=async()=>responses.shift();
+  const seen=[];
+  box.library=async input=>{
+    seen.push(input);
+    return input.tool==='exec' ? {ok:false,status:'failed'} : {ok:true,result:'verified'};
+  };
   const h=await phone(t,box,[tool('a','openclaw',{query:'new tool',tool:'read'}),
-    tool('b','openclaw',{tool:'exec',args:{command:'check'}}),tool('c','openclaw',{query:'manual',skill:'manual'}),
+    tool('b','openclaw',{tool:'exec',args:{command:'check'}}),tool('c','openclaw_skill',{query:'manual',skill:'manual'}),
     tool('d','openclaw',{tool:'read',args:{path:'report'}}),reply('核对完成。')]);
   h.say('核对一下。');
   await wait(()=>h.spoken.length && !h.workspace.busy);
-  assert.deepEqual(responses,[]);
+  assert.deepEqual(seen,[{tool:'exec',args:{command:'check'}},{tool:'read',args:{path:'report'}}]);
   assert(h.requests.every(r=>r.tools.some(t=>t.function.name==='openclaw')));
   assert.match(h.requests.at(-1).messages.at(-1).content,/verified/);
 });
@@ -659,8 +704,8 @@ test('a command failure followed by a different malformed lookup still allows a 
 test('different spellings of the same returned page cannot keep the search alive',async t=>{
   const box=await sandbox(t);
   box.library=async input=>({ok:true,skill:'guide',guide:input.offset===10?'second':'first'});
-  const h=await phone(t,box,[tool('a','openclaw',{skill:'guide'}),tool('b','openclaw',{skill:'guide',offset:10}),
-    tool('c','openclaw',{skill:'guide',offset:0}),tool('d','openclaw',{skill:'guide',offset:10,args:{}}),reply('两页都读到了。')]);
+  const h=await phone(t,box,[tool('a','openclaw_skill',{skill:'guide'}),tool('b','openclaw_skill',{skill:'guide',offset:10}),
+    tool('c','openclaw_skill',{skill:'guide',offset:0}),tool('d','openclaw_skill',{offset:10,skill:'guide'}),reply('两页都读到了。')]);
   h.say('读两页。');
   await wait(()=>h.spoken.length===1 && !h.workspace.busy);
   assert.equal(h.requests.length,5);
@@ -684,8 +729,8 @@ test('an unoffered call after a status read is not executed or repeatedly sent b
 test('a provider that invents one more action on the answer-only step cannot strand the phone',async t=>{
   const box=await sandbox(t), calls=[];
   box.library=async input=>{calls.push(input.skill);return {ok:false,error:'unavailable'};};
-  const h=await phone(t,box,[...['a','b','c'].map(id=>tool(id,'openclaw',{skill:'one'})),
-    tool('d','openclaw',{skill:'three'}),reply('你好。')]);
+  const h=await phone(t,box,[...['a','b','c'].map(id=>tool(id,'openclaw_skill',{skill:'one'})),
+    tool('d','openclaw_skill',{skill:'three'}),reply('你好。')]);
   h.say('请读指南。');
   await wait(()=>h.spoken.length===1 && !h.workspace.busy);
   assert.deepEqual(calls,['one','one','one']);
@@ -698,8 +743,8 @@ test('a provider that invents one more action on the answer-only step cannot str
 test('a new page and a failed read in one parallel batch still allow a follow-up',async t=>{
   const box=await sandbox(t);
   box.library=async input=>input.skill==='manual'?{ok:true,skill:'manual',guide:'part',next:4}:{ok:false};
-  const h=await phone(t,box,[tool('a','openclaw',{skill:'none'}),
-    {type:'tools',calls:[{id:'b',name:'openclaw',args:{skill:'other'}},{id:'c',name:'openclaw',args:{skill:'manual'}}]},reply('第一段。')]);
+  const h=await phone(t,box,[tool('a','openclaw_skill',{skill:'none'}),
+    {type:'tools',calls:[{id:'b',name:'openclaw_skill',args:{skill:'other'}},{id:'c',name:'openclaw_skill',args:{skill:'manual'}}]},reply('第一段。')]);
   h.say('查一下说明。');
   await wait(()=>h.spoken.length>0&&!h.workspace.busy);
   const last=h.requests.at(-1);
@@ -711,7 +756,7 @@ test('a new voice turn keeps results and tool pairs but does not replay guide bo
   const box=await sandbox(t);
   box.library=async input=>input.skill ? {ok:true,skill:'editor',guide:'internal reference text',next:3600} :
     input.tool ? {ok:true,result:{total:15}} : {ok:true,matches:[{skill:'editor',description:'a long catalogue entry'}]};
-  const h=await phone(t,box,[tool('a','openclaw',{query:'edit'}),tool('b','openclaw',{skill:'editor'}),
+  const h=await phone(t,box,[tool('a','openclaw_search',{query:'edit'}),tool('b','openclaw_skill',{skill:'editor'}),
     tool('c','openclaw',{tool:'counter'}),reply('十五。'),reply('用了编辑指南。')]);
   h.say('先看指南再查总数。');
   await wait(()=>h.spoken.length===1 && !h.workspace.busy);
@@ -735,7 +780,7 @@ test('only the owner can discover guides on demand and continue with the harness
     calls.push({input,id});
     return {ok:true,guide:'Review source dates before preparing a report.'};
   };
-  const h=await phone(t,box,[tool('guide','openclaw',{skill:'project-review'}),reply('读好了。')]);
+  const h=await phone(t,box,[tool('guide','openclaw_skill',{skill:'project-review'}),reply('读好了。')]);
   h.say('读一下项目复盘的指南。');
   await wait(()=>h.spoken.length);
   const [first,second]=h.requests;
@@ -793,7 +838,7 @@ for (const success of [false,true]) test('a quick native receipt cannot silence 
   box.library=async()=>({ok:true});
   box.beforeAudio=text=>text.includes('看看')?lead.promise:undefined;
   const h=await phone(t,box,[tool('bad','local_action',{voice:'我看看。'}),
-    tool('guide','openclaw',{query:'options'}),answer.promise]);
+    tool('guide','openclaw_search',{query:'options'}),answer.promise]);
   h.say('请处理一下。');
   await wait(()=>h.requests.length===3);
   lead.resolve();
@@ -820,7 +865,7 @@ test('the same preflight message on different inputs is not an execution cycle',
 test('a search hit gives the model a chance to run the next step after a guide miss',async t=>{
   const box=await sandbox(t);
   box.library=async input=>input.query ? {ok:true,matches:[{tool:'printer'}]} : {ok:false};
-  const h=await phone(t,box,[tool('a','openclaw',{query:'printer'}),tool('b','openclaw',{skill:'printer'}),
+  const h=await phone(t,box,[tool('a','openclaw_search',{query:'printer'}),tool('b','openclaw_skill',{skill:'printer'}),
     reply('有命令。')]);
   h.say('查一下这个程序和使用说明。');
   await wait(()=>h.spoken.length===1 && !h.workspace.busy);
@@ -839,7 +884,7 @@ test('a new question does not revoke a committed OpenClaw action or orphan its n
     return response;
   };
   const h=await phone(t,box,[tool('device','openclaw',{tool:'exec',args:{command:'new-service submit'}}),
-    reply('四。'),tool('lookup','openclaw',{skill:'finish'}),reply('文档已经核实了。')]);
+    reply('四。'),tool('lookup','openclaw_skill',{skill:'finish'}),reply('文档已经核实了。')]);
   h.say('把那份资料做好。');
   await Promise.race([started.promise,delay(1200,undefined,{ref:false})]);
   h.say('二加二是多少？');
@@ -868,7 +913,7 @@ test('recovering from unrelated errors never resubmits a completed or uncertain 
     box.library=Object.assign((input,signal)=>input.tool ? dispatch(input.tool,input.args,signal) :
       {ok:false,status:'invalid-input',submission:'not-submitted'}, {native:true});
     const make=id=>tool(id,'openclaw',{tool:'exec',args:{command:'printer make'}});
-    const h=await phone(t,box,[make('first'),tool('a','openclaw',{query:'more'}),tool('b','openclaw',{query:'again'}),
+    const h=await phone(t,box,[make('first'),tool('a','openclaw_search',{query:'more'}),tool('b','openclaw_search',{query:'again'}),
       make('duplicate'),tool('check','openclaw',{tool:'read',args:{path:'report'}}),reply('核对完了。')]);
     h.say('把内容整理好。');
     await wait(()=>h.spoken.length && !h.workspace.busy);
@@ -886,7 +931,7 @@ test('a malformed terminal after a verified operation never asks the caller to r
     return input.tool ? {ok:true,result:'saved',proof:{text:true,pictures:1}} : {ok:false};
   };
   const h=await phone(t,box,[tool('saved','openclaw',{tool:'exec',args:{command:'printer make'}}),
-    ...['a','b','c'].map(id=>tool(id,'openclaw',{query:'more'})),
+    ...['a','b','c'].map(id=>tool(id,'openclaw_search',{query:'more'})),
     tool('bad','openclaw',{tool:'exec',args:{command:'printer make'}})]);
   h.say('请把内容整理好。');
   await wait(()=>h.spoken.length===1&&!h.workspace.busy);

@@ -49,7 +49,7 @@ const ROOM_OVERLAP = '【免提现场，你还在讲，旁聊或只是附和用 
 
 /** How a reply is to be written when every word of it is said aloud as written. The bridge's own, like a model's persona. */
 const ULTRA_TOOLS = '先判断用户要办的事，按原本需要选择工具。voice 是同时发出的口语，不是另一个行动。首次需要让对方等候时，用与对方相同的语言，极短地接住具体目标，写在首个调用的 voice 里，正文留空。对方不想被打扰、马上就有答案、已经接过话、继续同一件事或重试时写空字符串。不许声称还未发生的结果。能一起查的独立资料一次查完。结果回来只说新发现。';
-const X_TOOLS = '新要求要动手时，包括插话，先用一句短话说你准备做什么。把这句口语写在首个工具的第一个参数 voice 里，正文留空，同轮立即动手。并行只说一次。工具返回还要接着做时，用下一次的 voice 顺口说新发现和下一步。连续小步骤、没有变化或对方要求安静时留空。收尾只补还没说过的结果，别从头复述。别念工具名、代码或未证实的结果。能直接答就直接答。';
+const X_TOOLS = '新要求要动手时，包括插话，先用一句短话说准备做什么。写在首个工具的第一个参数 voice 里，正文留空，同轮动手。并行只说一次。中途只在有新成果时用 voice 顺口说一句，不单发正文报进度。等候、重试、重复的下一步或对方要求安静时留空。收尾只补还没说过的结果或卡点，通常一句话。别念工具名、文件名、代码和未证实的结果。能直接答就直接答。';
 function speechRules(project) {
   return `# 你在打电话
 你写的每一个字都会马上用 V 的声音念给对方听，所以：
@@ -106,7 +106,7 @@ const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 const SPEAKABLE = /[\p{L}\p{N}]/u;
 const WORK_QUIET_MS = 4000;
 const WORK_INTERVAL_MS = 10000;
-const WORK_NOTE = '对方等了一会儿。还有下一步时，在首个调用的 voice 里顺口说一句刚确认的进展和接着要做的事，二十字以内。没新进展就留空，能答就直接答。';
+const WORK_NOTE = '有刚确认的阶段成果才在下一个调用的 voice 里说一句，二十字以内。相同进度、已说过的安排留空。能答就直接答。';
 // Markup a reply may still carry: never read out.
 const unmark = text => text.replace(/[*#`_>|~]+/gu, '').replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1');
 // The words alone: the final text of an utterance adds punctuation its partials lack.
@@ -690,7 +690,7 @@ const PENDING_TOOL = JSON.stringify({status: 'running'});
 const PROJECT_PENDING=JSON.stringify({status:'running',delivery:'仍在执行，完成后会主动回传。先答新问题，不再提交。'});
 // Attached only to a continuation that spans a caller turn. The model
 // decides whether new words are a correction, a cancellation or an aside.
-const RESUME_PROJECT='刚才的委托有新回执。兼顾后来的话；除非对方取消或换了要求，接着做未完部分。已经完成的直接用原结果。';
+const RESUME_PROJECT='按最新要求接着做未完部分，已完成的沿用原结果，已回答的插话不用再答。对方取消就停。';
 function projectRecovery(task) {
   if (task?.shown) return '结果已经放在讲解里了。';
   if (task?.verified) return '内容已经写好，也核对过了。';
@@ -2199,8 +2199,9 @@ export class UltraVoiceBridge {
       append({role, content: prefix ? prefix+content : content ?? '', ...(tool_calls ? {tool_calls} : {})});
       listened=role==='user' && this.room?.listened(message);
       for (const call of tool_calls ?? []) {
-        let content = results.get(call.id) ?? (this.workspace?.openclaw && call.function.name==='openclaw' ? PROJECT_PENDING : PENDING_TOOL);
-        if (prior && this.workspace?.openclaw && call.function.name==='openclaw' &&
+        const projectTool=this.workspace?.openclaw?.some(t=>t.name===call.function.name);
+        let content = results.get(call.id) ?? (projectTool ? PROJECT_PENDING : PENDING_TOOL);
+        if (prior && projectTool &&
             call.id!==receiptId && results.has(call.id)) content=priorLookup(content,call);
         if (this.workspace && call.function.name === 'bash' && !results.has(call.id)) {
           content = JSON.stringify({status:'running', result:null, delivery:'本次命令还没结束，结果会另行送达。本轮只响应用户最新发言。'});
@@ -3099,8 +3100,8 @@ export class UltraVoiceBridge {
         if (project) this.calls.get(calls[0].id).batch.project=project;
         const accepted=confirm(calls,(receipts,resume)=>{
           if (this.closed) return false;
-          const progressTurn = exchange && receipts.some(({result:r})=>
-            r && !r.error && !r.isError && r.ok!==false && !r.cancelled && !r.ignored && r.matches?.length!==0) ? exchange : null;
+          const progressTurn = exchange && receipts.some(({result:r,polling})=>
+            !polling && r && !r.error && !r.isError && r.ok!==false && !r.cancelled && !r.ignored && r.matches?.length!==0) ? exchange : null;
           let continued=false;
           for (const {id,result} of receipts) {
             if (!this.calls.get(id)) continue;

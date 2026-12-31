@@ -9,7 +9,7 @@ const only=(obj,fields)=>object(obj) && Object.keys(obj).every(k=>fields.include
 const word=s=>typeof s==='string' && s.trim().length && s.length<=120;
 const records=r=>(r.groups??[]).flatMap(g=>g.tools??[]);
 const invalid={ok:false,status:'invalid-input',submission:'not-submitted',retryable:true,
-  error:'参数格式有误，未执行。请删去其余字段再试。每次只选一项。检索用 {"query":"关键词"}，读指南用 {"skill":"原名"}，调用用 {"tool":"原名","args":{}}，命令用 {"tool":"exec","args":{"command":"程序名 --help"}}。分页才加 offset。'};
+  error:'参数格式有误，未执行。请删去其余字段再试。每次只选一项。检索用 openclaw_search {"query":"关键词"}，读指南用 openclaw_skill {"skill":"原名"}，执行用 openclaw {"tool":"原名","args":{}}，命令用 {"tool":"exec","args":{"command":"程序名 --help"}}。分页才加 offset。'};
 const unavailable={ok:false,status:'unavailable',error:'本次未取得可用结果，不能当作成功。'};
 // Search and hint presentation do not participate in dispatch.
 function toolIndex(effective,hints) {
@@ -155,7 +155,7 @@ export function createLibrary({client,sessionKey,enter,preview,now=Date.now}) {
       // or execute an action guessed in the same request as the search.
       const {matches}=await search(query,offset);
       return {...invalid,status:'mixed-query',matches,
-        error:'只检索了目录，未执行。下一次删掉 query。读指南只传 {"skill":"原名"}，执行只传 {"tool":"原名","args":{}}。'};
+        error:'只检索了目录，未执行。下一次删掉 query。读指南用 openclaw_skill {"skill":"原名"}，执行用 openclaw {"tool":"原名","args":{}}。'};
     }
     if (typeof skill==='string' && skill.length<=225 && only(input,['skill','offset'])) {
       const [name,...parts]=skill.trim().split('/');
