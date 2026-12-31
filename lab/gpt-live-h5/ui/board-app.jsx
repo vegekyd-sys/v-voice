@@ -26,7 +26,17 @@ const bootstrap = `<style>html{color:#302641;font:16px system-ui;accent-color:#d
       if(!backed){paper();backed=true;}
       const text=document.body.innerText.trim().slice(0,320);
       if(!text&&!document.querySelector('canvas,svg,img,input,progress,button'))error='empty-page';
-      send({type:'app-snapshot',id,text,buttons:buttons().slice(0,12).map(label),error:failure||error});
+      // A wide iframe may still contain a portrait program. Report the
+      // largest visible canvas in CSS pixels, not its backing-store size.
+      let canvas, area=0;
+      for(const node of document.querySelectorAll('canvas')){
+        const rect=node.getBoundingClientRect();
+        if(rect.width*rect.height<=area || rect.right<=0 || rect.bottom<=0 ||
+           rect.left>=innerWidth || rect.top>=innerHeight || getComputedStyle(node).visibility==='hidden')continue;
+        area=rect.width*rect.height;
+        canvas={width:Math.round(rect.width),height:Math.round(rect.height)};
+      }
+      send({type:'app-snapshot',id,text,canvas,buttons:buttons().slice(0,12).map(label),error:failure||error});
     }));
   });
   // A fixed-size illustration can overflow a short phone in landscape.
@@ -95,7 +105,10 @@ function Program({app,visible,onState,interactive,media}) {
       handled.current=app.id;
       const error=typeof data.error==='string' ? data.error.slice(0,140) : '';
       onState({serial:app.serial, failed:Boolean(error && error!=='button-not-found')});
-      const snapshot={shown:shown && !error,error,text:typeof data.text==='string'?data.text.slice(0,320):'',
+      const {width,height}=data.canvas??{};
+      const snapshot={shown:shown && !error,error,
+        ...(shown && !error && Number.isSafeInteger(width) && Number.isSafeInteger(height) && {canvas:{width,height}}),
+        text:typeof data.text==='string'?data.text.slice(0,320):'',
         buttons:Array.isArray(data.buttons)?data.buttons.slice(0,12).map(v=>typeof v==='string'?v.slice(0,60):''):[]};
       if (app.asset && snapshot.shown) media.current.report(app.receipt,snapshot);
       else app.receipt(snapshot);

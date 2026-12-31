@@ -217,12 +217,17 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
           // Reading status or requesting an unknown tool must not disable
           // unrelated actions. Include both in the same no-progress check.
           const unknown=result===unavailable && !adapter.schemas.some(t=>t.function.name===name);
-          if (workspace.openclaw && (unknown || name==='openclaw_agent_control' || workspace.openclaw.some(t=>t.name===name))) {
+          const app=name==='show_app';
+          if (workspace.openclaw && (app || unknown || name==='openclaw_agent_control' || workspace.openclaw.some(t=>t.name===name))) {
             const input=JSON.parse(body || '{}');
+            // The same view and receipt are unchanged even if the spoken
+            // caption differs. Repeated taps can be intentional actions.
+            if (app && input.action==='click') return {id,result};
+            if (app) delete input.note;
             const polling=result?.ok && result.status==='running' && input.tool==='process' && input.args?.action==='poll';
             // A live poll is neither a stalled loop nor a new milestone.
             if (polling) return {id,result,polling};
-            batch.push(observation(unknown || name==='openclaw_agent_control' ? {name,input} : input,result));
+            batch.push(observation(app || unknown || name==='openclaw_agent_control' ? {name,input} : input,result));
           }
           return {id,result};
         });

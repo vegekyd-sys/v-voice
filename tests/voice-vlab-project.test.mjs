@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {sharedProjects} from '../scripts/candidate/vlab-project.mjs';
 import {labGateway} from '../scripts/candidate/vlab-gateway.mjs';
 import {createConversationEntries} from '../lib/conversation-entries.mjs';
-import {voiceWorkspace} from '../lab/realtime-direct-tools/voice-workspace.mjs';
+import {voiceWorkspace,workspaceDisplay} from '../lab/realtime-direct-tools/voice-workspace.mjs';
 import {serveWorkspace} from '../lab/realtime-direct-tools/workspace-worker.mjs';
 
 const sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
@@ -391,4 +391,58 @@ test('native X has one executor and reopens a workspace page with an immutable a
   await other.ready;
   assert.equal((await other.app.execute({action:'open',title:'Preview'})).asset,receipt.asset);
   other.close();
+});
+
+test('a native file revision opens its exact path and only the rendered canvas confirms its layout',async t=>{
+  const {projects,dir}=await fixture(t);
+  const events=[],frames=[];
+  const screen=workspaceDisplay(f=>{
+    frames.push(f);
+    const width=frames.length===1 ? 180 : 640;
+    screen.receive({id:f.id,shown:true,canvas:{width,height:360,extra:'private'}});
+  });
+  const w=voiceWorkspace(undefined,'/workspace',screen,projects.openProject('rotate'),
+    Object.assign(async()=>({ok:true}),{native:true}),undefined,e=>events.push(e));
+  t.after(()=>w.close());
+  await w.ready;
+  await writeFile(join(dir,'first.html'),'<canvas width="360" height="640"></canvas>');
+  const open=path=>w.app.execute({action:'open',path,html:'',title:'same'});
+  const first=await open('./'+project+'/widgets/first.html');
+  assert.deepEqual(first.canvas,{width:180,height:360,orientation:'portrait'});
+  const wide='<canvas width="640" height="360"></canvas>';
+  await writeFile(join(dir,'wide.html'),wide);
+  const missing=await w.app.execute({action:'open',title:'wrong'});
+  assert.equal(missing.shown,false);
+  assert(missing.recent.includes(project+'/widgets/wide.html'));
+  const next=await open('/workspace/'+project+'/widgets/wide.html');
+  assert.equal(frames.length,2);
+  assert.equal(frames[1].html,wide);
+  assert.deepEqual(next.canvas,{width:640,height:360,orientation:'landscape'});
+  assert.equal(next.path,project+'/widgets/wide.html');
+  assert.equal((await w.app.execute({action:'inspect'})).path,next.path);
+  assert.match(w.context(),/wide\.html/);
+  assert.equal((await open('../widgets/wide.html')).shown,false);
+  assert.equal((await open('/workspace/projects/not-this-call/widgets/wide.html')).shown,false);
+  assert.equal(frames.length,3);
+  assert.doesNotMatch(JSON.stringify(events),/private|\.html|<canvas/);
+  assert.equal((await readdir(dir)).length,2);
+});
+
+test('a late display receipt cannot replace the last confirmed program path',async t=>{
+  const {projects,dir}=await fixture(t);
+  const sent=Promise.withResolvers(),late=Promise.withResolvers();
+  const w=voiceWorkspace(undefined,'/workspace',{request:frame=>{
+    if(frame.title==='first'){sent.resolve();return late.promise;}
+    return {shown:true};
+  },close(){}},projects.openProject('overlap'),Object.assign(async()=>({}),{native:true}));
+  t.after(()=>w.close());
+  await w.ready;
+  for (const name of ['first','second']) await writeFile(join(dir,name+'.html'),'<p>'+name+'</p>');
+  const open=path=>w.app.execute({action:'open',path});
+  const first=open('widgets/first.html');
+  await sent.promise;
+  assert.equal((await open('widgets/second.html')).shown,true);
+  late.resolve({shown:true});
+  assert.equal((await first).shown,false);
+  assert.equal((await w.app.execute({action:'inspect'})).path,project+'/widgets/second.html');
 });

@@ -348,6 +348,13 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
     if(event.type==='call.live-frame'&&['create','delegate','lesson'].includes(event.use)&&Number.isFinite(event.ageMs))return enqueue({...owner,type:event.type,use:event.use,ageMs:Math.max(0,Math.round(event.ageMs)),still:event.still===true,sharp:event.sharp===true,...(Number.isInteger(event.bytes)?{bytes:event.bytes}:{})});
     // VLab catalog diagnostics never contain search text, guide text,
     // gateway arguments, caller-selected paths or raw results.
+    if(event.type==='tool.app' && ['open','inspect','click','close'].includes(event.action)){
+      const {width,height}=event.canvas??{};
+      return enqueue({...owner,type:event.type,action:event.action,shown:event.shown===true,
+        ...(event.action==='open' && ['inline','file','title'].includes(event.mode) && {mode:event.mode}),
+        ...(['shown','timeout','failed','closed'].includes(event.outcome) && {outcome:event.outcome}),
+        ...(event.shown===true && [width,height].every(v=>Number.isSafeInteger(v)&&v>0) && {width,height})});
+    }
     if(event.type==='tool.library' && ['search','guide','invoke'].includes(event.operation) && typeof event.callId==='string'){
       return enqueue({...owner,type:event.type,callId:event.callId.slice(0,160),operation:event.operation,ok:event.ok===true,
         ...(Number.isFinite(event.ms)&&{ms:Math.max(0,Math.round(event.ms))}),

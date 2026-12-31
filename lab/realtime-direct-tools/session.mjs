@@ -2282,7 +2282,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           s.client.send(JSON.stringify({...event,voiceSessionId:s.id}));
         });
         voiceOptions.workspace=voiceWorkspace(ultra.workspaceSocket,'/workspace',s.appDisplay,s.gateway.openProject?.(s.id),
-          s.gateway.openLibrary?.(s.sessionKey,info=>audit({type:'tool.library',voiceSessionId:s.id,...info}),projectHandlers),projectActivity);
+          s.gateway.openLibrary?.(s.sessionKey,info=>audit({type:'tool.library',voiceSessionId:s.id,...info}),projectHandlers),projectActivity,
+          info=>audit({type:'tool.app',voiceSessionId:s.id,...info}));
         s.focusDocument=voiceOptions.workspace.focusDocument;
       }
       if(!apiKeys.seedrealtime||!s.frameUse)return new UltraVoiceBridge(owned,voiceOptions);

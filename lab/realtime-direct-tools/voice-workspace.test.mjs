@@ -955,3 +955,18 @@ test('a malformed terminal after a verified operation never asks the caller to r
   assert.equal(seen.filter(x=>x.tool).length,1);
   assert.match(h.spoken[0],/核对过了/);
 });
+
+test('unchanged app receipts participate in the same cycle detector, while a changed canvas can continue',async t=>{
+  const box=await sandbox(t);
+  box.library=async()=>({ok:true});
+  const screen=workspaceDisplay(f=>screen.receive({id:f.id,shown:true,canvas:{width:++calls===1?180:640,height:360}}));
+  let calls=0;
+  const steps=[1,2,3,4].map(i=>tool('inspect'+i,'show_app',{action:'inspect',note:String(i)}));
+  const h=await phone(t,box,[...steps,reply('画面现在是横屏。')],true,screen);
+  h.say('看看现在的画面。');
+  await wait(()=>h.spoken.length && !h.workspace.busy);
+  assert.equal(calls,4);
+  assert.ok(h.requests[3].tools.some(t=>t.function.name==='show_app'));
+  assert.deepEqual(h.requests[4].tools,[]);
+  assert.match(h.requests[4].messages.find(m=>m.tool_call_id==='inspect4').content,/landscape/);
+});

@@ -73,10 +73,13 @@ export function workspaceDisplay(send, timeoutMs = 4500) {
         catch { finish({shown:false, error:'disconnected'}); }
       });
     },
-    receive({id, shown, text, buttons, error,media}) {
+    receive({id, shown, text, buttons, error,media,canvas}) {
       if (!pending.has(id)) return;
       const clip = str => typeof str === 'string' ? str.slice(0, 320) : '';
+      const {width,height}=canvas??{};
       pending.get(id)({shown:shown === true && !error, text:clip(text),
+        ...(shown===true && !error && [width,height].every(v=>Number.isSafeInteger(v)&&v>0) &&
+          {canvas:{width,height,orientation:width===height?'square':width>height?'landscape':'portrait'}}),
         ...(['playing','ready','paused','failed','loading'].includes(media) && {media}),
         buttons:Array.isArray(buttons) ? buttons.slice(0, 12).map(b => clip(b).slice(0, 60)) : [],
         ...(error ? {error:clip(error)} : {})});
@@ -150,13 +153,18 @@ export function workspaceActivity(send) {
   };
 }
 
-export function voiceWorkspace(socketPath, root = '/workspace', screen, project, library, activity) {
+export function voiceWorkspace(socketPath, root = '/workspace', screen, project, library, activity, auditApp) {
   const native=library?.native;
   const prefix=native ? project.project+'/' : '';
-  const relative=path=>prefix && path?.startsWith(prefix) ? path.slice(prefix.length) : path;
+  const relative=path=>{
+    if (!prefix || typeof path!=='string') return path;
+    const local=path.replace(/^([.]\/)+/u,'');
+    if (local.startsWith(root+'/'+prefix)) return local.slice(root.length+1+prefix.length);
+    return local.startsWith(prefix) ? local.slice(prefix.length) : local;
+  };
   const lifetime = new AbortController();
   const active = new Map();
-  let titleHint, currentFile;
+  let titleHint, currentFile, view=0;
   // Pair the SDK call with its sandbox cancellation, even with overlapping
   // turns. Only stop_command speaks the acknowledgement. A program printing
   // "cancelled" or returning exit code 130 cannot suppress its own receipt.
@@ -223,27 +231,50 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
     return {stopped:target, exitCode:result.exitCode};
   });
   const app = screen && toolDefinition({name:'show_app',
-    description:'用于可执行的小程序。打开保留的互动讲解直接用 open + title（名称）或 path。新建或改版用一次 open，依次填短标题 title、引导 note、完整 html（内联 CSS/JS，自带底色，适配手机，不联网），自动占位并存版。inspect 读现状。仅按要求 click（button 为确切按钮文字）或 close。回执是页面数据。',
+    description:'把程序放上屏幕。文件改好后用 open + path 打开刚写的 .html，别重写或按旧标题找。已有讲解也可 open + title。直接生成时用 open，依次填短标题 title、引导 note、完整 html（内联 CSS/JS，自带底色，适配手机，不联网），自动占位并存版。shown=true 才算上屏，canvas 是实际显示尺寸。inspect 查现状。按要求 click（button 为按钮原文）或 close。',
     inputSchema:{type:'object',properties:{action:{type:'string',enum:['open','inspect','click','close']},title:{type:'string'},note:{type:'string'},html:{type:'string'},path:{type:'string'},button:{type:'string'},
       ...(project?.present && {asset:{type:'string',description:'项目 work/ 下的媒体文件路径或回执里的文件 id。open 时绑定到当前页或按标题打开的原作，自动存版，无须重写 html。'}})},required:['action'],additionalProperties:false},
   }).server(show);
-  async function show({action,path,title,note,html,button,asset}) {
+  async function show(input) {
+    const result=await present(input);
+    auditApp?.({action:input.action,shown:result.shown===true,canvas:result.canvas,
+      mode:input.html?.trim()?'inline':input.path?'file':'title',
+      outcome:result.shown?'shown':result.error==='no-screen-receipt'?'timeout':result.error?'failed':'closed'});
+    return result;
+  }
+  async function present({action,path,title,note,html,button,asset}) {
     if (lifetime.signal.aborted) return {shown:false,error:'closed'};
     path=relative(path);
-    asset=relative(asset);
-    if (action === 'close') { currentFile = null; project?.focus(null); }
-    if (action === 'inspect' || action === 'close') return screen.request({action});
+    asset=relative(asset)||undefined;
+    if (native && path && !html?.trim()) html=undefined;
+    if (action === 'close') {
+      view++;
+      currentFile=null;
+      project?.focus(null);
+      return screen.request({action});
+    }
+    if (action === 'inspect') {
+      const file=currentFile, before=view;
+      const result=await screen.request({action});
+      if (!native || !file || view!==before || file!==currentFile || !result.shown) return result;
+      return {...result,path:prefix+file.slice(root.length+1)};
+    }
     if (action === 'click' && button?.trim()) return screen.request({action,button:button.trim().slice(0,60)});
     if (asset && (!project?.present || action!=='open')) return {shown:false,error:'当前页面无法使用此文件'};
     if (asset && !path && !title && html==null && currentFile) path=currentFile.slice(root.length+1);
     if (action === 'open' && html == null && !path && title?.trim()) {
       const key = titleKey(title);
-      const match = key && (await widgets().catch(()=>[])).find(f=>titleKey(f.title)===key);
+      const choices=await widgets().catch(()=>[]);
+      const match = key && choices.find(f=>titleKey(f.title)===key);
+      if (!match && native) return {shown:false,error:'没有同名讲解。用 open + path 打开刚写的文件。',
+        recent:choices.slice(0,6).map(f=>prefix+'widgets/'+f.name)};
       if (!match) return {shown:false,error:'没有同名讲解。可用 list_files 查看 widgets/。'};
       path = 'widgets/' + match.name;
       title = match.title;
     }
     if (action !== 'open' || (html == null && !version.test(path ?? ''))) return {shown:false,error:'请提供已有讲解名、html 或工作区 .html 路径'};
+    // An older file load or screen receipt must not replace a newer view.
+    const opening=++view;
     // A model can reopen a saved file by path alone. Keep its human label.
     const previous = html == null && path ? titleOf(path) : '';
     const label = (title?.trim() || previous || '互动演示').slice(0,40);
@@ -283,9 +314,14 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
           } catch { saved = false; }
         }
       }
-    } catch { return {shown:false,error:'工作区文件不可读，检查路径'}; }
+    } catch { return {shown:false,error:native ?
+      '文件未打开。path 用 '+prefix+'widgets/文件名.html 或 '+prefix+'work/文件名.html，不填 html。' :
+      '工作区文件不可读，检查路径'}; }
+    const superseded=()=>({shown:false,saved,error:'画面已切换，旧操作没有上屏确认。请 inspect 查看当前版本。',...(saved && {path:prefix+path})});
+    if (view!==opening) return superseded();
     const receipt = await screen.request({action, html:page?.html??html, ...(page?.asset && {asset:page.asset}),
       title:label, note:note?.trim().slice(0,72), saved});
+    if (view!==opening) return superseded();
     currentFile = receipt.shown && saved ? resolve(root,path) : null;
     if (receipt.shown) project?.focus(currentFile?.slice(root.length+1),html);
     return {...receipt, saved, ...(saved && {path:prefix+path}),...(page?.asset && {asset:page.asset.id})};
@@ -337,7 +373,7 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
   ];
   return {
     signal:lifetime.signal, ready:Promise.all([skills,titles]), cancel:native?undefined:cancel, adapt, app, openclaw, activity, preparing:screen?.preparing,
-    focusDocument:project && screen ? ()=>{ currentFile=null; project.focus(null); } : undefined,
+    focusDocument:project && screen ? ()=>{ view++; currentFile=null; project.focus(null); } : undefined,
     readingCurrent(calls) {
       return currentFile && calls.some(c=>{
         if (!['read_file','openclaw'].includes(c.function.name)) return false;
@@ -347,7 +383,8 @@ export function voiceWorkspace(socketPath, root = '/workspace', screen, project,
       });
     },
     plugin: native ? undefined : () => workspaceTools({root, backend, web:false, editStyle:'edit'}),
-    context: () => [native && '从 OpenClaw 工作区根目录起算，已保存的讲解在 '+prefix+'widgets/，普通文件在 '+prefix+'work/。',known.length && '已有技能目录（按需读取）: '+known.join(', '),
+    context: () => [native && currentFile && '上次确认上屏的程序（路径数据）'+JSON.stringify(prefix+currentFile.slice(root.length+1)),
+      native && '从 OpenClaw 工作区根目录起算，已保存的讲解在 '+prefix+'widgets/，普通文件在 '+prefix+'work/。',known.length && '已有技能目录（按需读取）: '+known.join(', '),
       active.size && '工作区正在执行的命令编号: '+[...active.keys()].join(', ')].filter(Boolean).join('\n'),
     close() { lifetime.abort(); project?.close(); screen?.close(); },
   };

@@ -774,3 +774,13 @@ test('acoustic offers expose aggregate timing only on Ultra',async t=>{
  assert.equal(rows.at(-1).ms,570);
  assert(!JSON.stringify(rows).includes('SECRET'));
 });
+
+test('program receipts retain dimensions without code, filename, button labels or page text',async t=>{
+ const f=await fixture(t);f.created();
+ for (const shown of [true,false]) assert(f.log.audit({type:'tool.app',voiceSessionId:'v1',action:'open',mode:'file',
+   shown,canvas:{width:640,height:360,html:'SECRET'},path:'SECRET',text:'SECRET',error:'SECRET',buttons:['SECRET']}));
+ await f.log.close();
+ const rows=(await f.rows()).filter(r=>r.type==='tool.app');
+ assert.deepEqual(rows.map(r=>[r.shown,r.width,r.height]),[[true,640,360],[false,undefined,undefined]]);
+ assert.doesNotMatch(JSON.stringify(rows),/SECRET/);
+});
