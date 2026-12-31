@@ -1,0 +1,22 @@
+{
+  "version": "glimmer-hands-1231",
+  "date": "2026-12-31",
+  "title": "微光的掌指比例与关节动作",
+  "status": "candidate-validation",
+  "items": [
+    "按每一节指骨重新调整掌指比例，修正小指侧折、指间挤压和指甲边缘。",
+    "手放在桌面时由掌根和指腹承托。抬手、收回和倾听时，手指跟随手掌自然弯曲。",
+    "保留原有的脸、口型、衣橱和对话手势判断。未通话时轻触桌上的手可以预览动作。"
+  ],
+  "base": "1efd9ad7a58fabeef0924ada3e9d4af291aa8dd0",
+  "surface": "personal-web",
+  "provider": "ultra",
+  "productionDeployment": false,
+  "gatewayRestart": false,
+  "portrait": {
+    "sourceCommit": "ee5c1d63a6cac016f02fea484e2210c2fd524ea7",
+    "manifestSha256": "f882d07b41fe0e9595932fde3499d0d6e4eecb53a7802f5ff7fb77eacded6ea9",
+    "assetCount": 19
+  },
+  "validation": "docs/candidates/glimmer-hands-1231.md"
+}
