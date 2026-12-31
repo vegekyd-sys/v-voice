@@ -92,6 +92,21 @@ async function fixture(t, {processor = null} = {}) {
   }
   return {client, enter, wallet, app, token, advance: ms => (time += ms)};
 }
+test('an old customer tab cannot change or log out the account opened in a new tab', async t => {
+  const {enter, app} = await fixture(t);
+  const customer = await enter('ours');
+  const {viewId} = await customer.api('status');
+  const view = {'x-voice-view': viewId};
+  assert.equal((await customer.api('overview', {}, view)).account.tenant, 'ours');
+  await customer.api('ticket', {ticket: app.auth.grant('ticket', '@local', 'elsewhere').value});
+  assert.equal(
+    (await customer.submit('order', {method: 'application', credits: 137, request: randomUUID()}, view)).code,
+    401
+  );
+  assert.equal((await customer.submit('logout', {}, view)).code, 401);
+  assert.equal((await customer.api('overview')).account.tenant, 'elsewhere');
+  assert.equal((await customer.api('orders')).rows.length, 0);
+});
 test('portal login isolates the two roles, checks the origin and burns a matching grant only once', async t => {
   const {client, app, advance} = await fixture(t);
   const staff = client(true),

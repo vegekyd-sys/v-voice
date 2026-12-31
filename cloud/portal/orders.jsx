@@ -303,7 +303,7 @@ export function Orders({data, version, sync, notify, payment}) {
       {loading && <div className="empty">正在读取订单…</div>}
       {orders && (
         <>
-          <div className="scroll">
+          <div className="scroll orderList compactRows">
             <table>
               <thead>
                 <tr>
@@ -318,7 +318,7 @@ export function Orders({data, version, sync, notify, payment}) {
               </thead>
               <tbody>
                 {orders.rows.map(o => (
-                  <tr key={o.id}>
+                  <tr key={o.id} className={o.cents ? 'priced' : ''}>
                     <td>{o.created}</td>
                     <td>{staff ? nameOf(data, o.tenant) : userLabel(o.actor)}</td>
                     <td>{methods[o.method]}</td>

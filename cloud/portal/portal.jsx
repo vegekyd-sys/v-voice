@@ -259,6 +259,11 @@ function App() {
       set(old => ({...old, who: null}));
       fail('请重新登录');
     };
+    // A link pasted into an already open console changes only the fragment.
+    const resume = () => {
+      if (/^#(?:ticket=|activate=|feishu$)/.test(location.hash)) location.reload();
+    };
+    window.addEventListener('hashchange', resume);
     window.addEventListener('logout', reset);
     (async () => {
       try {
@@ -271,7 +276,10 @@ function App() {
         fail(e.message);
       }
     })();
-    return () => window.removeEventListener('logout', reset);
+    return () => {
+      window.removeEventListener('logout', reset);
+      window.removeEventListener('hashchange', resume);
+    };
   }, []);
   useEffect(() => {
     if (!status?.who) return;

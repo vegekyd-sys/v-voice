@@ -7,6 +7,7 @@ import {copyFile,cp,mkdir,mkdtemp,readFile,rm,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {resolve,join} from 'node:path';
 import assert from 'node:assert/strict';
+import {verifyPortal} from './verify-portal.mjs';
 
 const root=resolve(import.meta.dirname,'..');
 const digest=b=>createHash('sha256').update(b).digest('hex');
@@ -41,6 +42,7 @@ assert.doesNotMatch(js,/VOICE_STRIPE_KEY|VOICE_STRIPE_WEBHOOK|VOICE_CLOUD_TOKEN|
 assert.ok(service.files.some(f=>f.path==='portal/wave.webp'));
 const temp=await mkdtemp(join(tmpdir(),'voice-web-'));
 try{
+  await verifyPortal(engine,temp);
   const copy=join(temp,'phone');
   await cp(site,copy,{recursive:true});
   await symlink(join(root,'node_modules'),join(copy,'node_modules'),'dir');

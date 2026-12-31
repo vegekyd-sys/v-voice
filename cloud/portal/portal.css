@@ -368,12 +368,13 @@ dialog .facts>div{padding:9px 0}
   .summaryLine span:last-child{padding:0;flex-basis:100%}
   .summaryLine span:last-child:before{display:none}
   .summaryLine strong{font-size:1.3em}
-  .bills :is(table,tbody,.record,.more,.more td){display:block}
+  .bills :is(table,tbody,.more,.more td){display:block}
   .bills thead{display:none}
   .bills .record{display:grid;grid-template-columns:minmax(0,1fr) auto 22px;gap:5px 10px;padding:14px;align-items:center;border-top:1px solid var(--rule)}
   .bills .record:first-child{border-top:none}
   .bills .record.selected{background:var(--tint)}
-  .bills .record td,.staff .bills .record td{font-size:12px;border:none;line-height:1.5;padding:0;white-space:normal;overflow-wrap:anywhere}
+  .bills .record:is(:hover,.selected) td{background:transparent}
+  .bills .record td,.staff .bills .record td{display:block;font-size:12px;border:none;line-height:1.5;padding:0;white-space:normal;overflow-wrap:anywhere}
   .bills .record td:first-child{grid-area:2/1;color:var(--muted)}
   .bills .record td:first-child:after{content:' UTC'}
   .bills .record td:nth-child(2){grid-area:1/1;font-size:15px;font-weight:600}
@@ -385,6 +386,37 @@ dialog .facts>div{padding:9px 0}
   .staff .bills .record td:nth-child(4){grid-area:4/1/5/4;color:var(--muted)}
   .staff .bills .record td:nth-child(4):before{content:'成本　'}
   .bills .more td{padding:10px}
+  .compactRows :is(table,tbody){display:block}
+  .compactRows thead,.orderList tr:not(.priced) td:nth-child(4){display:none}
+  .compactRows tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:center;padding:14px;border-top:1px solid var(--rule)}
+  .compactRows tbody tr:first-child{border-top:0}
+  .compactRows tr td,.staff .compactRows tr td{padding:0;white-space:normal;overflow-wrap:anywhere;border:none;color:var(--muted);font-size:13px}
+  .compactRows tr td:nth-child(2),.userList tr td:first-child{font-weight:600;font-size:15px;color:var(--ink)}
+  .compactRows tr td:first-child{grid-area:3/1;font-size:12px}
+  .compactRows:not(.userList) tr td:first-child:after,.userList tr td:nth-child(3):after{content:' UTC'}
+  .compactRows tr td:last-child{grid-area:3/2;text-align:right}
+  .compactRows tr td:last-child button{font-size:14px;padding:3px 0;min-height:28px}
+  .orderList tr td:nth-child(3){grid-area:2/1}
+  .orderList tr td:nth-child(4){grid-area:3/1}
+  .orderList tr td:nth-child(5){grid-area:1/2;text-align:right;color:var(--ink);font-weight:600;font-size:15px}
+  .orderList tr td:nth-child(5):after{content:' 积分'}
+  .orderList tr td:nth-child(6){grid-area:2/2;text-align:right}
+  .orderList tr.priced td:first-child{grid-row:4}
+  .orderList tr.priced td:last-child{grid-row:3/5}
+  .reviewList tr td:nth-child(3){grid-area:1/2;text-align:right}
+  .reviewList tr td:nth-child(4){grid-area:2/1}
+  .reviewList tr td:nth-child(4):before{content:'原扣 '}
+  .reviewList tr td:nth-child(5){grid-area:2/2;text-align:right}
+  .reviewList tr td:nth-child(5):before{content:'预留 '}
+  .reviewList tr td:nth-child(6){grid-area:3/1}
+  .reviewList tr td:nth-child(6):before{content:'缺少回执 '}
+  .reviewList tr td:first-child{grid-area:4/1}
+  .reviewList tr td:last-child{grid-row:3/5}
+  .userList tr td:first-child{grid-area:1/1;font-size:15px}
+  .userList tr td:nth-child(2){grid-area:1/2;font-size:13px;text-align:right;color:var(--muted)}
+  .userList tr td:nth-child(3){font-size:12px}
+  .userList tr td:last-child{grid-area:2/2}
+  .userList tr td .inline{gap:12px}
   .breakdown{padding:14px}
   .metrics{display:grid;gap:8px}
   .metric,.metric:first-child,.metric+.metric{padding-left:0;border:0;gap:10px;font-size:13px}

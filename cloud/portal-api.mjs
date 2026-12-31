@@ -1,5 +1,5 @@
 import {readFileSync} from 'node:fs';
-import {createHmac, timingSafeEqual} from 'node:crypto';
+import {createHash, createHmac, timingSafeEqual} from 'node:crypto';
 import {models, prices, markup} from './catalog.mjs';
 import {json} from './http.mjs';
 import {identities} from './identity.mjs';
@@ -309,7 +309,17 @@ export function portal({
       // Only a trusted reverse proxy can reach the loopback listener. It
       // overwrites the visitor address and forwards no browser Authorization.
       const ip = String(req.headers['x-real-ip'] || req.socket.remoteAddress).slice(0, 64);
-      if (route === 'status') return result({who, feishu: config.feishu, mode: shop.mode});
+      // Cookies are shared by tabs. A form opened before a different account
+      // signed in must never debit, credit or log out the newly active account.
+      // This tag only detects stale views. The cookie remains the sole authority.
+      const viewId = who
+        ? createHash('sha256')
+            .update('view:' + value)
+            .digest('base64url')
+        : null;
+      if (route === 'status') return result({who, viewId, feishu: config.feishu, mode: shop.mode});
+      if (req.headers['x-voice-view'] && req.headers['x-voice-view'] !== viewId)
+        return json(res, 401, {error: '登录状态已改变，请刷新后核对当前账号'});
       if (route === 'logout') {
         auth.logout(value);
         writeCookie(key, '', 0);

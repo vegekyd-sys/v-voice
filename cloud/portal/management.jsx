@@ -60,7 +60,7 @@ function Users({account, version, done}) {
       </div>
       <Warning>{error}</Warning>
       {data && (
-        <div className="scroll">
+        <div className="scroll userList compactRows">
           <table>
             <thead>
               <tr>
@@ -419,7 +419,7 @@ export function Reviews({data, version, sync, notify}) {
       <Warning>{error}</Warning>
       {rows && (
         <>
-          <div className="scroll">
+          <div className="scroll reviewList compactRows">
             <table>
               <thead>
                 <tr>

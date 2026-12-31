@@ -15,6 +15,14 @@ const start=performance.now();
 const ws=dial(true);
 await once(ws,'open');
 const setupMs=Math.round(performance.now()-start);
+// A trial edge can accept local TLS while upstream TLS is still warming.
+// Compare the first full round trip from construction, then 150 frames
+// from the same ready state on each path. Never discard setup latency.
+const first=sample(0xffffffff);
+const echoed=once(ws,'message',{signal:AbortSignal.timeout(9000)});
+ws.send(first);
+if(!readAudio((await echoed)[0])[0].equals(first))throw Error('First packet mismatch');
+const firstRoundTripMs=Math.round((performance.now()-start)*1000)/1000;
 const sent=[],remote=[],local=[];
 const done=new Promise((resolve,reject)=>{
   ws.on('message',data=>{
@@ -38,5 +46,5 @@ try {
       await delay(20);
     }
   })()]);
-  console.log(JSON.stringify({setupMs,localCodecMs:summary(local),remoteRoundTripMs:summary(remote)}));
+  console.log(JSON.stringify({setupMs,firstRoundTripMs,localCodecMs:summary(local),remoteRoundTripMs:summary(remote)}));
 } finally {clearTimeout(timeout);ws.close();}

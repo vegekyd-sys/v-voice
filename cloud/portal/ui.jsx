@@ -12,6 +12,7 @@ export const modelName = (data, id) =>
   ({ultra: 'Ultra', credit: '积分充值', adjustment: '积分调整', review: '账单核对', reversal: '退款与争议'})[id] ??
   data.models[id] ??
   id;
+let viewId = null;
 export async function api(route, body = {}, signal) {
   let res;
   try {
@@ -20,15 +21,24 @@ export async function api(route, body = {}, signal) {
       credentials: 'same-origin',
       redirect: 'error',
       signal,
-      headers: {'X-Voice-Client': 'portal', 'Content-Type': 'application/json'},
+      headers: {
+        'X-Voice-Client': 'portal',
+        'Content-Type': 'application/json',
+        ...(viewId && route !== 'status' ? {'X-Voice-View': viewId} : {}),
+      },
       body: JSON.stringify(body),
     });
   } catch {
     throw Error('连接失败，请检查网络后刷新核对');
   }
   const data = await res.json().catch(() => null);
-  if (res.status === 401) window.dispatchEvent(new Event('logout'));
+  if (res.status === 401) {
+    viewId = null;
+    window.dispatchEvent(new Event('logout'));
+  }
   if (!res.ok || !data) throw Error(data?.error || '操作未完成，请刷新核对');
+  if (route === 'status') viewId = data.viewId;
+  if (route === 'logout') viewId = null;
   return data;
 }
 const shapes = {
