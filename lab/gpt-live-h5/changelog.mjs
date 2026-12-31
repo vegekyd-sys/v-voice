@@ -260,6 +260,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-minutes-chat.20261231.1',date:'2026-12-31',
+    title:'飞书里的电话纪要更紧凑了',status:'released',
+    items:[
+      '挂断后，蓝色电话图标标出纪要。每个话题的标题和正文排在一起，在聊天里就能快速看完要点。',
+      '点卡片底部「查看完整对话」这一行，随时回看原文。',
+    ],
+  },
+  {
     version:'voice-ultra-duplex.20261230.3',date:'2026-12-30',
     title:'Ultra 网页电话更容易插话了',status:'released',
     items:[

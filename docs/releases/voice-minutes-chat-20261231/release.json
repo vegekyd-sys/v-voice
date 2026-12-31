@@ -1,0 +1,13 @@
+{
+  "version": "voice-minutes-chat.20261231.1",
+  "date": "2026-12-31",
+  "title": "飞书里的电话纪要更紧凑了",
+  "status": "pending",
+  "previousRunningCommit": "033f64b3634e664d5b3a253e07bbb2ec547b18c1",
+  "gatewayRestartRequired": false,
+  "scope": [
+    "web",
+    "devices"
+  ],
+  "nativeInstall": false
+}
