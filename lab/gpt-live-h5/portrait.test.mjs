@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,rm,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
@@ -8,10 +8,14 @@ import {request} from 'node:http';
 import {gunzipSync,gzipSync} from 'node:zlib';
 import {portraitChannel,portraitView} from './portrait-channel.mjs';
 import {createCallView} from './call-view.mjs';
-import {GLIMMER_ATELIER_CANDIDATE_UPDATE,VOICE_UPDATES} from './changelog.mjs';
+import {VOICE_UPDATES} from './changelog.mjs';
 
-test('Atelier is listed as a private candidate only',()=>{
-  const item=GLIMMER_ATELIER_CANDIDATE_UPDATE;
+test('Atelier is listed as a private candidate only',async()=>{
+  const registry=new URL('../../docs/releases/glimmer-atelier-1231/candidate.json',import.meta.url);
+  const item=JSON.parse(await readFile(registry,'utf8'));
+  assert.equal(item.productionDeployment,false);
+  assert.equal(item.gatewayRestart,false);
+  assert.equal(item.portrait.assetCount,18);
   assert.equal(item.version,'glimmer-atelier-1231');
   assert.equal(item.status,'candidate-validation');
   assert.equal(VOICE_UPDATES.some(update=>update.version===item.version),false);
