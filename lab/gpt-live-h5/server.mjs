@@ -132,7 +132,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   if (basePath && !/^\/[a-zA-Z0-9_-]+$/u.test(basePath)) throw new Error("Invalid voice base path");
   const hosted = Boolean(publicOrigin || accessToken);
   const glimmer = (binding) => Boolean(portrait && ownerPortrait(binding) &&
-    (hosted ? candidateRelease?.version === 'glimmer-cadence-1231' : preview));
+    (hosted ? candidateRelease?.version === 'glimmer-contour-1231' : preview));
   const bundles = new Map();
   const encodePhoneAsset = phoneAssets();
   function browserBundle(name = 'app-bundle.mjs') {
