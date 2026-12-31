@@ -37,6 +37,21 @@ async function fixture(t, options = {}) {
   return { bridge, calls, request, visitor };
 }
 
+test('a fresh phone link prepares libopus before fragment login without exposing a status',async t=>{
+  const f=await fixture(t,{directVoice:{dispose(){}}});
+  const page=await f.request('/voice/?entry=tianyi');
+  const html=await page.text();
+  assert.equal(page.status,200);
+  assert.equal(page.headers.get('cache-control'),'no-store');
+  assert.equal(page.headers.get('content-encoding'),null);
+  assert.doesNotMatch(html,/id="voiceEntryStatus"/);
+  assert.equal(html.includes(token),false);
+  assert.match(html,/<link rel="modulepreload"[^>]+data-phone-opus>/);
+  assert.doesNotMatch(html,/<link[^>]+decoder\.wasm/);
+  assert.equal((await f.request('/voice/api/status?entry=tianyi')).status,401);
+  assert.deepEqual(f.calls,[]);
+});
+
 test("the current page is personal; it keeps link access and cannot open a public session", async t => {
   const f = await fixture(t);
   const page = await f.request("/voice/");
@@ -595,4 +610,20 @@ test('Google bases are scoped to the active call and its server-created maps on 
   assert.deepEqual(await (await ask(cookie, map.mapRef + ':1', {inline: true})).json(), {type: 'image/png', data: 'AQID'});
   assert.deepEqual(served, [{focus: -1, lat: 35.6}, {focus: 0, lat: 35.6}]);
   assert.deepEqual(searched, [], 'no photo search, storage or arbitrary image proxy');
+});
+
+test('an authenticated call can fetch each of 24 album photos but not another call’s', async t => {
+  const {createBoardDirector} = await import('./board-director.mjs');
+  const board = createBoardDirector({complete:async function*(){}});
+  const boardPhotos = {find:async query=>({bytes:Buffer.from(query),type:'image/jpeg'})};
+  const f = await fixture(t,{board,boardPhotos});
+  const cookie = await f.visitor(), other = await f.visitor();
+  const {voiceSessionId} = await (await f.request('/voice/api/session?entry=tianyi',cookie,{})).json();
+  const items = Array.from({length:24},(_,i)=>({name:'花'+i,query:'花'+i}));
+  board.gallery(voiceSessionId,'花',items);
+  const ask = (who,query) => f.request('/voice/api/board-image?entry=tianyi',who,{voiceSessionId,query});
+  assert.deepEqual(board.canvas(voiceSessionId).zones.map(page=>page.blocks[0].items.length),[6,6,6,6]);
+  for (const {query} of items) assert.equal(await (await ask(cookie,query)).text(),query);
+  assert.equal((await ask(other,'花1')).status,409);
+  assert.equal((await ask(cookie,'花99')).status,404);
 });

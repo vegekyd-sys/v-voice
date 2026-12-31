@@ -1,3 +1,24 @@
+// The login bootstrap and the call engine are separate bundles. WebKit can
+// fetch a resource hinted by rel=preload again at dial time. Share the actual
+// request within this document, including when it is still in flight. Only
+// immutable code bytes cross this boundary. No WASM instantiation on login.
+const binary=Symbol.for('v-voice.opus-bytes.0.1.1');
+export function opusBytes(doc,request,early=false) {
+  if (!doc[binary]) {
+    const pending=Promise.resolve().then(async()=>{
+      const url=new URL('./assets/opus-0.1.1/decoder.wasm',doc.baseURI);
+      const response=await request(url,early?{priority:'low'}:undefined);
+      if (!response.ok) throw Error('Opus decoder unavailable');
+      return response.arrayBuffer();
+    }).catch(()=>{
+      if (doc[binary]===pending) delete doc[binary];
+      return null;
+    });
+    doc[binary]=pending;
+  }
+  return doc[binary];
+}
+
 // Warm the versioned libopus decoder while Home is visible. Until a decoder
 // is actually available the call uses the ordinary PCM transport.
 let loading;
@@ -5,15 +26,21 @@ export function warmTvOpus() {
   // Every call page encodes its microphone with it now; a page without a document keeps PCM.
   if (typeof document === 'undefined') return Promise.resolve(null);
   if (!loading) {
-    const base = new URL('./assets/opus-0.1.1/', document.baseURI);
+    const doc=document;
+    const base = new URL('./assets/opus-0.1.1/', doc.baseURI);
+    const bytes=opusBytes(doc,fetch);
     loading = Promise.all([
       import(new URL('decoder.mjs', base).href),
-      fetch(new URL('decoder.wasm', base)).then(response => {
-        if (!response.ok) throw Error('Opus decoder unavailable');
-        return response.arrayBuffer();
-      }),
-    ]).then(([{default: instantiate}, wasmBinary]) => instantiate({wasmBinary}))
-      .catch(() => { loading = null; return null; });
+      bytes,
+    ]).then(([{default: instantiate}, wasmBinary]) => {
+      if (!wasmBinary) throw Error('Opus bytes unavailable');
+      return instantiate({wasmBinary});
+    }).catch(() => {
+      // Discard a truncated or otherwise unusable response as well.
+      if (doc[binary]===bytes) delete doc[binary];
+      loading = null;
+      return null;
+    });
   }
   return loading;
 }

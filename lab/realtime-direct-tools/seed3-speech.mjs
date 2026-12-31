@@ -606,7 +606,7 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
         const second = spare.latency >= alternate.latency ? spare : alternate;
         second.prepare(baseSettings(randomUUID(),'auto',true));
       }
-      function begin({signal, canContinue, hasQueuedSwitch, speechRate = 0, preview = false}) {
+      function begin({signal, canContinue, hasQueuedSwitch, speechRate = 0, preview = false, handoff = false}) {
         // Lesson pacing is fixed for the reply. Seed 2 receives a percentage
         // change and Seed 3 receives a multiplier in the voice settings.
         const settings = (session,language,inline,soft=false) => {
@@ -701,6 +701,14 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
             otherId = randomUUID();
             competing.prepare({...config, session_id:otherId});
             reserve = null;
+          } else if (handoff && shareStandby && !preview && !speechRate && inline && !stream.initialized &&
+                     reserve && !reserve.closed && !reserve.config && reserve.latency <= FIRST_CLAUSE_SETUP_MS) {
+            // A switch from a long reply cannot inherit its pronunciation
+            // session. A quick pong, however, can hide a stalled init. Keep
+            // the already-open, unbound spare until the first actual clause.
+            competing=reserve;
+            otherId=randomUUID();
+            reserve=null;
           } else if (shareStandby && preview && !canContinue && !spare && !alternate && !retained &&
                      reserve && !reserve.closed && !reserve.config && reserve.latency<=FIRST_CLAUSE_SETUP_MS) {
             // A partial can be revised milliseconds after we say a draft.
@@ -864,6 +872,7 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
             // Only elapsed durations leave the adapter. Separating an empty
             // handshake from text-to-audio includes transport in both phases.
             const elapsed = () => ({
+              ...(timing.handoffReady && {handoffReady:timing.handoffReady}),
               ...(timing.sentAt == null ? {} : {setupMs:Math.round(timing.sentAt - start)}),
               ...(timing.audioAt == null ? {} : {textToAudioMs:Math.round(timing.audioAt - timing.sentAt)}),
             });
@@ -910,8 +919,27 @@ export function createSeed3Speech({apiKey, transport, retryHttp = false, shareSt
               }
               sink=speechSink({transport,opus,report},receive);
               if (competing) {
-                const winner = await firstReady(stream,competing);
+                const primary=stream, backup=competing;
+                let watcher;
+                const prepareSpare=()=>{
+                  clearTimeout(watcher);
+                  if (primary.initialized || backup.closed ||
+                      backup.config || competing!==backup) return;
+                  if (denied || signal.aborted || closed) {backup.stop();return;}
+                  timing.handoffReady='waiting';
+                  try { backup.prepare({...primary.config,session_id:otherId}); }
+                  catch { backup.stop(); }
+                };
+                if (!backup.config && !primary.initialized) {
+                  watcher=setTimeout(prepareSpare,WARM_RTT_MS);
+                  void primary.ready.then(ready=>{if (!ready) prepareSpare();});
+                }
+                // Same ready deadline. Only the winner ever gets text.
+                let winner;
+                try { winner=await firstReady(primary,backup); }
+                finally { clearTimeout(watcher); }
                 signal.throwIfAborted();
+                if (timing.handoffReady) timing.handoffReady=winner===primary?'primary':'spare';
                 if (winner === competing) { stream.stop(); stream = winner; id = otherId; }
                 else competing.stop();
                 competing = null;

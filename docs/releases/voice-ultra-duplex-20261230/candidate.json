@@ -1,0 +1,24 @@
+{
+  "version": "voice-ultra-duplex.20261230.2",
+  "date": "2026-12-30",
+  "title": "Ultra 外放收音保护",
+  "status": "candidate-validation",
+  "items": [
+    "使用部分蓝牙音箱打网页电话时，如果 V 讲话会让麦克风声音明显变弱，网页会自动调低外放，方便你插话。",
+    "减少在安静后刚开口就被当作背景声过滤的情况。短促叫停时，允许两次声音判断的峰值稍微错开。",
+    "挂断后点「回看打断」可以查看收音保护时长。降低音量不会被计作停声。"
+  ],
+  "base": "fdf4371cd3a5f5db85edae24dc47d772cbc639fb",
+  "productionReference": "888957ee0397277648692b38cb6a9d8f4599406e",
+  "surface": "personal-web",
+  "provider": "ultra",
+  "productionDeployment": false,
+  "gatewayRestart": false,
+  "guard": {
+    "renderRateHz": 16000,
+    "minTrimDb": 6,
+    "maxTrimDb": 9,
+    "renderWatchdogMs": 450
+  },
+  "validation": "docs/duplex-interruptions.md"
+}

@@ -701,3 +701,16 @@ test('a caller\'s upload is looked at from its bytes, then given its stored addr
   assert.match(shelf.backendContext?.('call') ?? '', /cdn\.example\.test\/stored\.jpg|^$/u);
   assert.equal(shelf.relink('call', 'a9', 'https://cdn.example.test/x.jpg'), false);
 });
+
+test('album references follow the visible page, not the last page fetched', () => {
+  const shelf = createAssetShelf({director:{state:()=>({scene:{blocks:[{t:'photo',query:'花24'}]}})}});
+  for (let n=1;n<=48;n++) shelf.found('a',{query:'花'+n});
+  assert.match(shelf.context('a'),/参考图）：p24「花24」/u);
+  shelf.visible('a',['p2','p1','p3','p4','p5','p6']);
+  assert.match(shelf.context('a'),/参考图）：p2「花2」、p1「花1」/u);
+  assert.equal(shelf.pointed('a','第一张做成视频'),'p2');
+  assert.equal(shelf.pointed('a','第二张做成视频'),'p1');
+  for (const id of ['p1','p24','p48']) assert.equal(shelf.pick('a',id),true);
+  shelf.visible('a',Array.from({length:8},(_,i)=>'p'+(i+1)));
+  assert.doesNotMatch(shelf.context('a'),/之前页上的/u);
+});

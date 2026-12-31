@@ -1,3 +1,4 @@
+import {opusBytes} from './tv-opus.mjs';
 import {connectFeishuClient} from './feishu-client-login.mjs';
 // DOM-visible diagnostics let a read-only browser inspector observe timings.
 // Only stage names and milliseconds are included; no speech or call identity.
@@ -128,3 +129,9 @@ export const entryStartup = typeof window !== 'undefined' && window.document
     replaceState: url => window.history.replaceState(null, '', url),
     mark: markVoiceTiming })
   : null;
+
+// A non-blocking download of public bytes. Entry authentication, device
+// access and the PCM path work even if the decoder never arrives.
+if (typeof document!=='undefined' && document.querySelector?.('link[data-phone-opus]')) {
+  void opusBytes(document,fetch,true);
+}

@@ -114,7 +114,8 @@ export const MODEL_TRAITS=Object.freeze({
   // turn with the call's tools, and V's voice from TTS. It is the one who explains (explains:'speech'): no lesson tool
   // and no second writer, every word of a lesson or a discussion is its own, and the board draws along with what it
   // says. It reports the caller's turns itself, so the floor judge and the yield weigh what is said over V.
-  ultra:Object.freeze({redial:'link-loss',resumePlayback:true,liveCadence:true,burstStartMs:1120,tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',directVision:true,proactiveSpeech:true,seeingVoice:'seedrealtime',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,ownsToolTurns:true,places:true,callGoals:true}),
+  // Keep a turn-scoped original and have the call's planner write portrait edits during vision handover.
+  ultra:Object.freeze({portraitPlanner:true,redial:'link-loss',resumePlayback:true,liveCadence:true,burstStartMs:1120,tools:'function',explains:'speech',floorOverSpeech:true,captionsWithAudio:true,wordless:'drop',directVision:true,proactiveSpeech:true,seeingVoice:'seedrealtime',hostToolSpeech:false,typedTurns:true,typedInput:'text',compactResults:true,nativeDuplex:false,providerTurnEvents:true,callHandoff:true,ownsToolTurns:true,places:true,callGoals:true}),
   'gpt-live-11':GPT_LIVE_TRAITS,
   // This is the upstream transport. Only video-enabled servers advertise directVision.
   'gpt-live-12':Object.freeze({...GPT_LIVE_TRAITS,videoInput:'h264'}),
@@ -167,7 +168,7 @@ export const RELAY_MODELS=Object.freeze(Object.keys(MODEL_TRAITS));
  * missing here is simply not mentioned to such a model; `UNBRIEFED` says which tools are left out on purpose.
  */
 export const TOOL_BRIEFS=Object.freeze([
-  {tools:['iphone_task'],line:'手机：仅限用户本人的 iPhone，V 专用机另由后台处理。把一件要在本人手机上做的事（打开 App 搜索、放歌、看屏幕回答、写消息）交给手机上的 Poki 去办，结果稍后自动回来；发消息、付款前 Poki 会请用户在手机上确认'},
+  {tools:['iphone_task'],line:'手机操控仅限本人已绑定的 iPhone，V 专用机另由后台处理。可以打开 App 搜索、放歌、看屏幕回答问题或写消息，结果稍后自动返回。发消息、付款、删除前需本人在手机上确认'},
   {tools:['web_search'],line:'搜索：上网查新闻、比分、股价、天气、价格、正在办的活动和展览、口碑、公开资料，几秒内回来'},
   {tools:['web_fetch'],line:'网页：打开一个网址读原文'},
   {tools:['current_time'],line:'时间：现在的上海时间、日期、星期'},

@@ -1,4 +1,5 @@
 import {createVoiceProbe} from './voice-probe.mjs';
+import {createTurnReview} from './turn-review.mjs';
 import {vowel} from '../../scripts/candidate/noise-sounds.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -93,14 +94,14 @@ async function fixture(t,provider,deferReady=false,options={}){
  const old={WebSocket:globalThis.WebSocket,location:globalThis.location,AudioWorkletNode:globalThis.AudioWorkletNode};
  let socket;const sent=[],nodes=[],classes=new Map(),events=[],errors=[],listeners=new Map();
  class Socket{static OPEN=1;readyState=1;bufferedAmount=0;constructor(){socket=this}send(e){sent.push(e)}close(){this.readyState=3;this.onclose?.()}}
- const realm=vm.createContext({Int16Array,Float32Array,sampleRate:48000,currentTime:0,registerProcessor:(name,K)=>classes.set(name,K),AudioWorkletProcessor:class{constructor(){this.port={postMessage:e=>this.toHost?.(e)}}}});
+ const realm=vm.createContext({Int16Array,Float32Array,sampleRate:options.rate??48000,currentTime:0,registerProcessor:(name,K)=>classes.set(name,K),AudioWorkletProcessor:class{constructor(){this.port={postMessage:e=>this.toHost?.(e)}}}});
  class Worklet{constructor(context,name,options){this.name=name;this.processor=new(classes.get(name))(options);this.port={postMessage:(e,transfer=[])=>this.processor.port.onmessage?.({data:structuredClone(e,{transfer})}),close(){}};this.processor.toHost=e=>this.port.onmessage?.({data:e});nodes.push(this)}connect(){}disconnect(){this.disconnected=true}}
  Object.assign(globalThis,{WebSocket:Socket,location:{href:'https://voice.test/voice/'},AudioWorkletNode:Worklet});
- const ctx={state:'running',resumeCalls:0,async resume(){this.resumeCalls++;if(options.resume)await options.resume(this);},currentTime:0,destination:{},audioWorklet:{addModule:async url=>vm.runInContext(await(await fetch(url)).text(),realm)},addEventListener:(name,cb)=>listeners.set(name,cb),removeEventListener:name=>listeners.delete(name),createMediaStreamSource:()=>({connect(){},disconnect(){}}),createGain:()=>({gain:{value:1},connect(){},disconnect(){}})};
+ const ctx={state:'running',sampleRate:realm.sampleRate,resumeCalls:0,async resume(){this.resumeCalls++;if(options.resume)await options.resume(this);},currentTime:0,destination:{},audioWorklet:{addModule:async url=>vm.runInContext(await(await fetch(url)).text(),realm)},addEventListener:(name,cb)=>listeners.set(name,cb),removeEventListener:name=>listeners.delete(name),createMediaStreamSource:()=>({connect(){},disconnect(){}}),createGain:()=>({gain:{value:1},connect(){},disconnect(){}})};
  const relay=createRelayAudio({context:ctx,stream:{},onEvent:e=>events.push(e),onError:e=>errors.push(e.message),onClosed(){},...options,reservation:{voiceSessionId:'fixture',relayTicket:'fixture',provider,...options.reservation}});
  const event=e=>socket.onmessage({data:JSON.stringify({voiceSessionId:'fixture',...e})});const started=relay.start();if(!deferReady){event({type:'ready'});await started;}
  t.after(()=>{relay.dispose();Object.assign(globalThis,old)});
- const speaker=nodes.find(n=>n.name==='v-direct-speaker');const pump=n=>{const output=[];for(let i=0;i<n;i+=128){realm.currentTime=ctx.currentTime;const block=new Float32Array(128);speaker.processor.process([],[[block]]);output.push(...block);ctx.currentTime+=128/48000;}return output;};
+ const speaker=nodes.find(n=>n.name==='v-direct-speaker');const pump=n=>{const output=[];for(let i=0;i<n;i+=128){realm.currentTime=ctx.currentTime;const block=new Float32Array(128);speaker.processor.process([],[[block]]);output.push(...block);ctx.currentTime+=128/realm.sampleRate;}return output;};
  return {relay,event,ctx,speaker,nodes,sent,events,errors,pump,listeners,started,socket:()=>socket};
 }
 test('actual serialized worklet receives only the selected Grok buffer; Xiaohe stays at 120ms',async t=>{
@@ -1019,6 +1020,34 @@ test('a voice during a live paired synthesis gap protects the next packet of tha
     f.relay.dispose();
   }
 });
+test('opted-in clips hear the rendered speaker, respect muted input and never send extra messages',async t=>{
+ const original=globalThis.performance;let now=2000;
+ globalThis.performance={now:()=>now};t.after(()=>{globalThis.performance=original;});
+ const track={enabled:true};
+ const turnReview=createTurnReview(now,{localAudio:true});
+ const f=await fixture(t,'ultra',false,{turnReview,stream:{getAudioTracks:()=>[track]},
+   reservation:{...probeReservation,pairedVoiceProbe:true,agentYield:true}});
+ sampleLine(f,'line',96000,1);
+ for(let i=0;i<150;i++){
+   now+=20;
+   if(i===88)track.enabled=false;
+   if(i===93)f.event({type:'input.speech.yield',responseId:'line'});
+   f.pump(960);
+   feedLocal(f,[new Int16Array(480).fill(i<75?0:3596).buffer]);
+ }
+ f.relay.dispose();
+ const report=f.relay.review();
+ assert.equal(report.rows.length,1);
+ const view=lane=>new Int16Array(report.audition.playData(report.rows[0].ms,lane),44);
+ const m=view('mic'),v=view('voice');
+ assert(m.includes(3596));
+ assert(m.slice(-24000).every(x=>!x));
+ assert(v.includes(8192));
+ assert(v.slice(-18000).every(x=>!x));
+ assert(!f.sent.some(e=>typeof e==='string' && /audition|localAudio|listening.record/.test(e)));
+ assert.equal(f.errors.length,0);
+});
+
 test('agent yield keeps full level through local and service noise; only a matching decision can stop this line',async t=>{
  const f=await fixture(t,'ultra',false,{reservation:{...probeReservation,pairedVoiceProbe:true,agentYield:true}});
  sampleLine(f,'line',48000,1);f.pump(9600);
@@ -1104,4 +1133,101 @@ test('an orphaned hint releases, while an acknowledged long interruption stays s
     t.mock.timers.tick(4400);
     assert(f.pump(1024).every(x=>x===(acknowledged?0:.25)));
   }
+});
+
+for (const [provider,paired,enabled] of [['ultra',true,true],['ultra',false,false],['gpt-live-12',true,false]]) {
+ test('only paired agent Ultra removes delayed speaker samples, with no new input buffer: '+provider+' '+paired,async t=>{
+  const f=await fixture(t,provider,false,{reservation:{...probeReservation,pairedVoiceProbe:paired,agentYield:true}});
+  const mic=f.nodes.find(n=>n.name==='v-direct-mic').processor;
+  let seed=1337,sample=0;
+  const line=Int16Array.from({length:48000},()=>{
+    seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+    sample=.89*sample+((seed/2147483648)-1)*3400;
+    return sample;
+  });
+  f.event({type:'audio',responseId:'a',sequence:1,sampleRate:24000,audio:Buffer.from(line.buffer).toString('base64')});
+  const delayed=[new Float32Array(1920),new Float32Array(1920)];
+  for(let i=0;i<48;i++){
+    delayed.push(Float32Array.from(f.pump(1920),x=>x/8));
+    mic.process([[delayed.shift()]]);
+    assert.equal(f.relay.stats.inputFrames,(i+1)*2);
+  }
+  if(enabled)assert(f.relay.stats.echoRemovedFrames>=50);
+  else assert.equal(f.relay.stats.echoRemovedFrames,undefined);
+  assert.equal(cursors(f).length,0);
+  assert.deepEqual(f.errors,[]);
+ });
+}
+
+test('a rendered echo veto applies only to the early acoustic offer, never to a semantic yield',async t=>{
+ const f=await fixture(t,'ultra',false,{reservation:{...probeReservation,pairedVoiceProbe:true,agentYield:true}});
+ sampleLine(f,'line',48000,1);
+ f.pump(28800);
+ // A quieter copy of the constant sample line after the browser AEC.
+ feedLocal(f,Array.from({length:20},()=>new Int16Array(480).fill(4096).buffer));
+ f.event({type:'input.speech.yield',responseId:'line',acoustic:true,awaitingOnset:true});
+ assert.equal(cursors(f).length,0);
+ assert(f.pump(512).every(v=>v===.25));
+ f.event({type:'input.speech.yield',responseId:'line'});
+ assert(f.pump(512).every(v=>v===0));
+ const position=cursors(f).at(-1).playedMs;
+ f.event({type:'input.speech.ignored',preservedResponseId:'line'});
+ assert.equal(cursors(f).at(-1).playedMs,position);
+ assert(f.pump(512).every(v=>v===.25));
+ feedLocal(f);
+ f.event({type:'input.speech.yield',responseId:'line',acoustic:true,awaitingOnset:true});
+ assert(f.pump(512).every(v=>v===0));
+});
+
+test('late events for the preceding voice cannot resume or extend a newer acoustic pause',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const f=await fixture(t,'ultra',false,{reservation:{...probeReservation,pairedVoiceProbe:true,agentYield:true}});
+ sampleLine(f,'a',48000,1);f.pump(9600);
+ f.event({type:'input.speech.yield',responseId:'a',acoustic:true,awaitingOnset:true});
+ assert(f.pump(512).every(v=>v===0));
+ t.mock.timers.tick(1800);
+ f.event({type:'input.speech.started',prior:true});
+ f.event({type:'input.speech.stopped',recognized:false,prior:true});
+ f.event({type:'input.speech.ignored',preservedResponseId:'a',prior:true});
+ assert(f.pump(512).every(v=>v===0));
+ t.mock.timers.tick(701);
+ assert(f.pump(512).every(v=>v===.25));
+});
+
+// A repeatable room floor, not a turn. Exercise the shipping worklet and
+// the actual 16 kHz speaker clock. The user stream must remain byte-identical.
+for (const rate of [16000,48000]) test('Ultra '+rate+' Hz protects input without a local floor decision', async t=>{
+ const settings={sampleRate:48000,deviceId:'not-for-audit',groupId:'not-for-audit',echoCancellation:true,noiseSuppression:true,autoGainControl:true};
+ const track={enabled:true,muted:false,readyState:'live',getSettings:()=>settings};
+ const f=await fixture(t,'ultra',false,{rate,stream:{getAudioTracks:()=>[track]},
+   reservation:{...probeReservation,pairedVoiceProbe:true,agentYield:true}});
+ let seed=779;
+ const noise=db=>Int16Array.from({length:480},()=>Math.round(((seed=Math.imul(seed,1664525)+1013904223|0)/2147483648)*56756*10**(db/20)));
+ const send=frame=>{
+   const before=frame.slice();
+   feedLocal(f,[frame.buffer]);
+   assert.deepEqual(frame,before);
+ };
+ for(let i=0;i<65;i++)send(noise(-52));
+ sampleLine(f,'story',24_000*5,1);
+ const pump=i=>f.pump(rate===16000?(i%2?384:256):i%2?1024:896);
+ for(let i=0;i<80;i++){pump(i);send(noise(-64));}
+ const gain=rate===16000?10**(-9/20):1;
+ const samples=f.pump(2048);
+ assert(samples.every(x=>Math.abs(x-.25*gain)<.001),String(samples.at(-1)));
+ const position=f.speaker.processor.queue.consumed;
+ feedLocal(f);
+ assert(f.pump(1024).every(x=>Math.abs(x-.25*gain)<.001));
+ assert(f.speaker.processor.queue.consumed>position);
+ assert.equal(f.relay.stats.nativePauses,0);
+ assert.equal(cursors(f).length,0);
+ // No more mic callbacks. Never leave a render thread stuck at reduced gain.
+ assert.equal(f.pump(rate*1.4).at(-1),.25);
+ f.event({type:'input.speech.yield',responseId:'story'});
+ assert(f.pump(512).every(x=>x===0));
+ assert.equal(cursors(f).length,1);
+ f.event({type:'input.speech.ignored',preservedResponseId:'story'});
+ assert.equal(f.pump(512).at(-1),.25);
+ assert(!JSON.stringify(f.sent).includes('not-for-audit'));
+ assert.equal(f.errors.length,0);
 });

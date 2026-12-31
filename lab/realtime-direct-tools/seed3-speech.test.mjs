@@ -124,14 +124,73 @@ function trial({transport = 'ws', speaker = SEEDUPLEX_VOICES.xiaohe, ...opts} = 
   const forReply = service.forVoice(speaker, async (text, params) => {
     old.push([text,params.language]); params.onPcm(Buffer.from([7,8]));
   }, e => reports.push(e));
-  function start(canContinue,speechRate,preview) {
+  function start(canContinue,speechRate,preview,handoff) {
     const controller = new AbortController();
-    const session = forReply({signal:controller.signal,canContinue,speechRate,preview});
+    const session = forReply({signal:controller.signal,canContinue,speechRate,preview,handoff});
     return {prepare:session.prepare,anticipate:session.anticipate,offerPreview:session.offerPreview,send:(text, opts={})=>session.speak(text,{render:text, onPcm:bytes=>pcm.push(bytes),...opts}),
       close:session.close,abort:()=>controller.abort()};
   }
   return {start, sockets,reports,pcm,old,warm:forReply.warm,prime:forReply.prime,release:forReply.release,discard:forReply.discard};
 }
+
+test('an interrupted answer can use a spare only before its first text, under the original ready deadline',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const mode of ['prompt','spare','primary','closed','cancel','timeout','ineligible']) {
+    const h=trial({shareStandby:true});
+    h.warm({speaking:true});
+    for (const ws of h.sockets) ws.open();
+    const r=h.start(()=>false,0,false,mode!=='ineligible');
+    r.prepare('zh');
+    const a=h.sockets.find(ws=>ws.sent.length);
+    const b=h.sockets.find(ws=>ws!==a);
+    t.mock.timers.tick(250);
+    assert.deepEqual(b.sent,[]);
+    const p=r.send('换个主意。',{language:'zh'});
+    if (mode==='cancel') {
+      r.abort();await assert.rejects(p);
+      t.mock.timers.tick(1500);
+      assert.deepEqual(b.sent,[]);assert.equal(b.readyState,3);
+      r.close();continue;
+    }
+    if (mode==='closed') {
+      a.close();await Promise.resolve();
+    } else if (mode==='prompt') {
+      a.message(ready);t.mock.timers.tick(200);
+    } else {
+      t.mock.timers.tick(174);
+      assert.deepEqual(b.sent,[]);
+      t.mock.timers.tick(1);
+    }
+    if (mode==='ineligible'||mode==='prompt') {
+      assert.deepEqual(b.sent,[]);
+    } else {
+      assert.deepEqual(b.sent.map(e=>e.event),['init']);
+      assert.notEqual(b.sent[0].session_id,a.sent[0].session_id);
+      const {session_id:_,...x}=a.sent[0],{session_id:__,...y}=b.sent[0];
+      assert.deepEqual(x,y);
+    }
+    if (mode==='timeout') {
+      t.mock.timers.tick(575);await p;
+      assert.equal(h.old.length,1);assert.equal(h.reports[0].handoffReady,'waiting');
+    } else {
+      const use=mode==='closed'||mode==='spare'?b:a;
+      if(mode!=='prompt')use.message(ready);
+      await new Promise(resolve=>setImmediate(resolve));
+      use.message(audio(1,2));use.message(final('FLUSHED'));await p;
+      const tts=h.reports.find(row=>row.stage==='ultra-tts-seed3');
+      assert.equal(tts.handoffReady,mode==='ineligible'||mode==='prompt'?undefined:use===a?'primary':'spare');
+      assert.equal(h.old.length,0);
+      const next=r.send('继续。',{language:'zh'});
+      use.message(audio(3,4));use.message(final('FLUSHED'));await next;
+      assert.equal(h.pcm.length,2);
+    }
+    t.mock.timers.tick(1500);
+    assert.equal(h.sockets.length,2);
+    assert.equal(h.sockets.flatMap(ws=>ws.sent).filter(e=>e.event==='text').length,mode==='timeout'?0:2);
+    r.close();h.release();
+    assert.ok(h.sockets.every(ws=>ws.readyState===3));
+  }
+});
 
 test('Seed 3 prefers recent fast edges only among current OS DNS answers',async()=>{
   const host='voice.example.test';

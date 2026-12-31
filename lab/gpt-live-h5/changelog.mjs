@@ -1,3 +1,34 @@
+// Private development builds only. Excluded from the public VOICE_UPDATES feed.
+export const ULTRA_CAPTURE_CANDIDATE_UPDATE = {
+  version:'voice-ultra-duplex.20261230.2',date:'2026-12-30',
+  title:'Ultra 外放收音保护',status:'candidate-validation',
+  items:[
+    '使用部分蓝牙音箱打网页电话时，如果 V 讲话会让麦克风声音明显变弱，网页会自动调低外放，方便你插话。',
+    '减少在安静后刚开口就被当作背景声过滤的情况。短促叫停时，允许两次声音判断的峰值稍微错开。',
+    '挂断后点「回看打断」可以查看收音保护时长。降低音量不会被计作停声。',
+  ],
+};
+export const IOS_USAGE_REFRESH_CANDIDATE_UPDATE = {
+  version:'voice-ios-personal-phone.20261229.5',date:'2026-12-29',
+  title:'在桌面刷新订阅用量（个人开发版）',status:'candidate-validation',
+  items:[
+    '小、中、大号「Relay 用量」都可以点右上角刷新。打开 V Voice 时也会请求小组件重新取数。',
+    '刷新只读取最近一次采集的用量。沿用已有个人入口，不用重新绑定。',
+  ],
+};
+export const IOS_PERSONAL_PHONE_CANDIDATE_UPDATE = {
+  version:'voice-ios-personal-phone.20261229.4',date:'2026-12-29',
+  title:'后台接收手机任务和查看 Fireworks 用量（个人开发版）',status:'candidate-validation',
+  items:[
+    '主屏幕上的「Relay 用量」支持 Fireworks 的 5 小时与月度额度。',
+    '修复手机空闲后能接到飞书任务，却一直停在原应用的问题。旧执行器的停止通知不会再覆盖新执行器的状态。',
+    '在「设置 → 控制这台 iPhone」里选择「允许并保持连接」。再次打开 V Voice 时自动连接，无需另外安装或启动操控 App。',
+    '保持连接会在后台播放静音音频，增加耗电。选择「停止并断开」即可取消，也可以只允许本次运行。',
+    '首次使用请按 iOS 提示确认。系统许可有效时，重新打开会自动准备读屏。等后台接单显示「已开启」再切到飞书。敏感步骤仍需本人确认。',
+    '请保持手机解锁。强退或系统暂停后需重新打开 V Voice。',
+  ],
+};
+
 export const WEB_DIAL_CANDIDATE_UPDATE = {
   version:'voice-web-dial.20261028.1',date:'2026-10-28',
   title:'网页拨号减少重复等待（Candidate）',status:'candidate-validation',
@@ -228,6 +259,73 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
   ],
 };
 export const VOICE_UPDATES = [
+  {
+    version:'voice-ultra-duplex.20261230.3',date:'2026-12-30',
+    title:'Ultra 网页电话更容易插话了',status:'released',
+    items:[
+      'V 说话时，你可以直接插话。听到你要接话，V 可以先暂停，等你说完再回答。遇到附和或旁聊，可以从原处接着讲。',
+      '使用部分蓝牙音箱外放时，如果麦克风收音持续变弱，网页会暂时调低 V 的声音，帮助听清你的插话。系统音量保持不变。',
+      '修复部分网页电话把你的语音加速传给 V 的问题，减少短句开头被当作背景声过滤的情况。',
+    ],
+  },
+  {
+    version:'voice-iphone-control.20261229.1',date:'2026-12-29',
+    title:'只用 V Voice 就能操作 iPhone',status:'released',
+    items:[
+      'iPhone 个人版已内置「手机操控」，无需另装或打开其他操控 App。V 只操作本人已授权并绑定的那台手机。',
+      '首次使用，在「设置 → 控制这台 iPhone」里按提示登录，选择「允许并保持连接」，完成 iOS 确认。',
+      '等「后台接单」显示「已开启」，保持手机解锁，就可以切到飞书对 V 说「用我的 iPhone 打开计算器」。无需切回 V Voice。',
+      '敏感操作仍需本人确认。后台待命会增加耗电，可在同一页点「停止并断开」。',
+    ],
+  },
+  {
+    version:'voice-relay-usage.20261229.1',date:'2026-12-29',
+    title:'在 iPhone 小组件查看 Fireworks 用量',status:'released',
+    items:[
+      '绑定个人入口后，「Relay 用量」小组件可以查看 Fireworks 的 5 小时和月度额度及重置时间。三个尺寸都显示完整名称。',
+      '个人版 74 起，点小组件右上角的刷新按钮可读取最近一次采集的用量。打开 V Voice 时也会请求刷新。',
+      '最多展示四个订阅。某个订阅暂时读不到用量时，有数据的订阅会自动补位。中号和大号下方仍单独显示 DeepSeek 余额。',
+    ],
+  },
+  {
+    version:'voice-portrait.20261228.1',date:'2026-12-28',
+    title:'视频通话里，和 V 拍张合影',status:'released',
+    items:[
+      '用 Ultra 分享相机，说「拍张合影，把你也加进来」。V 会选取你说话时的画面，不用按快门。网页取景框轻闪并显示「已定格」时，合影还在制作，通话可以继续。',
+      '换个姿势说「重新拍一张」，也可以说「回到第一张，把你放在左边」。修改旧照片时不会再闪。关闭分享或挂断后，临时保存的拍摄原帧会清除。',
+    ],
+  },
+  {
+    version:'voice-photo.20261227.1',date:'2026-12-27',
+    title:'通话中拍照添加图片',status:'released',
+    items:[
+      '支持通话内相机的 iPhone 可在「添加图片」里直接拍照。按下快门才发送一张照片，保留已输入的文字。',
+      '照片在本地压小后自动发送。对话中能看到照片和发送状态，点照片可放大，没收到确认时可在原处重试。',
+    ],
+  },
+  {
+    version:'voice-gallery.20261227.3',date:'2026-12-27',
+    title:'讲解按内容配图',status:'released',
+    items:[
+      '不用先说「多给几张图」。讲到不同的鸟、景点或步骤时，V 可以按内容选择配图，超过一页就翻页，也能翻回去看。',
+      '让 Ultra 看图只报名字时，即使只给出图集，也能读出图名。',
+    ],
+  },
+  {
+    version:'voice-gallery.20261227.2',date:'2026-12-27',
+    title:'多图讲解跟着话音翻页',status:'released',
+    items:[
+      'Ultra 讲一组照片时，开场白不再挤掉最后一张。接着说「再来三张不同的」，会尽量避开前面讲过的图。',
+    ],
+  },
+  {
+    version:'voice-gallery.20261227.1',date:'2026-12-27',
+    title:'讲解图片可以翻页了',status:'released',
+    items:[
+      '想多看几张时，可以指定数量，比如「找十二张花的照片」。图集每页最多六张，讲到下一组时自动翻页，也可以手动翻回去。',
+      '看完图集说「再来几张」，V 会接着找，尽量避开已经看过的图。',
+    ],
+  },
   {
     version:'voice-session-model.20261226.1',date:'2026-12-26',
     title:'电话里的后台任务跟随会话模型',status:'released',

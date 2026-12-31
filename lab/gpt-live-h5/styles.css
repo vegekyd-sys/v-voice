@@ -263,6 +263,81 @@ p, h1, h2, h3 { margin: 0; }
 .home-badge { margin-top: 8px; font-size: 12px; color: var(--faint); }
 .home-note { margin-top: 10px; max-width: 300px; font-size: 13px; line-height: 1.7; color: var(--muted); overflow-wrap: anywhere; }
 .home-note[data-tone="error"] { color: #a46d83; }
+.review-start {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 38px; padding: 0 14px; margin-top: 8px; border: 0; border-radius: 24px;
+  background: #eee8f6; color: #62447d; font-size: 13px; font-weight: 600;
+}
+.review-start span { color: #78658b; font-weight: 400; }
+.review-start svg { width: 17px; height: 17px; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.session-dialog.turn-review {
+  width: min(460px,calc(100vw - 24px)); max-height: 82vh; max-height: 82dvh;
+  margin: auto; text-align: left; overflow: hidden; flex-direction: column;
+  font-variant-numeric: tabular-nums;
+}
+.turn-review[open] { display: flex; }
+.turn-review header, .turn-review footer { padding: 12px 20px; flex-shrink: 0; }
+.session-dialog.turn-review > header { display: flex; align-items: center; justify-content: space-between; padding: 8px 20px; }
+.session-dialog.turn-review h2 { font-size: 18px; margin: 0; }
+.turn-review h2 span { color: #756c7d; font-size: 14px; font-weight: 400; }
+.turn-review button { border: 0; background: none; min-height: 40px; color: #644689; font-size: 14px; }
+.session-dialog.turn-review > header button {
+  padding: 0 0 0 16px; width: auto; border-radius: 0;
+  min-height: 44px; font-size: 15px; white-space: nowrap; background: transparent;
+}
+.review-list { overflow-y: auto; overscroll-behavior: contain; padding: 12px 16px 10px; }
+.review-list p { font-size: 13px; line-height: 1.6; margin: 0 4px 12px; color: #706777; }
+.review-list section { margin: 0 0 12px; padding: 14px 12px 10px; background: white; border-radius: 16px; border: 1px solid #ebe7ef; }
+.review-list h3 { display: flex; align-items: baseline; gap: 10px; margin: 0; font-size: 14px; font-weight: 600; }
+.review-list time { color: #736880; font-weight: 400; }
+.review-activity { display: flex; align-items: center; margin: 12px 0; font-size: 11px; line-height: 22px; color: #695c76; }
+.review-activity span { width: 32px; flex-shrink: 0; }
+.review-scope { position: relative; height: 44px; flex: 1; min-width: 0; }
+.review-scope:focus-within { outline: 1px solid #ded4ea; }
+.review-scope svg { width: 100%; height: 44px; }
+.review-playhead { position: absolute; top: 0; bottom: 0; left: var(--position); width: 2px; background: #514070; box-shadow: 0 0 0 1px white; pointer-events: none; }
+.review-replay { display: flex; gap: 6px; margin: 8px 0; }
+.review-replay button { flex: 1; padding: 0; display: flex; justify-content: center; align-items: center; gap: 4px; min-height: 40px; border-radius: 10px; background: #f5f2fa; font-size: 13px; color: #594673; }
+.review-replay button:last-child { background: #eaf6f3; color: #20605c; }
+.review-replay button[aria-pressed=true] { background: #564075; color: white; }
+.review-replay button:last-child[aria-pressed=true] { background: #276b67; }
+.review-replay svg { width: 12px; height: 12px; fill: currentColor; }
+.review-privacy { display: flex; align-items: center; justify-content: space-between; line-height: 1.45; margin: 0 3px 6px; color: #695c76; font-size: 12px; }
+.review-privacy button { flex-shrink: 0; min-height: 40px; font-size: inherit; color: #ac3258; padding: 0 3px; }
+.call-page .review-capturing, .call-page .review-bookmark {
+  position: fixed; z-index: 100; top: calc(6px + env(safe-area-inset-top,0px));
+  right: max(8px,env(safe-area-inset-right)); min-height: 40px; padding: 0 10px;
+  font-size: 12px; border-radius: 20px;
+}
+.call-page .review-bookmark {
+  display: inline-flex; align-items: center; gap: 4px; left: max(8px,env(safe-area-inset-left));
+  right: auto; color: #553e73; background: #f3edff;
+}
+.review-bookmark svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.9; stroke-linejoin: round; fill: none; }
+.review-bookmark span { min-width: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.review-bookmark:active { background: #e0d3f5; }
+.review-scope input { appearance: none; -webkit-appearance: none; position: absolute; inset: 0; width: 98.75%; height: 100%; opacity: 0; padding: 0; margin: 0; cursor: crosshair; }
+.review-scope input::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 1px; height: 44px; }
+.review-scope input::-moz-range-thumb { width: 1px; height: 44px; }
+.review-mark { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #aa2647; font-size: 12px; }
+.review-mark button { flex-shrink: 0; font-size: 12px; padding: 0; }
+.review-labels { display: flex; align-items: center; gap: 4px; font-size: 12px; color: #695c76; }
+.review-labels span { margin-right: 4px; }
+.review-labels button { border-radius: 10px; font-size: 13px; padding: 0 3px; flex: 1; background: #f5f2f8; }
+.review-labels button[aria-pressed="true"], .turn-review footer button { background: #654885; color: white; }
+.review-missed { display: flex; align-items: center; gap: 8px; font-size: 14px; min-height: 44px; margin-bottom: 6px; }
+.review-missed input { accent-color: #654885; width: 18px; height: 18px; }
+.review-verdict, .review-locate { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #695c76; }
+.review-verdict { margin-top: 6px; border-top: 1px solid #f2eef6; justify-content: space-between; }
+.review-verdict select { color: #644689; background: white; border: none; font-size: 16px; min-height: 42px; padding: 0 3px; text-align: right; }
+.review-locate { margin-bottom: 6px; padding: 0 4px; }
+.review-locate label { flex: 1; min-width: 0; }
+.review-locate span { color: #654885; font-variant-numeric: tabular-nums; }
+.review-locate input { display: block; width: 100%; min-height: 36px; margin: 6px 0; accent-color: #654885; }
+.review-locate input:focus-visible { outline: 2px solid #654885; outline-offset: 1px; }
+.turn-review footer { border-top: 1px solid #ebe7ef; }
+.turn-review footer button, .turn-review textarea { border-radius: 14px; width: 100%; min-height: 44px; }
+.turn-review textarea { resize: none; font-size: 16px; padding: 6px; }
 .grok-voice-picker {
   display: flex;
   flex-direction: column;
@@ -471,6 +546,21 @@ p, h1, h2, h3 { margin: 0; }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.photo-bubble {
+  display: block; width: fit-content; max-width: 78%; padding: 0; overflow: hidden;
+  border-radius: 18px 18px 5px 18px; background: var(--lav);
+  box-shadow: 0 2px 8px #40315110;
+}
+.photo-bubble img { display: block; max-width: min(100%, 184px); max-height: min(23vh, 200px); }
+.photo-preview { margin: auto; border: 0; padding: 0; border-radius: 16px; background: transparent; }
+.photo-preview::backdrop { background: #161221ca; backdrop-filter: blur(8px); }
+.photo-preview button { display:block; padding:0; }
+.photo-preview img { display:block; max-width:100%; max-height:86vh; max-height:86dvh; }
+.earlier .photo-bubble img { max-height: 42px; }
+.photo-receipt { display:flex; align-items:center; margin: 4px 3px 0; gap: 12px; color:#786c83; font-size:12px; }
+.photo-receipt button { min-height: 40px; font-size:14px; color:var(--pen); }
+.photo-receipt button:last-child { color:#786c83; }
+.photo-turn[data-status="failed"] .photo-receipt span { color:#ad4757; }
 .turn.assistant .turn-text { max-width: 100%; overflow-wrap: anywhere; color: var(--ink); }
 .turns.now .turn.assistant .turn-text { font-size: 17.5px; line-height: 1.72; }
 .fold-label {
@@ -2420,6 +2510,13 @@ html[data-tv-layout="full"] .board{mask-image:none;-webkit-mask-image:none}
 /* The shot that is on screen now, written on the board in the lesson's hand. */
 .improv-cue { min-height: 1.6em; max-width: 30em; margin: 0; font-family: var(--hand); font-size: 20px; font-weight: 600; line-height: 1.5; color: #4a3a56; text-align: center; animation: board-in .5s ease-out both; }
 .improv-cue:empty { animation: none; }
+.photo-options {
+  display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 8px;
+  border-radius: 24px; background: #fffbff; color: var(--ink); font-size: 14px;
+  box-shadow: 0 3px 18px #4d35601a;
+}
+.photo-options button { min-height: 44px; padding: 0 10px; color: var(--pen); font-weight: 600; }
+.photo-options button:last-child { color: var(--ink); font-weight: 400; }
 .reference-picker { position: relative; cursor: pointer; }
 .composer .reference-picker { flex: 0 0 auto; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--ink); cursor: pointer; }
 .composer .reference-picker:hover { background: #4d35600f; }
@@ -2466,10 +2563,38 @@ html[data-tv="true"] .board[data-tv-board] .board-scroll:focus { outline: none; 
 .photo-camera[data-ready="false"]::before { opacity:1; animation:camera-glass 2.4s ease-in-out infinite; }
 @keyframes camera-glass { from { background-position:130% 0,0 0,0 0,0 0; } to { background-position:-30% 0,0 0,0 0,0 0; } }
 @media (prefers-reduced-motion: reduce) { .photo-camera::before { animation:none; } .photo-camera :is(canvas,img) { transition:none; } }
+/* Shutter: local to the lens; the controls and the result remain interactive. */
+.shot-cue, .shot-cue::before, .shot-corners { position:absolute; inset:0; pointer-events:none; }
+.shot-cue::before { content:""; background:radial-gradient(ellipse at center,#fffafa99,#fff); opacity:0;
+  animation:shot-light 235ms ease-out; }
+.shot-corners { inset:10% 7% 6%; color:#fff; filter:drop-shadow(0 1px 3px #26143255); animation:shot-focus 540ms ease-out both; }
+.shot-corners i { position:absolute; width:8%; aspect-ratio:1; border:solid; border-width:2px 0 0 2px; border-radius:9px 0 0; }
+.shot-corners i:nth-child(2) { right:0; transform:rotate(90deg); }
+.shot-corners i:nth-child(3) { bottom:0; right:0; transform:rotate(180deg); }
+.shot-corners i:nth-child(4) { bottom:0; left:0; transform:rotate(270deg); }
+.shot-stamp { position:absolute; top:16px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:6px;
+  white-space:nowrap; padding:7px 13px; font-size:13px; font-weight:600; line-height:18px; letter-spacing:.04em;
+  color:white; background:rgba(34,26,44,.82); border:1px solid #ffffff42; border-radius:99px;
+  box-shadow:0 3px 12px #1d112722; animation:shot-stamp 1150ms ease-out both; }
+@keyframes shot-light { 0% {opacity:0} 16% {opacity:.78} 100% {opacity:0} }
+@keyframes shot-focus { 0% {transform:scale(1.11);opacity:0} 28%,55% {transform:scale(1);opacity:1} 100% {transform:scale(.99);opacity:0} }
+@keyframes shot-stamp { 0%,6% {opacity:0;transform:translate(-50%,-4px) scale(.93)} 20%,80% {opacity:1;transform:translate(-50%,0)} 100% {opacity:0;transform:translate(-50%,-3px)} }
+@container (max-width:210px) { .shot-stamp { top:auto; bottom:12px; left:10px; padding:4px 8px; font-size:12px; transform:none; animation:none; } }
+@media (prefers-reduced-motion: reduce) {
+  .shot-cue::before, .shot-corners { display:none; animation:none; }
+  .shot-stamp { animation:none; }
+}
 .camera-top,.camera-actions { position:absolute; left:16px; right:16px; display:flex; align-items:center; gap:12px; }
 .camera-top { top:14px; }
 .camera-actions { bottom:18px; justify-content:center; flex-direction:column; gap:10px; }
 .photo-camera .camera-hint { margin:0; max-width:100%; padding:6px 12px; border-radius:14px; color:#51435d; background:rgba(255,251,255,.9); font-size:13px; line-height:1.4; text-align:center; }
+/* With the composer open a short phone can leave less than 200 px
+   for the viewfinder. Keep the lens and shutter hit targets clear. */
+@container (max-height: 250px) or (max-width: 188px) {
+  .photo-camera .camera-hint { display: none; }
+  .photo-camera .camera-top { top: 6px; left: 6px; right: 6px; gap: 4px; }
+  .photo-camera .camera-actions { bottom: 6px; }
+}
 .photo-camera button { cursor:pointer; color:inherit; border:0; font:inherit; }
 .photo-camera button:focus-visible { outline:3px solid #ae4774; outline-offset:3px; }
 .photo-camera :is(.camera-round,.camera-share,.camera-message) { color:#51435d; background:rgba(255,251,255,.93); border:1px solid #ffffffb8; border-radius:999px; box-shadow:0 2px 12px #49325420; }

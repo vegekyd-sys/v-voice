@@ -1,0 +1,44 @@
+{
+  "version": "voice-session-model.20261226.1",
+  "verifiedAt": "2026-12-26T21:49:34+08:00",
+  "sourceCommit": "04e758247a85943ea1aa3dfe2de1698d03896739",
+  "mergePRs": [
+    488,
+    489,
+    490
+  ],
+  "previousRunningCommit": "11431b48484c39279a8eeaebdde1fe4b4966e571",
+  "filesSha256": "664be2948af103ac48ea39da759bda921fcb34199d344e7f3099567bc1b26151",
+  "iosShellRevision": "b303b6ba85e39dcb3b2eea1b7b8c2926d9d5c30af842882b1f86e6c36200fdb6",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2026-12-26 21:38:33 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2026-12-26 21:38:40 CST"
+    }
+  },
+  "platformActivation": {
+    "release": "voice-session-model-20261226",
+    "changePR": 858,
+    "capturePR": 859,
+    "plannedGatewayRestarts": 1,
+    "automaticGatewayRestarts": 0
+  },
+  "validation": [
+    "共享 VLab 验证了跨模型派单、在途切换、清除选择、叫停和挂断。隔离验收环境另有两次真人通话。",
+    "平台先通过一次计划内重启激活会话模型选择。之后 Voice 独立切换两个节点，切换期间 Gateway 进程和配置保持不变。两个节点均恢复接入，提交、文件摘要和 iOS 共用页面修订一致。",
+    "正式网页服务实际读取的 388 个文件与发布包逐一匹配。正式 HTTPS 网页、电视入口及七项资源核对通过。首页能打开和关闭当日更新日志。",
+    "正式服务使用独立测试会话验证八单。七单完成并核实模型、工具回执和结果，另一单叫停并确认两个测试进程退出。覆盖前后单上下文、追加与跟进、清除选择、长结果展示及挂断后继续执行且不补播。",
+    "Ultra 后台任务的模型记录与 Fireworks Nexus 成功回执一致。网页及 iPhone 的 Ultra 接听路径分别完成真实订阅请求。测试窗口未见 OpenRouter 请求。"
+  ],
+  "limits": [
+    "正式服务验证使用模拟语音输入和播报，模型与后台工具真实执行。未在生产拨打真人电话，未发布原生 App 或固件。",
+    "平台启动时旧版网页服务等待 Gateway 并自动重试，随后恢复。切换后的语音服务复查正常。启动时飞书补收的时序问题另行跟踪。"
+  ]
+}

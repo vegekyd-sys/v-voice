@@ -231,6 +231,9 @@ test('the iPhone summary remains one short action, independent of duration and p
 test('the older bound shell snapshot is compacted only for the exact known handoff shape',()=>{
  const before=task({activity:'background',stage:'手机：已交给手机上的 Poki（已做 3 步）',step:7});
  assert.equal(phonePresentation(before).step,3);
+ assert.equal(phonePresentation({...before,stage:'手机：已交给手机执行（已做 12 步）'}).step,12);
+ assert.equal(phonePresentation({...before,stage:'手机：有一步在等你在手机上确认，确认后才能继续'}).needsApproval,true);
+ assert.equal(phonePresentation({...before,stage:'手机：有一步在等你在手机上确认，确认前 Poki 不会继续'}).needsApproval,true);
  assert.equal(resolveStatus(connected({tasks:[before]}).get(),84000).text,'正在操作手机');
  assert.equal(phonePresentation({...before,stage:'手机：调查使用趋势'}),null);
  assert.equal(phonePresentation({...before,stage:'手机：已交给手机上的 Poki（已做 3 步） other'}),null);
@@ -259,4 +262,16 @@ test('short captions use the live participant, final speaker and the sentence un
   assert.equal(callCaption(state,rows,{who:'v',text:'甲。'},true).text,'甲。');
   assert.equal(callCaption(state,rows,null,true).label,'V');
   assert.equal(callCaption(state,rows,null).label,'说话人 B');
+});
+
+test('photos stay in capture order between the original line and a later reply, outside the transcript', () => {
+  const photo = (key, after) => ({key, after, role:'user', photo:true, complete:true});
+  const empty = {history:[], current:[]};
+  assert.equal(splitTurns(empty, [photo('first')]).now[0].key, 'first');
+  const history = [{key:'hello', role:'assistant', at:1}, {key:'reply', role:'assistant', at:2}];
+  const photos = [photo('a','hello'), photo('b','hello')];
+  const {earlier, now} = splitTurns({history, current:[]}, photos);
+  assert.deepEqual(earlier.map(r=>r.key), ['hello']);
+  assert.deepEqual(conversationItems(now).map(r=>r.key), ['a','b','reply']);
+  assert.equal(history.length, 2);
 });

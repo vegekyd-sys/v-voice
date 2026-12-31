@@ -899,6 +899,52 @@ test('before a pair a first background needs a reference reply and a fresh suppr
   assert.deepEqual(calls,[5100]);
 });
 
+test('quiet before a new voice cannot isolate its first words during an Ultra reply',async t=>{
+  for (const mode of ['quiet','continuous','clear','hole','late','error','reset','classic']) {
+    const history=activityLog(), starts=[];
+    let relation,at=0,from=0;
+    const room=observeRoom({speakerTurns:true,preserveMix:true,guardEnrollment:mode!=='classic',
+      evidence:{between:(a,b)=>{
+        const voicedMs=Math.max(0,b-Math.max(a,from));
+        return {voice:voicedMs>=100,voicedMs,peakDb:voicedMs?-20:-67};
+      }},
+      tracker:{push(){},pin(){},close(){},async verifyWindow(){return 'one';},
+        overlaps:(a,b)=>[{ms:b-a,segment:{id:'a',speakerId:'one'}}],
+        watchActivity:()=>({...history,enroll(){},current:()=> 'other',relation:()=>relation,
+          isolating:()=>starts.length>0,frame:x=>x,overlap:now=>starts.push(now),close(){},
+          balance(a,b,read) {
+            if (mode==='error') throw new Error('audio window expired');
+            return history.balance(a,b,read);
+          }})}});
+    t.after(()=>room.close());
+    function say(ms) {
+      const start=at;at+=ms;
+      room.push(Buffer.alloc(ms*32,12));
+      room.hear({start,end:at,text:'line',final:true,utterance:{additions:{speaker_id:1}}});
+      room.answered(room.accepted('q'+at));
+    }
+    say(3600);
+    await new Promise(done=>setImmediate(done));
+    relation='reference';say(1800);
+    room.playbackStarted('reply');
+    from=at+1440;
+    const duration=mode==='quiet' || mode==='classic'?1560:3000;
+    for (let offset=-1440;offset<duration;offset+=20) {
+      const raw=Buffer.alloc(640,offset<0?0:12);
+      at+=20;
+      room.push(raw,mode==='reset' && offset===1260,true);
+      if (at%60===0 && !(mode==='hole' && offset===1180) && !(mode==='late' && offset>1300)) {
+        const clear=mode==='clear' && offset>=0 && offset<2340;
+        history.add(at,clear?.95:.02,!clear,clear?1e7:0);
+      }
+      assert.equal(room.focused(raw,true,true),raw);
+    }
+    if (mode==='continuous') assert(starts.length===1 && starts[0]-from>=1700);
+    else if (mode==='classic') assert(starts.length===1 && starts[0]-from<=160);
+    else assert.deepEqual(starts,[],mode);
+  }
+});
+
 test('simultaneous voices start focus during the question only with a fresh independent caller match',t=>{
   let events,live,relation,voiced=true,isolating=false;
   const started=[],pauses=[];

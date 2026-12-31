@@ -1,4 +1,6 @@
-import {createVoiceProbe} from './voice-probe.mjs';
+import {MicResampler} from './mic-resampler.mjs';
+import {createResidual} from './residual-echo.mjs';
+import {createVoiceProbe, createOverlapMeter, createCaptureProtection} from './voice-probe.mjs';
 import {modelTraits} from './model-traits.mjs';
 import {iphoneBrowserEcho,openPhoneEcho} from './phone-echo.mjs';
 import {createTvMicEncoder, createTvOpusDecoder, warmTvOpus} from './tv-opus.mjs';
@@ -95,13 +97,18 @@ const DUCK_GAIN = ${DUCK_GAIN}, DUCK_STEP = ${DUCK_STEP};
 class Speaker extends AudioWorkletProcessor {
  constructor(options){super();const prefill=options?.processorOptions?.prefillMs??120,growMs=options?.processorOptions?.prefillGrowMs??0,maxMs=options?.processorOptions?.prefillMaxMs??prefill;this.reference=options?.processorOptions?.renderReference===true;this.ref=new Float32Array(Math.round(sampleRate/50));this.refPos=0;
  if(!Number.isFinite(prefill)||prefill<0||prefill>1000||!Number.isFinite(growMs)||growMs<0||!Number.isFinite(maxMs)||maxMs>1000)throw Error('Invalid playback buffer');
+ this.trim=0;this.trimGain=1;this.level=1;this.protectedFrames=0;
  this.outputMuted=false;this.gain=1;this.gainTarget=1;this.queue=new PcmPlaybackQueue(sampleRate,prefill,undefined,{growMs,maxMs,burstStartMs:options?.processorOptions?.burstStartMs});this.epoch=0;this.tick=0;this.firstNonzeroAt=null;
- this.port.onmessage=({data:e})=>{if(e.type==='clear'){this.epoch=e.epoch;this.queue.clear();this.gainTarget=1;}
+ this.port.onmessage=({data:e})=>{if(e.type==='clear'){this.epoch=e.epoch;this.queue.clear();this.gainTarget=1;this.trim=0;this.level=1;}
+ else if(e.type==='capture-trim'&&e.epoch===this.epoch&&!this.queue.paused&&e.db>=6&&e.db<=9){
+   this.trim=Math.ceil(sampleRate*.45);this.trimGain=10**(-e.db/20);
+ }
  else if(e.type==='duck'&&e.epoch===this.epoch)this.gainTarget=e.ducked===true?DUCK_GAIN:1;
  else if(e.type==='output-mute')this.outputMuted=e.muted===true;
  else if(e.type==='hold'&&e.epoch===this.epoch)this.queue.hold();
  else if(e.type==='pause'&&e.epoch===this.epoch){
    this.queue.paused=e.paused===true;
+   if(this.queue.paused){this.trim=0;this.level=1;}
    if(e.responseId)this.port.postMessage({type:'cursor',epoch:this.epoch,responseId:e.responseId,paused:this.queue.paused,frames:Math.max(0,this.queue.consumed-e.offset)});
  }
  else if(e.type==='done'&&e.epoch===this.epoch)this.queue.end();
@@ -109,15 +116,42 @@ class Speaker extends AudioWorkletProcessor {
  process(inputs,outputs){const out=outputs[0]?.[0];if(!out)return true;
  const before=this.queue.frames;this.queue.render(out,currentTime);if(this.outputMuted)out.fill(0);
  else if(this.gain!==1||this.gainTarget!==1)for(let i=0;i<out.length;i++){this.gain+=(this.gainTarget-this.gain)*DUCK_STEP;if(Math.abs(this.gain-this.gainTarget)<.001)this.gain=this.gainTarget;out[i]*=this.gain;}
+ // A short, nonzero gain envelope separate from the model's pause.
+ // Expire in samples even when no more microphone messages arrive.
+ if(this.trim||this.level!==1){
+   const target=this.trim ? this.trimGain : 1;
+   const step=.0006;
+   if(this.trim){
+     if(before>0&&!this.outputMuted&&!this.queue.paused)this.protectedFrames+=out.length;
+     this.trim=Math.max(0,this.trim-out.length);
+   }
+   for(let i=0;i<out.length;i++){
+     this.level+=(target-this.level)*step;
+     if(Math.abs(target-this.level)<.001)this.level=target;
+     out[i]*=this.level;
+   }
+ }
  if(this.firstNonzeroAt===null){const index=out.findIndex(value=>value!==0);if(index>=0){this.firstNonzeroAt=currentTime+index/sampleRate;this.port.postMessage({type:'first-render',epoch:this.epoch,contextTime:this.firstNonzeroAt});}}
  if(this.reference)for(const value of out){this.ref[this.refPos++]=value;if(this.refPos===this.ref.length){this.port.postMessage({type:'render-reference',epoch:this.epoch,sampleRate,buffer:this.ref.buffer},[this.ref.buffer]);this.ref=new Float32Array(Math.round(sampleRate/50));this.refPos=0;}}
- if(++this.tick%8===0||before>0&&this.queue.frames===0)this.port.postMessage({type:'playback',epoch:this.epoch,consumed:this.queue.consumed,underflows:this.queue.underflows,burstStarts:this.queue.burstStarts,burstUnderflows:this.queue.burstUnderflows,stretchedMs:Math.round(this.queue.stretched*1000/sampleRate),lastPlayedAt:this.queue.lastPlayedAt,playing:this.queue.playing&&!this.queue.paused&&!this.outputMuted});return true;}
+ if(++this.tick%8===0||before>0&&this.queue.frames===0)this.port.postMessage({type:'playback',epoch:this.epoch,consumed:this.queue.consumed,protectionMs:Math.round(this.protectedFrames*1000/sampleRate),underflows:this.queue.underflows,burstStarts:this.queue.burstStarts,burstUnderflows:this.queue.burstUnderflows,stretchedMs:Math.round(this.queue.stretched*1000/sampleRate),lastPlayedAt:this.queue.lastPlayedAt,playing:this.queue.playing&&!this.queue.paused&&!this.outputMuted});return true;}
 }
+const MicResampler = ${MicResampler.toString()};
 class Mic extends AudioWorkletProcessor {
- constructor(){super();this.sum=0;this.count=0;this.phase=0;this.frame=new Int16Array(480);this.index=0;}
- process(inputs){const data=inputs[0]?.[0];if(data)for(const value of data){this.sum+=value;this.count++;this.phase+=24000;
- if(this.phase>=sampleRate){this.phase-=sampleRate;const v=Math.max(-1,Math.min(1,this.sum/this.count));this.frame[this.index++]=Math.round(v*(v<0?32768:32767));this.sum=0;this.count=0;
- if(this.index===480){this.port.postMessage(this.frame.buffer,[this.frame.buffer]);this.frame=new Int16Array(480);this.index=0;}}}return true;}
+ constructor(){
+  super();
+  this.frame=new Int16Array(480);this.index=0;
+  this.converter=new MicResampler(sampleRate,value=>this.write(value));
+ }
+ write(value){
+  const v=Math.max(-1,Math.min(1,value));
+  this.frame[this.index++]=Math.round(v*(v<0?32768:32767));
+  if(this.index===480){this.port.postMessage(this.frame.buffer,[this.frame.buffer]);this.frame=new Int16Array(480);this.index=0;}
+ }
+ process(inputs){
+  const data=inputs[0]?.[0];
+  if(data)this.converter.process(data);
+  return true;
+ }
 }
 registerProcessor('v-direct-speaker',Speaker);registerProcessor('v-direct-mic',Mic);`;}
 // Some Android TV WebViews intermittently run AudioWorklet output at ~0.62x
@@ -337,8 +371,8 @@ export function observeAudioMeters({context,input,output,onLevel,inputLevel}) {
 // the page being suspended rather than the link.
 export const LINK_WATCH={silentMs:12000,afterOfflineMs:7000,tickMs:1000,frozenMs:3000};
 const {shedBytes:UPLOAD_SHED_BYTES,resumeBytes:UPLOAD_RESUME_BYTES,stallMS:UPLOAD_STALL_MS}=UPLOAD_BACKPRESSURE;
-export function createRelayAudio({context,stream,reservation,connection,dialStartedAt=performance.now(),onTiming=()=>{},onEvent,onError,onClosed,onPlaybackActivity=()=>{},onAudioLevel,renderReference,startCapture,subscribePcm,prepareCapture,bufferedOutput=false,greeting=true,recordOnConnect=false,inputGated=false,linkWatch=LINK_WATCH,clock=()=>performance.now()}) {
-  let phoneEcho,stopMeter,stopPcm,pcmLevel=0,pcmLevelAt=0,outputMuted=false;
+export function createRelayAudio({context,stream,reservation,connection,dialStartedAt=performance.now(),onTiming=()=>{},onEvent,onError,onClosed,onPlaybackActivity=()=>{},onAudioLevel,renderReference,startCapture,subscribePcm,prepareCapture,bufferedOutput=false,greeting=true,recordOnConnect=false,inputGated=false,turnReview,linkWatch=LINK_WATCH,clock=()=>performance.now()}) {
+  let phoneEcho,residual,protection,stopMeter,stopPcm,pcmLevel=0,pcmLevelAt=0,outputMuted=false;
   const timing=name=>{try{onTiming(name);}catch{}};
   // Recorded Grok packets: 245ms of speech, then a 595ms arrival gap.
   // 400ms protects that real startup cadence; Xiaohe retains its smaller lead.
@@ -358,10 +392,11 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   const probe=reservation.localSpeechYield==='pause'&&nativeCourtesy&&assisted&&!inputGated&&!bufferedOutput?createVoiceProbe({pairedRise:reservation.pairedVoiceProbe===true}):null;
   const nativePause=new NativeSpeechPause(assisted?{minRms:.035,consecutiveOnset:true,trustNativeOnset:false,requireConfirmation:true,probe}:localDuck?{minRms:.025,consecutiveOnset:true}:{});
   let nativePaused=false,currentResponseId=null,responseOffset=0,probeTimer,probeCursor;
-  // The service says whether V's speech is softened rather than stopped while someone speaks.
-  // Agent mode: the only action before a final cut is a reversible
-  // same-line hold on an explicit semantic decision. VAD never changes gain.
+  // Only the agent can pause the line or cut it. The low-rate speakerphone
+  // mixer has no cursor, cannot drop PCM and never publishes a turn.
   const agentYield=Boolean(probe && reservation.provider==='ultra' && reservation.agentYield===true);
+  const overlapMeter=agentYield ? createOverlapMeter(turnReview) : null;
+  const localClips=agentYield && turnReview?.clips;
   let heldId, holdTimer;
   const releaseHold=()=>{clearTimeout(holdTimer);heldId=undefined;};
   const guardHold=(awaitingOnset=false)=>{
@@ -447,7 +482,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     }
     onEvent({type:paused?'playback.duplex-paused':'playback.duplex-resumed',mode:yieldCommand});
   };
-  const flush=(replacing=false)=>{releaseHold();gapAt=null;backendPlayback=false;backendOnset.reset();clearTimeout(probeTimer);nativePause.reset();nativePaused=false;epoch++;responseOffset=written=0;pendingOutput.length=0;outputComplete=false;greetingHeld=false;stats.queuedOutputBytes=0;lastPlayedAt=null;speaker?.port.postMessage({type:'clear',epoch});stats.clears++;activity(false);reportBusy();if(!replacing){ending=null;clearTimeout(tailTimer);}};
+  const flush=(replacing=false)=>{releaseHold();protection?.reset();gapAt=null;backendPlayback=false;backendOnset.reset();clearTimeout(probeTimer);nativePause.reset();nativePaused=false;epoch++;responseOffset=written=0;pendingOutput.length=0;outputComplete=false;greetingHeld=false;stats.queuedOutputBytes=0;lastPlayedAt=null;speaker?.port.postMessage({type:'clear',epoch});stats.clears++;activity(false);reportBusy();if(!replacing){ending=null;clearTimeout(tailTimer);}};
   const checkEnd=()=>{if(closed||!ending)return;
     if(context.state==='running'&&lastPlayedAt!==null&&stats.queuedOutputBytes===0&&context.currentTime>=lastPlayedAt+.75){stats.playbackDrained=true;send({type:'playback.drained',callId:ending});ending=null;}
     else tailTimer=setTimeout(checkEnd,100);
@@ -474,7 +509,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     stats.trackMuted=inputTrack?.muted===true;stats.trackEnabled=inputTrack?.enabled===true;stats.trackLive=inputTrack?.readyState==='live';
     stats.pageHidden=globalThis.document?.hidden===true;
     if(globalThis.document?.documentElement?.dataset.tv==='true')document.documentElement.dataset.voicePlaybackClock=JSON.stringify({wallMs:stats.outputClockWallMs,audioMs:stats.outputClockAudioMs,ratio:stats.outputClockRatio,buffered:stats.bufferedOutput===1,underflows:stats.underflows,queuedBytes:stats.queuedOutputBytes,outputBytes:stats.outputBytes});
-    send({type:'playback.stats',...stats});
+    send({type:'playback.stats',...stats,...overlapMeter?.snapshot(),...protection?.snapshot()});
   };
   context.addEventListener?.('statechange',stateChanged);
   const transfer=buffer=>speaker.port.postMessage({type:'audio',buffer,epoch},[buffer]);
@@ -537,15 +572,17 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       if(value.type==='uplink.lag'){uplinkBehind=value.behind===true;if(Number.isFinite(value.lagMs))stats.uplinkLagMs=value.lagMs;}
       if(value.type==='audio')play(value);
       if(value.type==='audio.clear'){
+        overlapMeter?.clear(performance.now(),value.retiredResponseId);
         if(typeof value.retiredResponseId==='string'){retiredResponses.add(value.retiredResponseId);if(retiredResponses.size>256)retiredResponses.delete(retiredResponses.values().next().value);if(nativeDuplex&&currentResponseId&&currentResponseId!==value.retiredResponseId)return;if(nativeDuplex)currentResponseId=null;}
         flush(value.reason==='response-replaced');
       }
       if(agentYield){
         if(value.type==='input.speech.yield'&&value.responseId&&value.responseId===currentResponseId&&
+            (!value.acoustic || !probe.echo())&&
             (stats.queuedOutputBytes>0||liveGap(performance.now()))){
           heldId=currentResponseId;guardHold(value.awaitingOnset===true);pause(true);
-        }else if(heldId&&value.type==='input.speech.started')guardHold();
-        else if(heldId&&(value.type==='input.speech.ignored'&&value.preservedResponseId===heldId||
+        }else if(heldId&&!value.prior&&value.type==='input.speech.started')guardHold();
+        else if(heldId&&!value.prior&&(value.type==='input.speech.ignored'&&value.preservedResponseId===heldId||
             value.type==='input.speech.stopped'&&value.recognized===false)){releaseHold();pause(false);}
       }
       if(!agentYield&&nativeCourtesy&&value.type==='input.speech.started'&&(stats.queuedOutputBytes>0||liveGap(performance.now()))){nativePause.nativeStarted(performance.now());pause(nativePause.held);}
@@ -605,6 +642,20 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     if(context.state!=='running')await context.resume();
     if(closed)return;
     if(context.state!=='running')throw Error('麦克风和声音已暂停，请轻点页面后重新拨号。');
+    if (!subscribePcm && !renderReference && agentYield && reservation.pairedVoiceProbe===true) {
+      residual=createResidual();
+      stats.echoRemovedFrames=0;
+      // A real narrow-rate duplex device can lose words while playing.
+      // Keep virtual streams, other agents and ordinary wideband paths dry.
+      let settings;
+      try { settings=inputTrack?.getSettings?.(); } catch {}
+      if (Number.isInteger(settings?.sampleRate)) stats.captureHz=settings.sampleRate;
+      for (const key of ['echoCancellation','noiseSuppression','autoGainControl'])
+        if (typeof settings?.[key]==='boolean') stats[key]=settings[key];
+      if (context.sampleRate===16000 && settings?.echoCancellation===true && settings.deviceId)
+        protection=createCaptureProtection();
+      renderReference=(buffer,rate)=>residual.render(new Float32Array(buffer),rate);
+    }
     if (!subscribePcm && !renderReference && iphoneBrowserEcho(reservation.provider, globalThis.navigator)) {
       try { phoneEcho = openPhoneEcho(buffer => receiveInput(buffer)); renderReference = phoneEcho.render; }
       catch { /* The browser microphone still has system echo cancellation. */ }
@@ -635,13 +686,21 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       if(probe&&e.type==='cursor'&&e.responseId===currentResponseId){
         // 24 kHz source frames consumed at the audio-thread pause boundary.
         const playedMs=Math.round(e.frames/24);
+        overlapMeter?.cursor(performance.now(),e.paused,e.responseId);
         probeCursor=e.paused&&nativePause.probing?playedMs:undefined;
         send({type:'playback.cursor',responseId:e.responseId,paused:e.paused,playedMs});
         return;
       }
-      if(e.type==='render-reference'){probe?.render(e.buffer);renderReference?.(e.buffer,e.sampleRate);return;}
+      if(e.type==='render-reference'){
+        const at=performance.now();
+        overlapMeter?.render(at,e.buffer,currentResponseId);
+        if (localClips) localClips.speaker(at,new Float32Array(e.buffer));
+        protection?.render(e.buffer);
+        probe?.render(e.buffer);renderReference?.(e.buffer,e.sampleRate);return;
+      }
       if(e.type==='error'){onError(Error('语音缓存过大，请重新拨号'));return;}
       if(e.type!=='playback')return;
+      if(protection&&Number.isInteger(e.protectionMs)) stats.protectionMs=e.protectionMs;
       // Cumulative per call. A clear cannot erase a fast start followed by a gap.
       if(Number.isSafeInteger(e.burstStarts)){
         stats.burstStarts=e.burstStarts;
@@ -660,11 +719,19 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       // a MediaStream and capture it again on the output audio clock.
       const frame=inputTrack?.enabled===false?new ArrayBuffer(buffer.byteLength):buffer;
       const at=performance.now();if(lastInputAt!==null)stats.maxInputGapMs=Math.max(stats.maxInputGapMs,Math.round(at-lastInputAt));lastInputAt=at;stats.inputFrames++;
-      // Count activity only; never retain samples, labels or device identifiers.
-      const samples=new Int16Array(frame);let energy=0;for(const sample of samples)energy+=(sample/32768)**2;
+      // Activity diagnostics contain no audio, words or device identifiers.
+      const samples=new Int16Array(frame);
+      if(residual?.capture(samples))stats.echoRemovedFrames++;
+      let energy=0;for(const sample of samples)energy+=(sample/32768)**2;
       pcmLevel=Math.sqrt(energy/Math.max(1,samples.length));pcmLevelAt=at;
       if(pcmLevel>=.02)stats.inputActiveFrames++;
       if(ready&&socket.readyState===WebSocket.OPEN){
+        overlapMeter?.input(at,pcmLevel,currentResponseId);
+        if (localClips) localClips.mic(at,samples);
+        if(agentYield&&currentResponseId)probe.remember(samples);
+        const trim=protection?.input(samples,Boolean(currentResponseId&&!nativePaused&&!outputMuted&&
+            stats.queuedOutputBytes>0&&inputTrack.enabled&&!inputTrack.muted));
+        if(trim) speaker.port.postMessage({type:'capture-trim',epoch,db:trim});
         if(nativeCourtesy&&!agentYield)pause(nativePause.observe(frame,stats.queuedOutputBytes>0||liveGap(at),at,outputComplete));
         if(localDuck)pause(nativePause.observe(frame,!backendPlayback&&stats.queuedOutputBytes>0,at)&&nativePause.quietMs<320);
         if(!nativeDuplex&&!inputGated&&backendOnset.observe(frame,backendPlayback&&stats.queuedOutputBytes>0)){
@@ -698,7 +765,9 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   }
   // Whether the call's own audio is queued or late on the way up (as the App's CallCoordinator.uplinkBusy): a camera frame then waits.
   const uplinkBusy=()=>!closed&&((socket?.bufferedAmount??0)>16_000||uplinkBehind);
-  return {ready:promise,stats,uplinkBusy,setOutputMuted(value){outputMuted=value===true;speaker?.port.postMessage({type:'output-mute',muted:outputMuted});if(outputMuted)activity(false);},async start(){
+  return {ready:promise,stats,uplinkBusy,
+    review:agentYield && turnReview ? ()=>turnReview.finish(performance.now(),stats.contextSampleRate,stats.protectionMs) : undefined,
+    setOutputMuted(value){outputMuted=value===true;speaker?.port.postMessage({type:'output-mute',muted:outputMuted});if(outputMuted)activity(false);},async start(){
       // Connecting is not yet a listening call. Starting capture beforehand
       // filled an eight-second PCM queue and aborted legitimate 20s connects.
       // Keep the page-owned microphone grant; attach audio nodes only after
@@ -717,5 +786,5 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       if(!closed)await capture();if(!closed)await startCapture?.();
     },recordListening,inspectListening:id=>send({type:'listening.inspect',id}),
     sendDeviceResult:value=>send(value),sendText:text=>send({type:'text',text}),
-    dispose(){if(closed)return;releaseHold();phoneEcho?.close();opusDecoder?.close();micEncoder?.close();stopPcm?.();stopMeter?.();reportStats();closed=true;clearInterval(statsTimer);clearInterval(markTimer);clearInterval(linkTimer);globalThis.removeEventListener?.('offline',offline);clearTimeout(tailTimer);context.removeEventListener?.('statechange',stateChanged);globalThis.document?.removeEventListener?.('visibilitychange',visible);flush();node?.port.close();node?.disconnect();speaker?.port.close();speaker?.disconnect();source?.disconnect();quietGain?.disconnect();socket.close();}};
+    dispose(){if(closed)return;releaseHold();residual?.reset();phoneEcho?.close();opusDecoder?.close();micEncoder?.close();stopPcm?.();stopMeter?.();reportStats();closed=true;clearInterval(statsTimer);clearInterval(markTimer);clearInterval(linkTimer);globalThis.removeEventListener?.('offline',offline);clearTimeout(tailTimer);context.removeEventListener?.('statechange',stateChanged);globalThis.document?.removeEventListener?.('visibilitychange',visible);flush();node?.port.close();node?.disconnect();speaker?.port.close();speaker?.disconnect();source?.disconnect();quietGain?.disconnect();socket.close();}};
 }

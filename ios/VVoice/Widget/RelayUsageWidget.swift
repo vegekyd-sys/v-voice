@@ -91,7 +91,7 @@ private struct UsageTimeline: TimelineProvider {
 
 struct RelayUsageWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "com.versa.vvoice.relay-usage", provider: UsageTimeline()) { entry in
+        StaticConfiguration(kind: UsageWidgetAccess.kind, provider: UsageTimeline()) { entry in
             UsageCard(entry: entry)
                 .privacySensitive()
         }
@@ -202,8 +202,21 @@ private struct UsageCard: View {
                 }
                 Spacer(minLength: 0)
                 if entry.preview { Text("示例") }
-                else if !small, let snapshot = entry.snapshot {
-                    Text("更新 \(Date(timeIntervalSince1970: snapshot.updated), format: .dateTime.hour().minute())")
+                else {
+                    if !small, let snapshot = entry.snapshot {
+                        Text("更新 \(Date(timeIntervalSince1970: snapshot.updated), format: .dateTime.hour().minute())")
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    Button(intent: RefreshRelayUsageIntent()) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .frame(width: 26, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("刷新订阅用量")
+                    .padding(.vertical, -3)
                 }
             }
             .font(.caption2).foregroundStyle(secondary)
@@ -315,11 +328,18 @@ private struct UsageCard: View {
         }
     }
 
+    // Keep the meters aligned and reserve extra label space only for longer names.
+    private var compactLabelWidth: CGFloat {
+        let hasLongName = subscriptions.contains { shortName($0).count > 6 && (small || $0.name != highest?.0.name) }
+        return hasLongName ? (small ? 52 : 56) : (small ? 41 : 43)
+    }
+
     private func compactRow(_ row: Provider) -> some View {
         let value = limiting(row)
         return HStack(spacing: 4) {
             Text(shortName(row)).font(.system(size: small ? 11 : 12, weight: .medium))
-                .frame(width: small ? 41 : 43, alignment: .leading)
+                .allowsTightening(true).minimumScaleFactor(0.85)
+                .frame(width: compactLabelWidth, alignment: .leading)
             if let value {
                 meter(value)
                 Text(percent(value)).font(.system(size: small ? 12 : 13, weight: .semibold, design: .rounded))

@@ -56,7 +56,7 @@ export const clock = ms => {
 // A version-one iOS snapshot may still contain a stage from the first personal
 // candidate. Decode only its exact protocol, never the caller's words.
 export function phonePresentation(task) {
-  const legacy = task.activity === 'background' && /^手机：(已交给手机上的 Poki|有一步在等你在手机上确认，确认前 Poki 不会继续|那一步的确认已经处理了)(?:（已做 (\d{1,6}) 步）)?$/u.exec(task.stage ?? '');
+  const legacy = task.activity === 'background' && /^手机：(已交给手机(?:执行|上的 Poki)|有一步在等你在手机上确认，(?:确认后才能继续|确认前 Poki 不会继续)|那一步的确认已经处理了)(?:（已做 (\d{1,6}) 步）)?$/u.exec(task.stage ?? '');
   if (task.activity !== 'phone' && !legacy) return null;
   const needsApproval = task.stage === '等待本人确认' || Boolean(legacy && legacy[1].startsWith('有一步'));
   const connecting = task.stage === '连接手机';
@@ -136,8 +136,15 @@ function voiceStatus(state, now) {
  * said to V. Side talk V did not take up (notForV, listenOnly) stays inside V's turn, so a
  * lesson keeps its place on screen instead of dropping into the quiet history.
  */
-export function splitTurns(snapshot) {
+export function splitTurns(snapshot, photos = []) {
   const rows = orderedTranscriptRows(snapshot);
+  // Native snapshots use call start + row index, not wall-clock time.
+  // Anchor a photo to the last visible line without changing the transcript.
+  for (let i = photos.length - 1; i >= 0; i--) {
+    const photo = photos[i];
+    const index = photo.after ? rows.findLastIndex(row => row.key === photo.after) + 1 : 0;
+    rows.splice(index, 0, photo);
+  }
   let start = rows.findLastIndex(row => row.role === 'user' && !row.notForV && !row.listenOnly);
   if (start < 0) start = rows.findLastIndex(row => row.role === 'user');
   if (start < 0) start = Math.max(0, rows.length - 1);

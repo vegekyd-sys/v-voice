@@ -126,11 +126,18 @@ function continuation(hint, mapped, at) {
 
 export function withTiming({primary,secondary,options,stats={}}) {
   let after=0, spans=[], boundary, pending=[], queued=0, ready=false, off=false, closed=false, aux;
+  let offered=false;
+  function revoke() {
+    if (!offered) return;
+    offered=false;
+    try { options.onPlaybackWithdrawal?.(); } catch { /* The witness cannot block ASR. */ }
+  }
   Object.assign(stats,{failed:0,ready:0,samples:0,wordsSeen:0,rows:0,matched:0,finals:0,
     matchedFinals:0,tails:0,whole:0,interior:0,peakUs:0});
   const stop=()=>{
     if(off)return;
     off=true; boundary=undefined; pending=[]; spans=[];queued=0;
+    revoke();
     try{aux?.close();}catch{}
   };
   const fail=()=>{if(!off)stats.failed++;stop();};
@@ -237,11 +244,17 @@ export function withTiming({primary,secondary,options,stats={}}) {
           try {
             boundary=undefined;
             const recent=rows(event).at(-1);
-            if (ready && options.onPlaybackDraft && recent && recent.start_time>=after &&
-                typeof recent.text==='string' && recent.text.length<=256) {
-              const end=recent.end_time>recent.start_time ? recent.end_time : recent.words?.at(-1)?.end_time;
-              if(Number.isSafeInteger(end) && end>recent.start_time && end<=stats.samples/16)
+            if (ready && options.onPlaybackDraft && Array.isArray(event?.body?.result?.utterances)) {
+              // A new word snapshot replaces the previous one, even if it
+              // withdrew every word. A transport acknowledgement is not a
+              // snapshot. It has no reason to invalidate a pending read.
+              const end=recent?.end_time>recent?.start_time ? recent.end_time : recent?.words?.at(-1)?.end_time;
+              if (Number.isSafeInteger(recent?.start_time) && recent.start_time>=after &&
+                  typeof recent.text==='string' && recent.text.length<=256 && lexical(recent.text).value &&
+                  Number.isSafeInteger(end) && end>recent.start_time && end<=stats.samples/16) {
+                offered=true;
                 options.onPlaybackDraft(recent.text,recent.start_time,end);
+              } else revoke();
             }
             if (recent?.definite===true && Array.isArray(recent.words)) {
               const timed=clockWords(recent.words).slice(-6);
@@ -292,7 +305,7 @@ export function withTiming({primary,secondary,options,stats={}}) {
   };
   if(main.discardInput){
     const discard=main.discardInput.bind(main);
-    main.discardInput=()=>{after=(stats.samples+queued/2)/16;spans=[];boundary=undefined;return discard();};
+    main.discardInput=()=>{after=(stats.samples+queued/2)/16;spans=[];boundary=undefined;revoke();return discard();};
   }
   main.close=()=>{if(!closed){closed=true;stop();return close();}};
   return main;

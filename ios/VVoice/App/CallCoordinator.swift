@@ -407,6 +407,9 @@ import VVoiceCore
     }
     func forget() {
         guard !active, !bindingInProgress else { return }
+        #if PRIVATE_PHONE
+        PhonePanel.disconnect()
+        #endif
         api.forget(); synchronizeBindings(); detail = "请从飞书或网页电话获取链接并绑定会话"
     }
     func startOrContinue(fromIntent: Bool = false) async throws {
@@ -424,6 +427,9 @@ import VVoiceCore
         if fromIntent, !activitiesEnabled { throw VoiceError.liveActivity }
         let retiring = reconcileActivities()
         guard let owner = state.begin() else { return }
+        #if PRIVATE_PHONE
+        PhonePanel.callAudio(true)
+        #endif
         CallDiagnostics.record("call.start")
         lastFailure = nil
         conversation.reset(); h5AvatarRevision = 0; autoOpenDocumentID = nil; documents.removeAll(); tasks.removeAll(); presentationID = owner.uuidString
@@ -1325,6 +1331,9 @@ import VVoiceCore
         CallDiagnostics.record("call.failed", code: String(describing: lastFailure))
         avatar.end()
         state.finish(.failed); stopMedia(); detail = normalized(error).localizedDescription
+        #if PRIVATE_PHONE
+        PhonePanel.callAudio(false)
+        #endif
         UINotificationFeedbackGenerator().notificationOccurred(.error)
         finishActivity(phase: .failed)
         if let id = voiceID {
@@ -1348,6 +1357,9 @@ import VVoiceCore
         recovery?.cancel(); recovery = nil; recoveryDeadline?.cancel(); recoveryDeadline = nil
         avatar.end()
         state.finish(.ended); stopMedia(); filmSound.clear()
+        #if PRIVATE_PHONE
+        PhonePanel.callAudio(false)
+        #endif
         CallDiagnostics.record("call.end")
         let id = voiceID; voiceID = nil
         captionUpdate?.cancel(); captionUpdate = nil

@@ -1,0 +1,41 @@
+{
+  "version": "voice-iphone-control.20261229.1",
+  "verifiedAt": "2026-12-29T17:36:26+08:00",
+  "sourceCommit": "888957ee0397277648692b38cb6a9d8f4599406e",
+  "mergePRs": [
+    507
+  ],
+  "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/52489955804",
+  "previousRunningCommit": "985ce78c812322b1232b081e8996c43854635126",
+  "filesSha256": "331bf8c7a16327ea6b3d6a401a7d2c89783a4a460212c51262d5f1890b3ee2ce",
+  "iosShellRevision": "f40a19f0118534dd0d6147f4d0ae13e0c4da4855e590d8af453c27e342ab7aaa",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Tue 2026-12-29 17:31:26 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Tue 2026-12-29 17:31:41 CST"
+    }
+  },
+  "ios": {
+    "verifiedShellBuild": 73,
+    "delivery": "H5",
+    "newNativeInstall": false,
+    "ownerDevelopmentOnly": true,
+    "bindingChange": false
+  },
+  "validation": [
+    "网页和设备两台服务均在空闲时切换，已恢复接入。发布包 393 个文件通过核验，公网 10 项资源与发布包一致。两个节点的 iOS 界面版本相同。",
+    "使用个人版 73 模拟器验证了新版更新说明和设置指引。正式页面在手机和桌面宽度均显示「只用 V Voice 就能操作 iPhone」。",
+    "语音端 3157 项测试通过。以模拟手机验证旧节点、新节点搭配原中继和全新环境，覆盖手机操控的本人权限、设备选择、任务结果及拒绝伪造请求。"
+  ],
+  "notVerified": [
+    "本次语音端发布未更换手机安装包、绑定或默认模型，未拨打真实电话、向飞书发消息或向本人手机下发任务。平台和手机节点的上线另行验收。",
+    "普通版本不提供个人执行器。未开放多人使用或验证锁屏操作。"
+  ]
+}

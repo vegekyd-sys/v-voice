@@ -41,6 +41,43 @@ function fixture({late=false,broken=false}={}) {
     },append:x=>f.right.push(x),close(){f.closed++;}};}});
   return f;
 }
+test('an explicit empty or unusable word snapshot retires only the pending auxiliary preview',async()=>{
+  for (const mode of ['empty','punctuation','too long','future','negative','discard','close','failure']) {
+    const events=[];
+    let side,main;
+    const api=withTiming({
+      options:{
+        onResult:e=>events.push(e),
+        onPlaybackDraft:(text,start,end)=>events.push({text,start,end}),
+        onPlaybackWithdrawal:()=>events.push('withdraw'),
+      },
+      primary:opts=>{main=opts;return {async connect(){},append(){},discardInput(){},close(){}};},
+      secondary:opts=>{side=opts;return {async connect(){},append(){},close(){}};},
+    });
+    await api.connect();
+    api.append(Buffer.alloc(32000));
+    side.onResult({body:{result:{utterances:[]}}});
+    side.onResult(packet(row));
+    side.onResult({body:{result:{}}});
+    assert.deepEqual(events,[{text:row.text,start:100,end:800}],mode);
+    if (mode==='discard') api.discardInput();
+    if (mode==='failure') side.onError(new Error('unavailable'));
+    if (mode==='close') api.close();
+    if (mode==='empty') side.onResult({body:{result:{utterances:[]}}});
+    if (mode==='negative') side.onResult(packet({...row,start_time:-1}));
+    if (mode==='future') side.onResult(packet({...row,end_time:1001}));
+    if (mode==='too long') side.onResult(packet({...row,text:'x'.repeat(257)}));
+    if (mode==='punctuation') side.onResult(packet({...row,text:'， 。'}));
+    side.onResult({body:{result:{utterances:[]}}});
+    assert.deepEqual(events.slice(1),['withdraw'],mode);
+    if (mode!=='close'){
+      const sample=packet(row);
+      main.onResult(sample);
+      assert.equal(events.at(-1),sample);
+      api.close();
+    }
+  }
+});
 test('the primary publishes immediately, even on slow startup, synchronous failure or stale auxiliary callbacks',async()=>{
   const f=fixture({late:true});
   await f.api.connect();

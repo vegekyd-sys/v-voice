@@ -135,11 +135,11 @@ test('a staged output overflow retires only that lane and leaves the live call u
 
 test('browser audio lifecycle counters reach the audit through a fixed scalar whitelist',async t=>{
  const f=await fixture();t.after(()=>f.service.dispose());
- f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.stats',inputBytes:960,contextState:'interrupted',contextTimeMs:2000,inputFrames:1,trackLive:true,trackMuted:false,pageHidden:false,audio:'SECRET',deviceId:'SECRET'})),false);
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.stats',inputBytes:960,contextState:'interrupted',echoRemovedFrames:1,captureHz:48000,echoCancellation:true,noiseSuppression:true,autoGainControl:false,captureLossDb:7,captureLossEvents:1,captureTrimDb:7,protectionMs:2850,overlapStarts:2,overlapStops:1,overlapWithinSecond:1,lastOverlapStopMs:816,audibleReturns:0,contextTimeMs:2000,inputFrames:1,trackLive:true,trackMuted:false,pageHidden:false,audio:'SECRET',deviceId:'SECRET'})),false);
  const row=f.audit.find(e=>e.type==='client.playback-stats');
- assert.deepEqual(row.stats,{inputBytes:960,inputFrames:1,contextTimeMs:2000,trackMuted:false,trackLive:true,pageHidden:false,contextState:'interrupted'});
+ assert.deepEqual(row.stats,{inputBytes:960,inputFrames:1,contextTimeMs:2000,trackMuted:false,echoRemovedFrames:1,captureHz:48000,echoCancellation:true,noiseSuppression:true,autoGainControl:false,captureLossDb:7,captureLossEvents:1,captureTrimDb:7,protectionMs:2850,overlapStarts:2,overlapStops:1,overlapWithinSecond:1,lastOverlapStopMs:816,audibleReturns:0,trackLive:true,pageHidden:false,contextState:'interrupted'});
  assert(!JSON.stringify(row).includes('SECRET'));
- f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.stats',inputFrames:-1,contextState:'SECRET',trackLive:'SECRET'})),false);
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.stats',inputFrames:-1,echoRemovedFrames:'SECRET',captureTrimDb:-3,captureLossDb:'SECRET',captureLossEvents:1.1,protectionMs:'SECRET',captureHz:1e10,echoCancellation:{},noiseSuppression:1,autoGainControl:[],overlapStarts:-1,overlapStops:'SECRET',audibleReturns:[],overlapWithinSecond:1.1,lastOverlapStopMs:1e10,contextState:'SECRET',trackLive:'SECRET'})),false);
  assert.deepEqual(f.audit.filter(e=>e.type==='client.playback-stats').at(-1).stats,{});
 });
 
@@ -5103,14 +5103,14 @@ test('iPhone task uses the pinned personal DM for the native iOS owner and keeps
  assert(!owner.upstream.sent.some(e=>e.item?.output?.includes('working')),'instant terminal is not an in-progress ack');
  assert(owner.upstream.sent.some(e=>e.item?.output?.includes('示例播放器已经播放示例歌')));
  assert.deepEqual(owner.invocations.filter(a=>a?.name?.startsWith('iphone_')).map(a=>[a.name,a.sessionKey,a.agentId,a.args]),
-   [['iphone_ask_poki',key,'makaron',{task:'示例播放器播放示例歌',holder:'voice',details:true}]]);
+   [['iphone_control',key,'makaron',{task:'示例播放器播放示例歌',holder:'voice',details:true}]]);
  assert(effects().some(e=>e.op==='task.upsert'&&e.activity==='phone'&&e.stage==='连接手机'));
  assert(!JSON.stringify(owner.audit.filter(e=>e.callId==='phone-1')).includes('示例歌'));
  const actor={...config,ownerMedia:false,actorScoped:true,registeredPhone:true,toolIdentity:{openId:'ou_fixture',tenantKey:'tenant',appId:'app'}};
  const reentered=await fixture(receive,'grok',actor);t.after(()=>reentered.service.dispose());
  assert(declared(reentered));
  reentered.call('iphone_task',{task:'打开计算器'},'phone-2');
- assert(await until(()=>reentered.invocations.some(x=>x.name==='iphone_ask_poki'&&x.sessionKey===key)));
+ assert(await until(()=>reentered.invocations.some(x=>x.name==='iphone_control'&&x.sessionKey===key)));
  const groupKey='agent:makaron:feishu:group:oc_backup', sent=[];
  const groupPhone={groupKey,ownerKey:key,invoke:async args=>{sent.push(args);return (await receive()).output.details.structuredContent;}};
  const opts={...actor,registeredPhone:false,sessionKey:groupKey,groupPhone};
@@ -5119,7 +5119,7 @@ test('iPhone task uses the pinned personal DM for the native iOS owner and keeps
  group.call('iphone_task',{task:'播放示例歌'},'group-phone');
  assert(await until(()=>sent.length===1));
  assert.deepEqual(sent,[{task:'播放示例歌'}]);
- assert.equal(group.invocations.filter(x=>x?.name==='iphone_ask_poki').length,0);
+ assert.equal(group.invocations.filter(x=>x?.name==='iphone_control').length,0);
  for(const diff of [{groupPhone:null},{toolIdentity:{openId:'ou_other'}},{sessionBound:false},
    {unidentified:true},{sessionKey:groupKey+'2'},{groupPhone:{...groupPhone,ownerKey:key+'2'}}]){
    const denied=await fixture(receive,'grok',{...opts,...diff});t.after(()=>denied.service.dispose());
@@ -5149,7 +5149,7 @@ test('iPhone task relinquishes voice polling only when the iOS call hangs up',as
  await f.service.close(f.reservation.voiceSessionId);
  assert(await until(()=>events.length===1));
  assert.equal(events[0].status,'detached');
- assert.equal(f.invocations.filter(a=>a.name==='iphone_ask_poki').length,1);
+ assert.equal(f.invocations.filter(a=>a.name==='iphone_control').length,1);
 });
 
 test('an iPhone job stays quiet through all three Seed progress intervals and delivers the actual verdict',async t=>{
@@ -5187,7 +5187,7 @@ for(const model of ['seedrealtime','seeduplex']){
   const f=await fixture(async a=>a.args.check?finish.promise:accept.promise,model,
     {ownerMedia:true,iphone,traitsFor:currentTraits,apiKeys:{[model]:'fixture'},auditToolArguments:true});
   t.after(()=>f.service.dispose());
-  const starts=()=>f.invocations.filter(a=>a.name==='iphone_ask_poki'&&a.args.task);
+  const starts=()=>f.invocations.filter(a=>a.name==='iphone_control'&&a.args.task);
   const spoken=()=>f.upstream.sent.filter(e=>e.type==='speech_text_buffer.commit').map(e=>e.text);
   phoneTurn(f,'在手机上打开示例时钟','first');
   f.event({type:'response.created',response:{id:'r'}});
@@ -5259,7 +5259,7 @@ for (const opening of ['', '我看看书签。']) test('Ultra preserves iPhone s
  });
  t.after(()=>f.service.dispose());
  f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'示例手机请求'})),false);
- assert(await until(()=>f.invocations.some(a=>a.name==='iphone_ask_poki')));
+ assert(await until(()=>f.invocations.some(a=>a.name==='iphone_control')));
  assert.equal(requests.length,1);
  const {type,...schema}=IPHONE_TOOLS[0];
  const modelSchema=schemas[0].find(tool=>tool.name==='iphone_task');
@@ -5268,9 +5268,9 @@ for (const opening of ['', '我看看书签。']) test('Ultra preserves iPhone s
  assert.deepEqual(modelSchema.parameters.required,['voice',...schema.parameters.required]);
  assert.deepEqual({...modelSchema,parameters:{...modelSchema.parameters,properties,
    required:modelSchema.parameters.required.slice(1)}},schema);
- assert(!Object.hasOwn(f.invocations.find(a=>a.name==='iphone_ask_poki').args,'voice'));
+ assert(!Object.hasOwn(f.invocations.find(a=>a.name==='iphone_control').args,'voice'));
  assert(!requests[0][0].content.includes(IPHONE_ROUTING));
- assert.equal(f.invocations.find(a=>a.name==='iphone_ask_poki').args.task,task);
+ assert.equal(f.invocations.find(a=>a.name==='iphone_control').args.task,task);
  ack.resolve(phoneReceipt({state:'working',status:'working'}));
  const results=()=>requests.map(messages=>messages.find(m=>m.role==='tool'&&m.tool_call_id==='owner-tool')?.content).filter(Boolean).map(JSON.parse);
  if (!opening) assert(await until(()=>results().some(e=>e.accepted===true)));
@@ -5291,7 +5291,7 @@ test('Seed iPhone decision cannot start work without the pinned owner, even if t
   t.after(()=>f.service.dispose());
   phoneTurn(f,'示例请求','user');
   assert(!f.upstream.sent.find(e=>e.type==='session.create').session.tools.some(t=>t.name==='iphone_task'));
-  assert(!f.invocations.some(a=>a.name==='iphone_ask_poki'));
+  assert(!f.invocations.some(a=>a.name==='iphone_control'));
  }
  assert.equal(judged,0);
 });
@@ -5305,9 +5305,10 @@ test('Seed simultaneous native and host paths submit once and never claim an off
   phoneTurn(f,'手机上的模拟任务','turn');
   phoneFunction(f,'native-id');
   assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.status==='offline')));
-  assert.equal(f.invocations.filter(a=>a.name==='iphone_ask_poki').length,1);
+  assert.equal(f.invocations.filter(a=>a.name==='iphone_control').length,1);
   assert(!f.upstream.sent.some(e=>JSON.stringify(e).includes('working')));
-  assert(f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&e.text.includes('没有连到')));
+  assert(f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/手机操控未连接.*V Voice/u.test(e.text)));
+  assert(!f.upstream.sent.some(e=>e.type==='speech_text_buffer.commit'&&/poki/iu.test(e.text)));
   assert(!f.client.sent.some(e=>e.stage==='手机操作'));
  }
 });
@@ -5322,7 +5323,7 @@ for(const model of ['seedrealtime','seeduplex']){
    const f=await fixture(async a=>a.args.check?phoneReceipt({state:'done',text:'真实回执示例'}):ack.promise,model,
      {iphone,ownerMedia:true,traitsFor:currentTraits,apiKeys:{[model]:'fixture'}});
    t.after(()=>f.service.dispose());
-   const starts=()=>f.invocations.filter(a=>a.name==='iphone_ask_poki'&&a.args.task);
+   const starts=()=>f.invocations.filter(a=>a.name==='iphone_control'&&a.args.task);
    const decide=()=>decision.resolve(route==='unavailable'?null:{name:route,confidence:route==='clarify'?0.4:0.99});
    phoneTurn(f,'在示例应用内打开第一个条目','one');
    if(first==='decision'){decide();await delay(5);}
@@ -5434,4 +5435,61 @@ test('call control reports a task that finished just before Stop as completed, n
  assert.equal(receipt.ok,false);
  assert.equal(receipt.processCleanupFailures,0);
  assert(f.audit.some(e=>e.type==='backend.completed'&&e.result==='刚刚完成的结果'));
+});
+
+test('portrait six-turn binding: capture, continue, recapture, stale id, revisit, continue',async t=>{
+ const {createAssetShelf,SELF_IMAGE}=await import('../gpt-live-h5/board-assets.mjs');
+ const assets=createAssetShelf({standing:[SELF_IMAGE]}),commands=[];
+ assets.share=async q=>q==='standing:v'?{url:'https://fixture.test/V.jpg'}:null;
+ const f=await fixture(undefined,'grok',{assets,ownerMedia:true,mediaCli:{forCall:async()=>({execute:async command=>{
+  commands.push(command);
+  return {isError:false,media:{kind:'image',url:'https://fixture.test/result'+commands.length+'.jpg'},content:[{type:'text',text:'done'}],details:{status:'completed'}};
+ }})}});
+ t.after(()=>f.service.dispose());
+ const owner=f.reservation.voiceSessionId;
+ const photo=name=>assets.add(owner,{url:'https://fixture.test/'+name+'.jpg',source:'upload',name:'测试原片'}).id;
+ const run=async(images,photo,command=false)=>{
+   const id='portrait'+commands.length;
+   f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'测试请求'+id,item_id:id});
+   const args={kind:'image',prompt:'站在旁边'+id,images,...(photo?{photo}:{})};
+   if(command)f.call('exec',{command:"makaron edit --image-model gpt-image-2.6-flare --image v '站在旁边'"},id);
+   else f.call('create_visual',args,id);
+   assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===id)));
+   return assets.page(owner).assets.at(-1).id;
+ };
+ const a=photo('A'),one=await run(['v'],null,true);
+ await run([one]);
+ const b=photo('B'),two=await run([b,'v']);
+ photo('C');await run([two,'v']);
+ await run([a,'v'],'previous');
+ await run([one],'continue');
+ const refs=commands.map(c=>[...c.matchAll(/https:\/\/fixture.test\/([A-Za-z0-9]+)\.jpg/g)].map(m=>m[1]).join('+'));
+ t.diagnostic('fixture: '+refs.join(','));
+ assert.deepEqual(refs,['A+V','A+V','B+V','C+V','A+V','A+V']);
+ assert.ok(commands.every(c=>c.includes('--image-model gpt-image-2.6-flare')&&!c.includes('以下只落实')));
+});
+
+test('camera shutter is a one-shot live edit cue, never a frame tick, still upload or retry',async t=>{
+ const commands=[];
+ const f=await fixture(undefined,'seedrealtime',{apiKeys:{seedrealtime:'test'},ownerMedia:true,lendFrame:fakeFrameLender([]),
+   mediaCli:{forCall:async()=>({execute:async command=>{commands.push(command);return {isError:false,content:[{type:'text',text:'done'}],details:{status:'completed'}};}})}});
+ t.after(()=>f.service.dispose());
+ const id=f.reservation.voiceSessionId, cues=()=>f.client.sent.filter(x=>x.type==='camera.captured');
+ const frame=still=>f.service.sendImage(id,Buffer.from([255,216,255,1,2,3,255,217]),{still});
+ const edit=async callId=>{
+   f.event({type:'response.function_call_arguments.done',items:[{call_id:callId,name:'create_visual',
+     arguments:JSON.stringify({kind:'image',prompt:'拍一张照片',images:['camera']})}]});
+   assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===callId)));
+ };
+ frame(false);phoneTurn(f,'拍一张照片','first');
+ assert.equal(cues().length,0);
+ await edit('first');
+ assert.deepEqual(cues(),[{type:'camera.captured',turn:1,voiceSessionId:id}]);
+ frame(false);await edit('retry');
+ assert.equal(cues().length,1);
+ frame(false);phoneTurn(f,'再拍一张','second');await edit('second');
+ assert.equal(cues().length,2);
+ frame(true);phoneTurn(f,'改上传的照片','still');await edit('still');
+ assert.equal(cues().length,2);
+ assert.equal(commands.length,4);
 });

@@ -1,0 +1,33 @@
+{
+  "version": "voice-photo.20261227.1",
+  "verifiedAt": "2026-12-27T22:12:14+08:00",
+  "sourceCommit": "a5bd91dd051f84590d1a65394d131d68d3fe613d",
+  "mergePRs": [
+    498
+  ],
+  "previousRunningCommit": "0508aeae847ad0804b5aa3ff8499c1e4c72c7762",
+  "filesSha256": "d6af573394b3406508703d1c969ff71f03f7ac8243afb2b312d0e621c0ff055e",
+  "iosShellRevision": "4b9bf7f3833b22da93892710fcf1c9ae74d6ae13db4e72fc14cc9b2d181e0fbb",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-27 22:10:59 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sun 2026-12-27 22:11:06 CST"
+    }
+  },
+  "validation": [
+    "两节点运行提交、文件摘要、共用页面修订一致，已恢复接入。网页运行文件逐项与产物匹配，Gateway 身份和配置未变。",
+    "正式 HTTPS 手机视口打开与关闭首页更新日志，十项资源逐字节与产物匹配，含 iOS 页面包；解包验证 114 个文件。",
+    "Ultra 和 GPT Live 1.2 分别使用正式包、模拟镜头和模型、本地 HTTP 验收首图、原位重试、历史顺序、跨通话隔离与挂断清除；网页模拟媒体设备验证拍照时麦克风持续采集。",
+    "Ultra 在隔离环境用延迟视觉连接验证冷启动一次投递；关闭分享后主动添加与迟到旧帧分开处理，未扩大素材保存权限。"
+  ],
+  "notVerified": [
+    "未进行生产付费实拨，未验证 iPhone 双向音频、全部真机或固件表现；不含原生 App、固件升级。"
+  ]
+}

@@ -10,11 +10,24 @@
 
 export const DOWNLINK_LEAD_MS = 1500;
 const BYTES_PER_MS = 48; // 24 kHz PCM16 mono
+// An acknowledged pause can outlive recognition. Never depend on another
+// cursor (or a functioning tab) for delivery of a queued response.
+const RESERVE_LIMIT_MS = 6000;
 
 export function createPacedDownlink({paced = true, live = () => true, send, now = Date.now, leadMs = DOWNLINK_LEAD_MS, chunkAudio = false} = {}) {
   let queue = [], until = 0, timer = null, head = 0, closed = false, pumping = false;
   const pending = new Map();
-  let lastSentId;
+  let lastSentId, hold;
+  const clock = () => hold ? hold.at : now();
+  function release() {
+    if (!hold) return;
+    clearTimeout(hold.timer);
+    hold.resume.resolve();
+    // Keep the unplayed reserve. Do not dump the missed wall time down
+    // the socket the moment the user can hear the same line again.
+    until = now() + Math.max(0, until - hold.at);
+    hold = null;
+  }
   const deliver = (audio, metadata) => {
     lastSentId = metadata.responseId;
     if (paced) {
@@ -23,7 +36,7 @@ export function createPacedDownlink({paced = true, live = () => true, send, now 
       else pending.delete(lastSentId);
     }
     send(audio, metadata);
-    until = Math.max(now(), until) + audio.length / BYTES_PER_MS;
+    until = Math.max(clock(), until) + audio.length / BYTES_PER_MS;
   };
   // One wake-up for the head of the queue. A burst of audio added behind it cannot
   // change its deadline. Don't reset a timer for every packet of a long explanation.
@@ -37,7 +50,9 @@ export function createPacedDownlink({paced = true, live = () => true, send, now 
         // full, feed 200 ms at a time: a 500 ms timer would look like a
         // network stall and leave little room for control traffic. Cut only
         // the head on demand, so cancelling a long sentence stays cheap.
-        const ahead = until - now();
+        // No audio from another response can inherit the old pause.
+        if (hold && item.audio && item.id !== hold.id) release();
+        const ahead = until - clock();
         const split = chunkAudio && item.audio && item.id && !item.metadata.sha256;
         let bytes = split ? Math.min(item.audio.length, 500 * BYTES_PER_MS) : 0;
         if (split && ahead + bytes / BYTES_PER_MS > leadMs) {
@@ -45,7 +60,7 @@ export function createPacedDownlink({paced = true, live = () => true, send, now 
         }
         const delay = ahead + Math.min(leadMs, bytes / BYTES_PER_MS) - leadMs;
         if (item.audio && delay > 0) {
-          if (!timer) {
+          if (!timer && !hold) {
             timer = setTimeout(() => { timer = null; pump(); }, Math.max(20, Math.min(250, delay)));
             timer.unref?.();
           }
@@ -69,6 +84,32 @@ export function createPacedDownlink({paced = true, live = () => true, send, now 
     }
   };
   return {
+    // A real cursor, not the intent to pause. Allow the usual short
+    // reserve to fill even in a synthesis gap. Hold the rest before
+    // Opus encoding, with its original caption and end markers.
+    devicePause(id, paused) {
+      if (!id || !paced || closed || id !== lastSentId || !live()) return;
+      if (!paused) {
+        if (hold?.id !== id) return;
+        release();
+        pump();
+      } else if (!hold) {
+        clearTimeout(timer); timer = null;
+        hold = {id, at:now(), resume:Promise.withResolvers(), timer:setTimeout(()=>{
+          release();
+          pump();
+        },RESERVE_LIMIT_MS)};
+        hold.timer.unref?.();
+        pump();
+      }
+    },
+    // A sentence in progress is never stopped here. Wait to request
+    // the next one only with enough extra speech behind the lead for
+    // a smooth recovery. One shared wake-up covers a burst of text.
+    synthesisWait(id) {
+      if (hold && hold.id===id && pending.get(id)>=800*BYTES_PER_MS)
+        return hold.resume.promise;
+    },
     audio(audio, metadata = {}) {
       if (closed || !live()) return;
       if (!paced) { deliver(audio, metadata); return; }
@@ -83,6 +124,7 @@ export function createPacedDownlink({paced = true, live = () => true, send, now 
     },
     drop(id, sendClear) {
       clearTimeout(timer); timer = null;
+      if (!id || hold?.id===id) release();
       queue = id ? queue.slice(head).filter(item => item.id !== id) : [];
       head = 0;
       if (id) pending.delete(id); else pending.clear();
@@ -94,7 +136,7 @@ export function createPacedDownlink({paced = true, live = () => true, send, now 
     },
     pendingMs(id) { return (pending.get(id) ?? 0) / BYTES_PER_MS; },
     get heldMs() { return [...pending.values()].reduce((total, bytes) => total + bytes, 0) / BYTES_PER_MS; },
-    close() { closed = true; clearTimeout(timer); timer = null; queue = []; pending.clear(); head = 0; },
+    close() { closed = true; release(); clearTimeout(timer); timer = null; queue = []; pending.clear(); head = 0; },
   };
 }
 
@@ -111,6 +153,8 @@ export function createResponsePlayout({playback, delivery, send, complete, floor
   }});
   return {
     audio: link.audio,
+    devicePause: link.devicePause,
+    synthesisWait: link.synthesisWait,
     pendingMs: link.pendingMs,
     after: link.after,
     finish({responseId, status}) {

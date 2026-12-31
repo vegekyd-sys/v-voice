@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {get} from 'node:http';
+import {createHash} from 'node:crypto';
+import {brotliDecompressSync} from 'node:zlib';
 import { createLiveH5Server ,callAttemptLimit} from "./server.mjs";
 import {gptLiveFromEnv} from '../realtime-direct-tools/gpt-live-auth.mjs';
 import {createDirectVoiceService} from '../realtime-direct-tools/session.mjs';
@@ -531,6 +534,39 @@ test('TV entry uses bundled engine without changing identity snapshot or other t
  assert.equal(f.calls.length,0);
 });
 
+test('prepare Opus on the phone entry and transfer the exact fingerprinted assets',async t=>{
+ const directVoice={dispose(){}};
+ const f=await fixture(t,{directVoice});
+ const entry=await fetch(f.url+'/',{headers:{'accept-encoding':'br'}});
+ assert.equal(entry.headers.get('content-encoding'),null);
+ const html=await entry.text();
+ assert.match(html,/modulepreload" href="\.\/assets\/opus-0\.1\.1\/decoder\.mjs"/);
+ assert.match(html,/decoder\.mjs" fetchpriority="low" data-phone-opus>/);
+ assert.doesNotMatch(html,/<link[^>]+decoder\.wasm/);
+ const [,bundle,revision]=html.match(/src="\.(\/app-bundle\.mjs\?v=([a-f0-9]{64}))"/);
+ for (const asset of [bundle,'/assets/opus-0.1.1/decoder.mjs','/assets/opus-0.1.1/decoder.wasm']) {
+   const url=f.url+asset;
+   const raw=await fetch(url,{headers:{'accept-encoding':'identity'}});
+   assert.equal(raw.status,200);
+   const bytes=Buffer.from(await raw.arrayBuffer());
+   if (asset===bundle) assert.equal(createHash('sha256').update(bytes).digest('hex'),revision);
+   const res=await new Promise((resolve,reject)=>get(url,{headers:{'accept-encoding':'br'}},resolve).once('error',reject));
+   const parts=[];
+   for await (const part of res) parts.push(part);
+   assert.equal(res.headers.vary,'Accept-Encoding');
+   assert.equal(res.headers['content-encoding'],'br');
+   assert.equal(res.headers['cache-control'],raw.headers.get('cache-control'));
+   const data=Buffer.concat(parts);
+   assert.ok(data.length<bytes.length*0.7);
+   assert.deepEqual(brotliDecompressSync(data),bytes);
+ }
+ const tv=await (await fetch(f.url+'/?tv=1')).text();
+ assert.doesNotMatch(tv,/<link[^>]+(?:data-phone-opus|decoder\.wasm)/);
+ const preview=await fixture(t,{preview:true,directVoice});
+ assert.doesNotMatch(await (await fetch(preview.url+'/')).text(),/<link[^>]+(?:data-phone-opus|decoder\.wasm)/);
+ assert.equal(f.calls.length,0);
+});
+
 test('only anonymous callers keep the tight dial limit',()=>{
   assert.equal(callAttemptLimit({permissionProfile:'unidentified'}),6);
   assert.equal(callAttemptLimit({permissionProfile:'personal-tianyi'}),30);
@@ -614,21 +650,65 @@ test('native reference upload is owner-bound and goes directly to the selected p
 });
 
 
-test('a SeedRealtime gallery attachment is also an editable reference; live frames never enter the shelf',async t=>{
-  const added=[],uploads=[],owner='visual-call';
-  const directVoice={models:()=>[{id:'seedrealtime',directVision:true,available:true}],
-    reserve:async()=>({voiceSessionId:owner,provider:'seedrealtime',transport:'gateway-relay'}),
-    sendImage:()=>true,dispose:async()=>{},close:async()=>{},has:()=>true};
-  const f=await fixture(t,{directVoice,board:{available:true},boardAssets:{add:(id,item)=>{added.push({id,item});return {id:'a1'};},pick(){}},
-    director:{uploadReference:async bytes=>{uploads.push(bytes);return 'https://example.test/test-card.jpg';}}});
-  assert.equal((await f.request('session',{model:'seedrealtime'})).status,200);
-  const jpg=Buffer.from([255,216,255,217]);
-  const send=async flag=>(await fetch(f.url+'/api/reference-image?call='+owner+flag,{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:jpg})).json();
-  assert.equal((await send('&still=1')).direct,true);
-  assert.equal(uploads.length,0);
-  assert.deepEqual(await send('&attachment=1&still=1'),{id:'a1',direct:true,referenceSaved:true});
-  assert.equal(added[0].id,owner);assert.equal(added[0].item.describe,false);assert.deepEqual(uploads,[jpg]);
+test('Ultra: a deliberate attachment after sharing stops does not require or grant reference storage', async t=>{
+  const owner='no-shelf-call', frames=[];
+  const directVoice={models:()=>[{id:'ultra',directVision:true,available:true}],
+    reserve:async()=>({voiceSessionId:owner,provider:'ultra',transport:'gateway-relay'}),
+    sendImage:(_,bytes,{still,attachment})=>{frames.push({still,attachment});return true;},
+    dispose:async()=>{},close:async()=>{},has:()=>true};
+  const f=await fixture(t,{directVoice});
+  assert.equal((await f.request('session',{model:'ultra'})).status,200);
+  for(const flag of ['&attachment=1&still=1','&still=1','&attachment=1']){
+    const res=await fetch(f.url+'/api/reference-image?call='+owner+flag,{method:'POST',
+      headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:Buffer.from([255,216,255,217])});
+    assert.equal(res.status,200);
+    assert.deepEqual(await res.json(),{id:'camera-frame',direct:true});
+  }
+  assert.deepEqual(frames,[{still:true,attachment:true},{still:true,attachment:false},{still:false,attachment:false}]);
 });
+
+for (const model of ['seedrealtime', 'ultra', 'gpt-live-12']) {
+  test(model + ': a still attachment is also an editable reference; live frames never enter the shelf',async t=>{
+    const added=[],uploads=[],owner='visual-call';
+    const {createCameraHandover}=await import('../realtime-direct-tools/camera-handover.mjs');
+    const {deliverCameraFrame}=await import('../realtime-direct-tools/live-frame.mjs');
+    const attempts=[];
+    let ready=false,clock=0;
+    const {bridge}=createCameraHandover({now:()=>clock,primary:{close(){}},openVision:()=>({
+      async connect(){await new Promise(resolve=>setTimeout(resolve,20));ready=true;},
+      sendImage(){attempts.push(ready);return ready;},
+    })});
+    t.after(()=>bridge.close());
+    const directVoice={models:()=>[{id:model,directVision:true,available:true}],
+      reserve:async()=>({voiceSessionId:owner,provider:model,transport:'gateway-relay'}),
+      photoOnShelf:()=>model==='ultra',
+      sendImage:(_,bytes,meta)=>model==='ultra' ? deliverCameraFrame({bridge,state:{},traits:{}},bytes,meta) : true,
+      dispose:async()=>{},close:async()=>{},has:()=>true};
+    const f=await fixture(t,{directVoice,enableGptLive12:true,board:{available:true},boardAssets:{canLook:true,add:(id,item)=>{if(added.length)throw Error('shelf unavailable');added.push({id,item});return {id:'a1'};},pick(){}},
+      director:{uploadReference:async bytes=>{uploads.push(bytes);return 'https://example.test/test-card.jpg';}}});
+    assert.equal((await f.request('session',{model})).status,200);
+    const jpg=Buffer.from([255,216,255,217]);
+    assert.equal((await fetch(f.url+'/api/reference-image?call=another&still=1&attachment=1',{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:jpg})).status,409);
+    const send=async flag=>(await fetch(f.url+'/api/reference-image?call='+owner+flag,{method:'POST',headers:{cookie:f.cookie,'Content-Type':'image/jpeg'},body:jpg})).json();
+    // A deliberate attachment just after stopping the camera must open
+    // vision even though stale frames from that camera are still barred.
+    bridge.cameraOff();
+    assert.deepEqual(await send('&attachment=1&still=1'),{id:'a1',direct:true,referenceSaved:true});
+    if(model==='ultra'){
+      assert.match((await send('&still=1')).error,/尚未送达/);
+      assert.deepEqual(attempts,[true]);
+      clock+=3000;
+    }
+    assert.equal((await send('&still=1')).direct,true);
+    assert.equal(added.length,1);
+    assert.equal(added[0].id,owner);assert.equal(added[0].item.describe,model==='ultra');assert.deepEqual(uploads,[jpg]);
+    if(model==='ultra'){
+      clock+=3000;
+      assert.deepEqual(await send('&attachment=1&still=1'),{id:'camera-frame',direct:true,referenceSaved:false});
+      assert.equal(attempts.at(-1),true);
+    }
+  });
+}
 
 test('a camera frame\'s kind is read from inside the JPEG and taken off before it goes on; App and web alike',async t=>{
   const {markJpeg}=await import('./frame-mark.mjs');

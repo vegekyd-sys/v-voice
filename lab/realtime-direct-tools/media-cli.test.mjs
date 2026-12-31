@@ -331,3 +331,16 @@ test('direct camera edit uses the structured reference checks without accepting 
   }
   assert.equal(cameraEdit({command:base+" 'a'",env:{}}),null);
 });
+
+test('concurrent portrait jobs keep distinct files while retry and status share their own job',async t=>{
+ const {runner}=await fixture(t);
+ const edit=id=>"makaron edit --image-model gpt-image-2.6-flare --image 'https://fixture.test/"+id+".jpg' --ref 'https://fixture.test/V.jpg' 'portrait'";
+ const first={},second={};
+ const a=runner.execute(edit('A'),undefined,{requestToken:first,photoJob:true});
+ const b=runner.execute(edit('B'),undefined,{requestToken:second,photoJob:true});
+ assert.equal(runner.execute(edit('C'),undefined,{requestToken:first,photoJob:true}),a);
+ assert.equal(runner.execute(edit('C'),undefined,{reuseExisting:true}),b);
+ assert.notEqual(a,b);
+ const results=await Promise.all([a,b]);
+ assert.notEqual(results[0].content[0].text,results[1].content[0].text);
+});

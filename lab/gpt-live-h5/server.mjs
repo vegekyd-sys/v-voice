@@ -2,6 +2,7 @@
 import {feishuDesktopContainer} from './feishu-desktop.mjs';
 import {once} from 'node:events';
 import {customerWeb, nativeOnlyPath} from '../../lib/customer-web.mjs';
+import {phoneAssets} from './phone-assets.mjs';
 import {createImprovShow,directorCommand} from '../realtime-direct-tools/improv-live.mjs';
 import {modelTraits,RELAY_MODELS,traitsWith,traitsWithTrials} from '../realtime-direct-tools/capabilities.mjs';
 import {NATIVE_FEATURES} from '../realtime-direct-tools/native-runtime.mjs';
@@ -137,6 +138,7 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
   if (basePath && !/^\/[a-zA-Z0-9_-]+$/u.test(basePath)) throw new Error("Invalid voice base path");
   const hosted = Boolean(publicOrigin || accessToken);
   const bundles = new Map();
+  const encodePhoneAsset = phoneAssets();
   function browserBundle(name = 'app-bundle.mjs') {
     if (!bundles.has(name)) bundles.set(name, readFile(join(here,name)).then(bytes=>({
       bytes,revision:createHash('sha256').update(bytes).digest('hex'),
@@ -191,14 +193,14 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
   // then the board is given the stored address. Nothing the caller waits for waits on the store (12/03:
   // a photo took 11 s and more to be answered on SeedDuplex, the store and a fetch back included).
   const UPLOAD_KINDS = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp'};
-  const putUpUpload = async (owner, bytes, type, {describe = true} = {}) => {
+  const putUpUpload = async (owner, bytes, type, {describe = true, shot} = {}) => {
     const name = '我上传的参考图';
-    if (!hosted) return boardAssets.add(owner, {url: await director.uploadReference(bytes, type), name, source: 'upload', describe, bytes, type});
+    if (!hosted) return boardAssets.add(owner, {url: await director.uploadReference(bytes, type), name, source: 'upload', shot, describe, bytes, type});
     for (const [key, lent] of lentPictures) if (lent.until < Date.now()) lentPictures.delete(key);
     while (lentPictures.size >= 40) lentPictures.delete(lentPictures.keys().next().value);
     const token = randomBytes(16).toString('hex');
     lentPictures.set(token, {bytes, type, until: Date.now() + LEND_MS});
-    const item = boardAssets.add(owner, {url: `${publicOrigin}${basePath}/board-shared/${token}.${UPLOAD_KINDS[type] ?? 'jpg'}`, name, source: 'upload', describe, bytes, type});
+    const item = boardAssets.add(owner, {url: `${publicOrigin}${basePath}/board-shared/${token}.${UPLOAD_KINDS[type] ?? 'jpg'}`, name, source: 'upload', shot, describe, bytes, type});
     if (!item) return null;
     const started = Date.now();
     void Promise.resolve().then(() => director.uploadReference(bytes, type)).then(link => {
@@ -1089,7 +1091,7 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
         // Model traits are one file for the service and the page (model-traits.mjs re-exports it for Node).
         ["/speech-evidence.mjs", [join(here, "../realtime-direct-tools/speech-evidence.mjs"), "text/javascript; charset=utf-8"]],
         ["/model-traits.mjs", [join(here, "../realtime-direct-tools/capabilities.mjs"), "text/javascript; charset=utf-8"]],
-        ...["camera-photo.mjs", "frame-mark.mjs", "device-location.mjs", "caller-context.mjs", "ui-bundle.mjs", "call-view.mjs", "improv-player.mjs", "board-client.mjs", "board-assets-client.mjs", "board-scene.mjs", "board-plot.mjs", "board-sketch.mjs", "media-references.mjs", "screen-wake-lock.mjs", "content-view.mjs", "microphone-capture.mjs", "microphone-session.mjs", "transcript-presentation.mjs", "call-sounds.mjs", "voice-probe.mjs", "relay-audio.mjs", "upload-backpressure.mjs", "avatar.mjs", "avatar-state.mjs", "avatar-catalog.mjs", "avatar-approved-reactions.mjs", "avatar-reactions.mjs", "avatar-telemetry.mjs"].map((name) => [`/${name}`, [join(here, name), "text/javascript; charset=utf-8"]]),
+        ...["camera-photo.mjs", "frame-mark.mjs", "device-location.mjs", "caller-context.mjs", "ui-bundle.mjs", "call-view.mjs", "improv-player.mjs", "board-client.mjs", "board-assets-client.mjs", "board-scene.mjs", "board-plot.mjs", "board-sketch.mjs", "media-references.mjs", "screen-wake-lock.mjs", "content-view.mjs", "microphone-capture.mjs", "microphone-session.mjs", "transcript-presentation.mjs", "call-sounds.mjs", "voice-probe.mjs", "turn-review.mjs", "mic-resampler.mjs", "residual-echo.mjs", "relay-audio.mjs", "upload-backpressure.mjs", "avatar.mjs", "avatar-state.mjs", "avatar-catalog.mjs", "avatar-approved-reactions.mjs", "avatar-reactions.mjs", "avatar-telemetry.mjs"].map((name) => [`/${name}`, [join(here, name), "text/javascript; charset=utf-8"]]),
         ["/styles.css", [join(here, "styles.css"), "text/css; charset=utf-8"]],
         ["/changelog.mjs", [join(here, "changelog.mjs"), "text/javascript; charset=utf-8"]],
         ["/assets/v-voice-icon.svg", [join(here, "assets/v-voice-icon.svg"), "image/svg+xml"]],
@@ -1151,13 +1153,25 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
           // and no-store policy. A new artifact gets a new bundle URL.
           const {revision}=await browserBundle();
           html=html.replaceAll('./app.js',`./app-bundle.mjs?v=${revision}`);
+          // Keep the dial path independent of WASM. On a cold mobile link a
+          // long PCM lead-in can otherwise put turn control behind mic data.
+          // A fragment login starts on the anonymous page. Only preload
+          // immutable public decoder code here, never an entry snapshot.
+          if (directVoice && !preview) {
+            html=html.replace('</head>',[
+              '<link rel="modulepreload" href="./assets/opus-0.1.1/decoder.mjs" fetchpriority="low" data-phone-opus>',
+              '</head>',
+            ].join(''));
+          }
           const bootstrap=(await entryBootstrap()).replace(/<\/script/giu,'<\\/script');
           html=html.replace('<script type="module" src="./entry-startup.mjs"></script>',
             `<script type="module" data-voice-entry-bootstrap>${bootstrap}</script>`);
           }
           contents = Buffer.from(html);
         }
-        res.writeHead(200, { "content-type": type, "cache-control": (pathname.startsWith("/assets/tv-aec/webrtcaec3-0.3.0.") || pathname.startsWith("/assets/opus-0.1.1/")) ? "public, max-age=31536000, immutable" : bundled && url.searchParams.get("v") === bundled.revision ? "private, max-age=31536000, immutable" : pathname.startsWith("/assets/v-operator-") ? "public, max-age=86400" : "no-store" }); res.end(contents); return;
+        const asset=await encodePhoneAsset(pathname,contents,req.headers['accept-encoding']);
+        res.writeHead(200, { ...asset.headers, "content-type": type, "cache-control": (pathname.startsWith("/assets/tv-aec/webrtcaec3-0.3.0.") || pathname.startsWith("/assets/opus-0.1.1/")) ? "public, max-age=31536000, immutable" : bundled && url.searchParams.get("v") === bundled.revision ? "private, max-age=31536000, immutable" : pathname.startsWith("/assets/v-operator-") ? "public, max-age=86400" : "no-store" });
+        res.end(asset.body); return;
       }
       if(binding.permissionProfile==='unidentified'&&!pathname.startsWith('/api/page/')&&!new Set([...LESSON_VISITOR_PATHS,'/api/ios-binding','/api/ios-binding/redeem','/api/ios-binding/access','/api/ios-binding/revoke',...(binding.cliManaged?['/api/access']:[])]).has(pathname))return json(res,403,{error:'当前是身份未确认的临时通话。'});
       const readBody = async () => {
@@ -1325,6 +1339,11 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
         let size = 0;
         if (nativeVision && type !== 'image/jpeg') return json(res,415,{error:'实时画面需要 JPEG 格式'});
         if (!['image/jpeg','image/png','image/webp'].includes(type)) return json(res,415,{error:'请选择 JPG、PNG 或 WebP 图片'});
+        const owner=active.reservation.voiceSessionId;
+        const saving=referenceAllowed(binding) && (!nativeVision || url.searchParams.get('still')==='1' && url.searchParams.get('attachment')==='1');
+        const shot=saving ? boardAssets.reserveShot?.(owner) : null;
+        const originHint=url.searchParams.get('captureSource');
+        if(shot&&['album','shutter'].includes(originHint))shot.origin=originHint;
         for await (const chunk of req) {
           size += chunk.length;
           if (nativeVision && size > 1024*1024) return json(res,413,{error:'实时画面不能超过 1 MB'});
@@ -1339,30 +1358,37 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
           bytes.toString('ascii',0,4)==='RIFF' && bytes.toString('ascii',8,12)==='WEBP';
         if (!matches) return json(res,415,{error:'文件内容和图片格式不一致'});
         if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
+        if (shot && shot!==boardAssets.shot(owner)) return json(res,409,{error:'已收到更新的照片'});
         if (nativeVision) {
           const still = url.searchParams.get('still')==='1';
+          // An explicit photo is not a late stream frame, even on a call
+          // without an asset shelf. Storage is authorized separately below.
+          const attachment = still && url.searchParams.get('attachment') === '1';
           if(!still&&cameraEpoch!==active.cameraEpoch)return json(res,409,{error:'已停止共享画面'});
-          const sent = await directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,kind:still ? 'live' : frameKind,uploadMs:Date.now()-receivedAt});
+          // Always deliver the full image for reading details. The shelf description
+          // assists later edits, but cannot stand in for the original.
+          const viaShelf=attachment && saving && boardAssets.canLook && directVoice.photoOnShelf?.(owner);
+          const sent = await directVoice.sendImage(active.reservation.voiceSessionId,bytes,{still,attachment,kind:still ? 'live' : frameKind,uploadMs:Date.now()-receivedAt});
           if (!sent || context.active!==active || (!still&&cameraEpoch!==active.cameraEpoch)) return json(res,409,{error:'画面尚未送达，请稍后重试'});
-          if (url.searchParams.get('attachment') !== '1' || !referenceAllowed(binding)) return json(res,200,{id:'camera-frame',direct:true});
+          if (!attachment || !referenceAllowed(binding)) return json(res,200,{id:'camera-frame',direct:true});
           // Only explicit chat attachments go on the asset shelf for later edits.
-          // Their pixels already belong to the live model; skip the image describer.
+          // Ultra can use the description when it takes over again.
           try {
             const owner = active.reservation.voiceSessionId;
-            const item = await putUpUpload(owner,bytes,type,{describe:false});
+            const item = await putUpUpload(owner,bytes,type,{describe:Boolean(viaShelf),shot});
             if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
             if (!item) throw Error('not added');
-            boardAssets.pick(owner,item.id);
+            if (!shot || shot===boardAssets.shot(owner)) boardAssets.pick(owner,item.id);
+            if(viaShelf)directVoice.photoReady?.(owner);
             return json(res,200,{id:item.id,direct:true,referenceSaved:true});
           } catch {
             return json(res,200,{id:'camera-frame',direct:true,referenceSaved:false});
           }
         }
-        const owner=active.reservation.voiceSessionId;
-        const item=await putUpUpload(owner,bytes,type);
+        const item=await putUpUpload(owner,bytes,type,{shot});
         if (context.active !== active) return json(res,409,{error:'这通电话已结束'});
         if (!item) return json(res,502,{error:'添加图片失败'});
-        boardAssets.pick(owner,item.id);
+        if (!shot || shot===boardAssets.shot(owner)) boardAssets.pick(owner,item.id);
         return json(res,200,{id:item.id});
       }
       let params = await readBody();
@@ -2007,7 +2033,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // models (VOICE_MODEL_TRAITS, capabilities.mjs traitsWith) on top of them; production names neither.
     const traitsFor=traitsWith(process.env.VOICE_MODEL_TRAITS,traitsWithTrials(String(process.env.VOICE_TRAIT_TRIALS??'').split(',')));
     // The independent script writer and live board keep their local providers.
-    const iphone=iphoneFromEnv();
+    const iphone=iphoneFromEnv(process.env,{directory:gateway});
     const cloud=Boolean(web && process.env.VOICE_CLOUD_URL);
     if (cloud && (web.publicCalls || !web.login || lessons)) throw Error('Voice Cloud requires a private signed-in phone');
     const ultraVoice=cloud ? await (await import('../realtime-direct-tools/cloud-connector.mjs')).hostedVoice(process.env)
@@ -2038,7 +2064,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           transport:'ws',retryHttp:true,...(asr.timing?{openingRetryMs:3000,...(process.env.VOICE_ULTRA_TTS_SETUP==='shared'?{openingSetupMs:600,shareStandby:true}:{})}:{})});
         console.info('Ultra TTS',speech3?'doubao-seed-tts-3.0':'Seed 3 unavailable');
       }
-      return {room,recorder,agentFloor:process.env.VOICE_ULTRA_AGENT_FLOOR==='1',agentYield:process.env.VOICE_ULTRA_AGENT_YIELD!=='0',chat:route.chat,iphoneChat,model:route.model,speak,speech3,...asr,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
+      // A local model bundle opts in. No extra provider or network path.
+      const turnEar = room && asr.pairedVoiceProbe && process.env.VOICE_ULTRA_TURN_EAR_DIR ? {
+        models:process.env.VOICE_ULTRA_TURN_EAR_DIR,
+        python:process.env.VOICE_ULTRA_SEGMENTATION_PYTHON || process.env.VOICE_SPEAKER_PYTHON,
+      } : null;
+      return {room,recorder,turnEar,agentFloor:process.env.VOICE_ULTRA_AGENT_FLOOR==='1',agentYield:process.env.VOICE_ULTRA_AGENT_YIELD!=='0',chat:route.chat,iphoneChat,model:route.model,speak,speech3,...asr,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
     })():null;
     const conversation={traitsFor,floorJudge,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0'};
     // The teaching edition's page rewriter and question judge: the board's fast text model, given a little more room.

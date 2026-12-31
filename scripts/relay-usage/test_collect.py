@@ -1,3 +1,5 @@
+import json
+import subprocess
 import unittest
 from unittest.mock import patch
 from datetime import datetime, timezone
@@ -12,6 +14,26 @@ ENV = {
 
 @patch.dict("os.environ", ENV, clear=True)
 class CollectionTests(unittest.TestCase):
+    @patch("collect.subprocess.run")
+    def test_nexus_only_exposes_plan_windows(self, run):
+        run.return_value.stdout = "diagnostic\n" + json.dumps({
+            "state": "ready", "account": "private", "windows": [
+                {"label": "月", "used": 20.25, "reset": 1800921600, "key": "private"},
+                {"label": "5 小时", "used": 0, "reset": 1798533034}]})
+        self.assertEqual(read("Fireworks"), {"name": "Fireworks", "state": "ready", "windows": [
+            {"label": "月", "used": 20.25, "reset": 1800921600},
+            {"label": "5 小时", "used": 0, "reset": 1798533034}]})
+        self.assertNotIn("SCENE_GEMINI_RELAY_SECRET", run.call_args.kwargs["env"])
+        self.assertLess(run.call_args.kwargs["timeout"], 45)
+        run.return_value.stdout = '{"state":"unconfigured"}'
+        self.assertEqual(read("Fireworks")["state"], "unconfigured")
+        for stdout in ("", "bad", '{"state":"ready","windows":[]}',
+                       '{"state":"ready","windows":[{"label":"月","used":-1,"reset":100}]}'):
+            run.return_value.stdout = stdout
+            self.assertEqual(read("Fireworks")["state"], "unavailable")
+        run.side_effect = subprocess.TimeoutExpired("node", 25)
+        self.assertEqual(read("Fireworks"), {"name": "Fireworks", "state": "unavailable"})
+
     def test_grok_uses_v_weekly_window_and_converts_milliseconds(self):
         def gateway():
             return {"xai": {"windows": [{"label": "Weekly", "usedPercent": 37, "resetAt": 1800000000123}]}}

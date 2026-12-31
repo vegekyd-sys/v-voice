@@ -303,15 +303,15 @@ test('an answer V wrote with its own picture hints goes on the board as a lesson
   assert.equal(createLessonWriter({director: {streams: false, note() {}}, complete: async function* () {}}).narrates, false);
 });
 
-test('a result V tells with its own hints keeps more lines, and the board may turn the page for it', () => {
+test('inline hints follow all spoken lines, for ordinary answers as well as results', () => {
   const events = [];
   const writer = createLessonWriter({director: {streams: true, note: (id, notes) => events.push(notes)}, complete: async function* () {}});
   const lines = Array.from({length: 30}, (_, i) => ({say: `第${i + 1}句。`, show: i % 3 ? '' : `sticky：第${i + 1}句`}));
   assert.equal(writer.narrate({owner: 'c', lines, result: true}), true);
-  assert.equal(events.at(-1).lines.length, 24);
+  assert.equal(events.at(-1).lines.length, 30);
   assert.equal(events.at(-1).result, true);
   writer.narrate({owner: 'c', lines});
-  assert.equal(events.at(-1).lines.length, 12);
+  assert.equal(events.at(-1).lines.length, 30);
   assert.equal(events.at(-1).result, undefined);
 });
 
