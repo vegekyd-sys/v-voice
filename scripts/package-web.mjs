@@ -145,6 +145,7 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
     [h5+'changelog.mjs',changelog],
     [h5+'entry-bootstrap.js',Buffer.from(await buildEntryBootstrap({plugins:[textPlugin]}))],
     // This codec is also used by the phone relay. It is in the browser bundle.
+    [h5+'entry-startup.mjs',(await source(h5+'entry-startup.mjs')).replace('./tv-opus.mjs','./phone-codec.mjs')],
     [h5+'relay-audio.mjs',relay.replace('./tv-opus.mjs','./phone-codec.mjs')],
     [h5+'phone-codec.mjs',await source(h5+'tv-opus.mjs')],
     [h5+'server.mjs',singlePortraitServer(await source(h5+'server.mjs')).replaceAll('tv-opus.mjs','phone-codec.mjs').replaceAll('assets/tv-aec/','assets/phone-aec/')],
