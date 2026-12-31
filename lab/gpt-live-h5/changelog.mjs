@@ -1,8 +1,9 @@
 // Private development builds only. Excluded from the public VOICE_UPDATES feed.
 export const VOICE_D_LIBRARY_UPDATE = {
-  version:'voice-x.20261231.11',date:'2026-12-31',
+  version:'voice-x.20261231.12',date:'2026-12-31',
   title:'选 X，和 V 边聊边做',status:'candidate-validation',
   items:[
+    'V 做到一半听到旁人说话，判断是旁话后会接着上一步做，不用再提醒它继续。',
     '改完互动程序后，V 可以核对屏幕上的版本和画布宽高，确认横竖屏切换。',
     '查完进度、工具名用错或环境暂时忙，V 仍能接着做其他事。相同操作仍会防止重复提交。',
     '长任务不再做到固定步数就停。V 可以连续核对多份资料，等正在运行的操作完成。连续两次遇到不同的问题也能换方法继续，真正卡住时会说明进度。',

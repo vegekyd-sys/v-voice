@@ -137,7 +137,7 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
           safe.via=event.via;
         }
         if(event.kind==='handoff' && ['words','audio','change','windows'].includes(event.via))safe.via=event.via;
-        if(event.kind==='continued' && ['search','result','final','split','joined','released','confirmed-only'].includes(event.via))safe.via=event.via;
+        if(event.kind==='continued' && ['search','result','final','split','joined','released','confirmed-only','project'].includes(event.via))safe.via=event.via;
         if(event.kind==='endpoint' && ['pause','switch','contrast','receipt','overlap','speaker-end'].includes(event.via))safe.via=event.via;
         if(event.kind==='endpoint' && safe.via==='speaker-end'){
           if(['word','gap','exchange','unreported','onset','measured','playback-gap'].includes(event.basis))safe.basis=event.basis;

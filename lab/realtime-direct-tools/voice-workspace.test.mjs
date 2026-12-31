@@ -41,7 +41,7 @@ async function phone(t, box, steps, withWorkspace = true, display) {
     onEvent(){},onAudio(){},onTranscript(){},onClearAudio(){},onResponseDone(){},
     onDiagnostic:e=>diagnostics.push(e),isPlaybackEcho:()=>false,scriptedPlaying:()=>false,
     onToolCall(call){if(box.receiver)return b.submitToolResult(call.callId,box.receiver(call));assert.fail('workspace must never dispatch via Gateway');},
-  },{workspace, chat, speculateMs:0,toolWaitMs:10,createAsr:o=>{asr=o;return {connect:async()=>{},close(){},append(){}};},
+  },{workspace, chat, room:box.room,agentFloor:Boolean(box.room),speculateMs:0,toolWaitMs:10,createAsr:o=>{asr=o;return {connect:async()=>{},close(){},append(){}};},
     speak:async(text,{onPcm,signal})=>{
       await box.beforeAudio?.(text,signal);
       if (!signal.aborted) { spoken.push(text); onPcm(Buffer.alloc(2400,1)); }
@@ -50,7 +50,8 @@ async function phone(t, box, steps, withWorkspace = true, display) {
   await b.connect();
   await workspace?.ready;
   let end=0;
-  const say = text=>asr.onResult({body:{result:{utterances:[{text,definite:true,end_time:end+=1000}]}}});
+  const say = text=>asr.onResult({body:{result:{utterances:[{text,definite:true,
+    ...(box.room && {start_time:end}),end_time:end+=box.room ? 2000 : 1000}]}}});
   return {b,say,requests,spoken,workspace,diagnostics};
 }
 
@@ -969,4 +970,79 @@ test('unchanged app receipts participate in the same cycle detector, while a cha
   assert.ok(h.requests[3].tools.some(t=>t.function.name==='show_app'));
   assert.deepEqual(h.requests[4].tools,[]);
   assert.match(h.requests[4].messages.find(m=>m.tool_call_id==='inspect4').content,/landscape/);
+});
+
+// Start speech in the gap after the successful write, while the next
+// inference has no text and no proposed tool has been committed.
+async function cutBetweenSteps(t, steps, room) {
+  const box=await sandbox(t), pending=Promise.withResolvers(), seen=[];
+  box.room=room;
+  box.library=async input=>{
+    seen.push(input.args.command);
+    return {ok:true,result:'confirmed-'+input.args.command};
+  };
+  const h=await phone(t,box,[tool('made','openclaw',{tool:'exec',args:{command:'create'}}),pending.promise,...steps]);
+  h.say('先制作，再核对。');
+  await wait(()=>h.requests.length===2);
+  const {signal}=h.b.response.controller;
+  h.b.partial('旁边的人说话了');
+  assert.equal(signal.aborted,true);
+  pending.resolve(tool('stale','openclaw',{tool:'exec',args:{command:'unapproved'}}));
+  return {...h,seen};
+}
+
+test('X keeps the committed receipt through incomplete speech and a declined aside',async t=>{
+  const h=await cutBetweenSteps(t,[reply('…'),reply('…'),reply('-'),
+    tool('checked','openclaw',{tool:'exec',args:{command:'check'}}),reply('核对完了。')],
+    ()=>({push(){},pin(){},close(){},overlaps(start,end){
+      return [{ms:end-start,segment:{id:start,speakerId:start===0?'caller':'other'}}];
+    }}));
+  h.say('等一下那边');
+  await wait(()=>h.requests.length===3 && !h.b.response);
+  assert.deepEqual(h.seen,['create']);
+  h.say('还有那边');
+  await wait(()=>h.requests.length===4 && !h.b.response);
+  assert.deepEqual(h.seen,['create']);
+  h.say('下午过去。');
+  await wait(()=>h.spoken.length===1 && !h.workspace.busy);
+  assert.deepEqual(h.spoken,['核对完了。']);
+  assert.deepEqual(h.seen,['create','check']);
+  const next=h.requests[5].messages;
+  assert.ok(h.diagnostics.some(d=>d.stage==='ultra-room' && d.kind==='context' && d.person===2));
+  assert.equal(next.filter(m=>m.role==='user').length,1);
+  assert.match(next.find(m=>m.role==='user').content,/先制作，再核对/);
+  assert.equal(h.diagnostics.filter(d=>d.kind==='continued' && d.via==='project').length,1);
+  assert.equal(next.filter(m=>m.tool_call_id==='made').length,1);
+  assert.match(next.find(m=>m.tool_call_id==='made').content,/confirmed-create/);
+  assert.match(next.at(-1).content,/接着做未完部分/);
+});
+
+test('X never resumes after a caller cancels work between steps',async t=>{
+  const h=await cutBetweenSteps(t,[reply('好，停下了。')]);
+  h.say('这件事取消。');
+  await wait(()=>h.spoken.length===1 && !h.b.response);
+  assert.deepEqual(h.spoken,['好，停下了。']);
+  assert.deepEqual(h.seen,['create']);
+  assert.equal(h.requests.length,3);
+  assert.ok(!h.b.interruptedProject);
+});
+
+test('X handles a discarded partial without waiting for another caller turn',async t=>{
+  const h=await cutBetweenSteps(t,[reply('第一步做好了。')]);
+  h.b.withdrawRecognition();
+  await wait(()=>h.spoken.length===1 && !h.b.response);
+  assert.deepEqual(h.seen,['create']);
+  assert.deepEqual(h.spoken,['第一步做好了。']);
+  assert.equal(h.requests.length,3);
+});
+
+test('X rechecks a receipt only once when the recovery itself is silent',async t=>{
+  const h=await cutBetweenSteps(t,[reply('-'),reply('-')]);
+  h.say('那边有人吗？');
+  await wait(()=>h.requests.length>=4 && !h.b.response);
+  h.b.flushQueue();
+  assert.equal(h.requests.length,4);
+  assert.deepEqual(h.seen,['create']);
+  assert.deepEqual(h.spoken,[]);
+  assert.ok(!h.b.interruptedProject);
 });
