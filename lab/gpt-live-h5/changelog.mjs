@@ -1,8 +1,9 @@
 // Private development builds only. Excluded from the public VOICE_UPDATES feed.
 export const VOICE_D_LIBRARY_UPDATE = {
-  version:'voice-x.20261231.3',date:'2026-12-31',
+  version:'voice-x.20261231.4',date:'2026-12-31',
   title:'选 X，和 V 边聊边做',status:'candidate-validation',
   items:[
+    '长任务不再做到固定步数就停。V 可以连续核对多份资料，等正在运行的操作完成。遇到阻碍时，告诉你已完成什么、卡在哪里。',
     '专属试用入口可以在模型里选 X，用上电话和后台共用的项目。没有开启实时看图也能拨语音电话。平时打开电话仍默认选 Ultra。',
     '接到要动手的事，V 会先说准备做什么。多等一会儿、有了新进展，可以接着听到下一步。连续小操作合起来讲。',
     '叫不准技能名时，V 可以按用途查找，读完说明再动手。查资料、写脚本和处理文件都可以在通话中直接做。X 沿用 VLab 的 OpenClaw 登录和权限，默认不会把任务另交给后台。',

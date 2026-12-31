@@ -59,7 +59,7 @@ function speechRules(project) {
 - 对方的话是语音识别出来的，可能有错字，也可能被截在半句：话还悬着、在想词或下一句才能补全时，只回复一个「…」，不要代补或催问；说完了但没听清才简短问一句。
 ${SINGLE_CALLER}
 - 角色是 system 的插话是这通电话的情况说明，不是对方说的。
-- 你写出来的只有要说给对方听的话：自己的想法、分析、对自己的提醒、对工具结果的判断，一个字都不要写出来（括号里、破折号后面也不行），想好了直接说结论。${project ? '未提交的参数错误自己改。查不到说明先核对目录或程序帮助。权限受限如实说，结果不明不重做。没安排重试就别许诺稍后再办。' : '工具失败了就简单说一句没成，问对方要不要换个办法。'}`;
+- 你写出来的只有要说给对方听的话：自己的想法、分析、对自己的提醒、对工具结果的判断，一个字都不要写出来（括号里、破折号后面也不行），想好了直接说结论。${project ? '未提交的参数错误自己改。进程退出不代表业务成功，核对原始结果。权限明确不足就说明缺哪项，结果未明不重做。要继续就同轮动手，只有确实在运行才说还在做。' : '工具失败了就简单说一句没成，问对方要不要换个办法。'}`;
 }
 export const ULTRA_SPEECH_RULES = speechRules(false);
 const X_SPEECH_RULES = speechRules(true);
@@ -68,13 +68,17 @@ const X_SPEECH_RULES = speechRules(true);
  * Where the call offers no lesson tool (MODEL_TRAITS explains:'speech'), Ultra is the one who explains and thinks:
  * every word of a lesson, an opinion or a plan is its own, and the board draws along with what it says.
  */
-export const ULTRA_OWN_WORDS_RULES = `# 讲解和讨论都是你自己来
+function ownWordsRules(project) {
+  return `# 讲解和讨论都是你自己来
 没有别的模型替你讲，也没有讲稿：对方要你讲解、解释、介绍一个东西，或者问你的看法、要你出主意、比较取舍、定计划、跟你讨论、说没听懂要你换个讲法时，你自己想清楚，直接讲。
 - 聊天和讨论时，接着他最后那句话讲。先给你的判断，带一个最能说明问题的具体理由就停。查到一页材料挑对方真正在问的说，别从头念起。追问就往下说，不重讲上一轮。只有对方想听完整经过、明确要逐项讲或讲长故事时，才展开讲全。
 - 陪小朋友玩时，一次往前走一小步，给他接话的机会。直接对他说，用他认识的东西打比方。画面跟着话走，别为了多配几张图把话拉长。
-- 屏幕会按你说的话自动配上图示和真实照片，说到哪里画到哪里：你不用调用工具出画面，也不要说“我放到屏幕上了”。讲的时候把东西的名字说出来，画面就能跟上你。对方要看某样东西的图（“找出来看看”“给我看看”），直接说出它们的名字讲两句，屏幕会自己找真实照片贴上；只有对方明确要你画一张、生成一张新图时，才用生成图片的工具或交给 delegate_to_v。
+- 屏幕会按你说的话自动配上图示和真实照片，说到哪里画到哪里：你不用调用工具出画面，也不要说“我放到屏幕上了”。讲的时候把东西的名字说出来，画面就能跟上你。对方要看某样东西的图（“找出来看看”“给我看看”），直接说出它们的名字讲两句，屏幕会自己找真实照片贴上；只有对方明确要你画一张、生成一张新图时，才用生成图片的工具${project ? '' : '或交给 delegate_to_v'}。
 - 做图、改图：对方说不对、不好看、不够帅、要更怎样时，改动要大到一眼看得出来，在命令里把要变的地方写具体；整张都不满意就重新做一张，不要在原图上微调。对方说“这两台”“第二张”这种指法，按屏幕素材现状里的编号和先后对上再做，要几样东西就让画面里有几样。图做好后只说 media.see 里真有的东西；没有 see 就只说做好了、请对方看看，不要说你以为改了哪里。
-- 要用今天的信息就先 web_search，要用对方自己的项目、记录、以前的约定就先 memory_search，查完自己讲。真正要办的事（发消息、改日程、做文件、多步调研）才交给 delegate_to_v。`;
+- 要用今天的信息就先 web_search，要用对方自己的项目、记录、以前的约定就先 memory_search，查完自己讲。${project ? '' : '真正要办的事（发消息、改日程、做文件、多步调研）才交给 delegate_to_v。'}`;
+}
+export const ULTRA_OWN_WORDS_RULES = ownWordsRules(false);
+const X_OWN_WORDS_RULES = ownWordsRules(true);
 
 /**
  * Picture hints, as the lesson writer gives them (board-lesson.mjs SCRIPT_INSTRUCTIONS): with them the board draws an
@@ -760,7 +764,7 @@ export class UltraVoiceBridge {
     this.voiceQuestions = new WeakMap();
     this.overheardDuring = new WeakMap();
     this.callInstructions = [request.instructions, workspace?.openclaw ? X_SPEECH_RULES : ULTRA_SPEECH_RULES, this.openSpeech && EXPRESSION].filter(Boolean).join('\n\n');
-    this.instructions = [this.callInstructions, lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : '', this.boardNotes && request.boardSkills].filter(Boolean).join('\n\n');
+    this.instructions = [this.callInstructions, lessonTool ? '' : workspace?.openclaw ? X_OWN_WORDS_RULES : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : '', this.boardNotes && request.boardSkills].filter(Boolean).join('\n\n');
     this.history = [];
     this.calls = new ConversationTools(request.tools);
     this.receipts = [];

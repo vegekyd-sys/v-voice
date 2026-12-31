@@ -277,8 +277,14 @@ test('a process poll is a fresh observation, while interrupted exec reuses the r
   assert.equal((await f.run(input)).sessionId,'id2');
   const poll={tool:'process',args:{action:'poll',sessionId:'id2'}};
   assert.equal((await f.run(poll)).status,'running');
+  f.state.answer={ok:true,output:{details:{status:'running'}}};
+  const quiet=await f.run(poll);
+  assert.equal(quiet.status,'running');
+  assert.equal(quiet.sessionId,'id2');
+  f.state.answer={ok:true,output:{details:{status:'running',structuredContent:{ok:false}}}};
+  assert.equal((await f.run(poll)).status,'failed');
   f.state.answer={ok:true,output:{details:{status:'completed',exitCode:0},content:[{type:'text',text:'done'}]}};
   assert.equal((await f.run(poll)).result.text,'done');
   assert.equal((await f.run(input)).sessionId,'id2');
-  assert.equal(f.state.runs,3);
+  assert.equal(f.state.runs,5);
 });

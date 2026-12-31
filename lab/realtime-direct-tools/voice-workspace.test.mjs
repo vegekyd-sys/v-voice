@@ -513,6 +513,46 @@ test('a ready answer overtakes only the still unheard directory preface',async t
   assert.equal(h.b.history.find(m=>m.tool_calls).content,'');
 });
 
+test('one call works past both former iteration limits, even with identical success messages and quiet polls',async t=>{
+  const box=await sandbox(t), writes=[];
+  let polls=0;
+  box.library=async ({tool,args})=>{
+    if (tool==='process') return ++polls<6 ? {ok:true,status:'running',sessionId:'job'} : {ok:true,result:'finished'};
+    writes.push(args.path);
+    return {ok:true,result:'saved'};
+  };
+  const pages=Array.from({length:55},(_,i)=>'page-'+i);
+  const h=await phone(t,box,[
+    ...pages.map(path=>tool(path,'openclaw',{tool:'write',args:{path,content:'entry'}})),
+    ...Array.from({length:6},(_,i)=>tool('poll'+i,'openclaw',{tool:'process',args:{sessionId:'job',action:'poll'}})),
+    reply('全部做完了。'),reply('在。')
+  ]);
+  h.say('做完所有页面，等处理结束。');
+  await wait(()=>h.spoken.length && !h.workspace.busy);
+  assert.deepEqual(writes,pages);
+  assert.equal(polls,6);
+  assert.equal(h.requests.length,62);
+  assert.ok(h.requests.every(r=>r.tools.some(t=>t.function.name==='openclaw')));
+  assert.match(h.requests.at(-1).messages.find(m=>m.tool_call_id==='poll5').content,/finished/);
+  h.say('还在吗？');
+  await wait(()=>h.spoken.length===2);
+  assert.deepEqual(h.spoken,['全部做完了。','在。']);
+});
+
+test('the same operation with reordered arguments and a stale receipt still ends the loop',async t=>{
+  const box=await sandbox(t);
+  box.library=async()=>({ok:true,result:'saved'});
+  const h=await phone(t,box,[
+    ...[{path:'f',content:'v'},{content:'v',path:'f'},{path:'f',content:'v'}]
+      .map((args,i)=>tool('w'+i,'openclaw',{tool:'write',args})),
+    reply('只有第一次保存了。')
+  ]);
+  h.say('保存。');
+  await wait(()=>h.spoken.length && !h.workspace.busy);
+  assert.equal(h.requests.length,4);
+  assert.deepEqual(h.requests.at(-1).tools,[]);
+});
+
 test('empty discoveries cannot spin for a full run and the next question gets the catalogue back',async t=>{
   const box=await sandbox(t);
   box.library=async()=>({ok:true,matches:[]});
@@ -551,14 +591,15 @@ test('a failed lookup after an empty search gets an answer instead of ten more t
   await wait(()=>h.spoken.length===1 && !h.workspace.busy);
   assert.equal(h.requests.length,3);
   assert.deepEqual(h.requests[2].tools,[]);
-  assert.deepEqual(h.requests[2].messages.at(-1),{role:'system',content:'工具阶段已结束，本轮仅支持语音回复。接着上句话讲新结果或卡在哪儿。前面说过的不用再总结。'});
+  assert.equal(h.requests[2].messages.at(-1).role,'system');
+  assert.match(h.requests[2].messages.at(-1).content,/没有仍在运行的回执.*停下/);
   assert.equal(h.requests[2].messages.at(-2).role,'tool');
   assert.match(h.requests[2].messages.at(-2).content,/找不到这份指南/);
   h.say('再看一下。');
   await wait(()=>h.spoken.length===2);
   assert(h.requests.at(-1).tools.some(t=>t.function.name==='openclaw'));
   for (const input of [h.requests[0],h.requests[1],h.requests.at(-1)])
-    assert(!input.messages.some(m=>m.content?.includes('工具阶段已结束')));
+    assert(!input.messages.some(m=>m.content?.includes('本轮不再调用工具')));
 });
 
 test('different spellings of the same returned page cannot keep the search alive',async t=>{
@@ -709,18 +750,18 @@ for (const success of [false,true]) test('a quick native receipt cannot silence 
   assert.deepEqual(h.spoken,['我看看。','完成了。']);
 });
 
-test('two distinct unsubmitted validation receipts allow correction while failures stay bounded',async t=>{
+test('new validation feedback allows further corrections only on provably unsubmitted calls',async t=>{
   for (const submitted of [false,true]) {
     const box=await sandbox(t);
     let calls=0;
-    box.library=async()=>++calls===3?{ok:true,result:'ok'}:{ok:false,retryable:true,
+    box.library=async()=>++calls===5?{ok:true,result:'ok'}:{ok:false,retryable:true,
       submission:submitted?'unknown':'not-submitted',error:'option '+calls};
     const attempt=n=>tool('action'+n,'openclaw',{tool:'exec',args:{command:'print layout '+n}});
-    const h=await phone(t,box,[attempt(1),attempt(2),...submitted?[]:[attempt(3)],reply('收到了。')]);
+    const h=await phone(t,box,[attempt(1),attempt(2),...submitted?[]:[attempt(3),attempt(4),attempt(5)],reply('收到了。')]);
     h.say('排个版。');
     await wait(()=>h.spoken.length && !h.workspace.busy);
-    assert.equal(calls,submitted?2:3);
-    assert.equal(h.requests[2].tools.some(t=>t.function.name==='openclaw'),!submitted);
+    assert.equal(calls,submitted?2:5);
+    assert.equal(h.requests.at(-1).tools.some(t=>t.function.name==='openclaw'),!submitted);
   }
 });
 

@@ -5649,6 +5649,10 @@ test('D reports ongoing call work ahead of a stale backend snapshot and only res
  say('请做好表格。',0);
  assert(await until(()=>started===1));
  assert.match(JSON.stringify(requests[1].messages),/long manual/);
+ const prompt=requests[0].messages.filter(m=>m.role==='system').map(m=>m.content).join('\n');
+ assert.match(prompt,/长任务也自己用 openclaw/);
+ assert.doesNotMatch(prompt,/多步调研）才交给|生成图片的工具或交给/);
+ assert.match(requests[0].tools.find(t=>t.function.name==='delegate_to_v').function.description,/明确指定后台/);
  assert(!requests[0].tools.some(t=>['bash','stop_command','read_file','write_file'].includes(t.function.name)));
  say('做完了吗？',1200);
  assert(await until(()=>spoken.length));

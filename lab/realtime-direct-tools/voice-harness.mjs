@@ -1,7 +1,8 @@
 // Opt-in Ultra workspace only. Voice owns hearing, the audible floor and
 // authorized account actions. TanStack owns streamed steps, coding tools,
 // parallel dispatch, validation and the dependent model continuation.
-import {maxIterations, toolDefinition, createHarnessHost, defineHarness, memoryPersistence,
+import {createHash} from 'node:crypto';
+import {toolDefinition, createHarnessHost, defineHarness, memoryPersistence,
   createOpenAIClient, OpenAIBaseChatCompletionsTextAdapter} from '../voice-ai.mjs';
 
 // Preserve the phone's tool schemas and in-order system interjections (including a
@@ -70,9 +71,18 @@ class UltraAdapter extends OpenAIBaseChatCompletionsTextAdapter {
   }
 }
 
-const STEPS = 16;
 const silent = {debug() {}, info() {}, warn() {}, error() {}};
 const unavailable = {ok:false,reason:'not-available'};
+
+// Lookups can return the same page under different spellings. Conversely
+// different work (e.g. writing each page) can produce the same short "OK".
+// Keep only fingerprints, not an extra copy of every command and result.
+function observation(input,result) {
+  const operation=input.tool ? [input.tool,input.args??{}] : null;
+  return createHash('sha256').update(JSON.stringify([operation,result],(_,value)=>
+    value && typeof value==='object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])) : value)).digest('base64');
+}
 
 // The model never receives credentials. Use the injected Nexus route, with
 // exactly the same destination, payload and no automatic retries as Ultra.
@@ -127,14 +137,13 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
       return new ReadableStream({start(controller){output=controller;},cancel});
     }
     const voice = {
-      onConfig(ctx,config) {
-        const done=answerOnly || ctx.iteration>=STEPS-1;
+      onConfig(_,config) {
         // Omitting the schemas alone can leave a provider imitating an
         // earlier invocation. Describe the current step only on this
         // terminal request. Keep the tool receipts and history intact.
-        const providerMessages=done && workspace.openclaw
-          ? [...messages,{role:'system',content:'工具阶段已结束，本轮仅支持语音回复。接着上句话讲新结果或卡在哪儿。前面说过的不用再总结。'}] : messages;
-        return {providerMessages,tools:done ? [] : config.tools.filter(offered).map(workspace.adapt)};
+        const providerMessages=answerOnly && workspace.openclaw
+          ? [...messages,{role:'system',content:'本轮不再调用工具。只说已确认的进展和卡在哪里。没有仍在运行的回执就明确已经停下，不许诺继续或稍后通知。'}] : messages;
+        return {providerMessages,tools:answerOnly ? [] : config.tools.filter(offered).map(workspace.adapt)};
       },
       onChunk(_,event) {
         if (event.type==='TOOL_CALL_END' && (!event.input || Array.isArray(event.input))) malformed=true;
@@ -152,7 +161,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
       },
       async onInterruptBoundary(ctx) {
         if (ctx.phase!=='beforeTools') return;
-        if (malformed || answerOnly || ctx.iteration>=STEPS-1 || stop.aborted) return ctx.abort();
+        if (malformed || answerOnly || stop.aborted) return ctx.abort();
         const raw = adapter.convertMessage(ctx.messages.at(-1)).tool_calls;
         if (workspace.readingCurrent(raw)) adapter.preparing?.(true);
         const calls = raw.map(({id,function:fn})=>({id,...fn}));
@@ -188,7 +197,7 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
         // A validation failure may contain source code. Only deliver a
         // bounded refusal. Pair parallel results even when completion races.
         let lookup=false, progress=false, failed=false;
-        const receipts=actions.map(({id,name})=>{
+        const receipts=actions.map(({id,name,arguments:body})=>{
           const r=results?.find(item=>item.toolCallId===id);
           const result=!r || r.state==='output-error' ? unavailable : r.result ?? null;
           if (name==='openclaw_agent_control') {
@@ -208,15 +217,22 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
               // submitted or ambiguous job must never earn a second try.
               const reason=result?.error;
               if (result?.retryable===true && result.submission==='not-submitted' && reason &&
-                  !corrections.has(reason) && corrections.size<2) {
+                  !corrections.has(reason)) {
                 corrections.add(reason);
                 progress=true;
               } else failed=true;
             } else if (result.matches?.length!==0) {
-              const key=JSON.stringify(result);
-              if (seenLookups.has(key)) failed=true;
-              else progress=true;
-              seenLookups.add(key);
+              const input=JSON.parse(body || '{}');
+              // A live process can legitimately be quiet for many polls.
+              // Reissuing its launch command is still a repeated observation.
+              if (result.status==='running' && input.tool==='process' && input.args?.action==='poll')
+                progress=true;
+              else {
+                const key=observation(input,result);
+                if (seenLookups.has(key)) failed=true;
+                else progress=true;
+                seenLookups.add(key);
+              }
             }
           }
           return {id,result};
@@ -248,7 +264,10 @@ export function createPhoneHarness({workspace, definitions, describe, invoke, mo
         if (!slot.session) {
           const hooks={name:'phone'};
           for (const key of Object.keys(voice)) hooks[key]=(...args)=>slot.voice[key](...args);
-          const harness=defineHarness({name:'voice',adapter,tools,agentLoopStrategy:maxIterations(STEPS),
+          // Omitting the strategy would restore the SDK's fixed turn limit.
+          // Let onShouldContinue follow actual receipts until the answer,
+          // cancellation or repeated lack of progress, regardless of length.
+          const harness=defineHarness({name:'voice',adapter,tools,agentLoopStrategy:()=>true,
             middleware:[hooks],plugins:()=>workspace.plugin?[workspace.plugin()]:[]});
           slot.session=await host.open(harness,{threadId:'voice'});
         }

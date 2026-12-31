@@ -112,7 +112,7 @@ function projected(output) {
   return body.length>4800 ? {text:body.slice(0,4800),truncated:true} : clean;
 }
 
-function receipt(reply,name) {
+function receipt(reply,name,args) {
   if (!reply || reply.toolName!==undefined && reply.toolName!==name) return uncertain;
   if (reply.output?.details?.status==='approval-pending' || reply.requiresApproval || reply.error?.code==='requires_approval')
     return {ok:false,status:'approval',error:'OpenClaw 要求额外批准，尚未执行。请告知用户，不能自行确认或换入口。'};
@@ -129,11 +129,12 @@ function receipt(reply,name) {
   if (layers.some(v=>v.disabled===true || v.unavailable===true || /^(?:unavailable|disabled)$/iu.test(v.status)))
     return {ok:false,status:'unavailable',error:'OpenClaw 返回工具或依赖服务暂不可用。没有取得结果，不要重复提交或推断账号权限。'};
   const result=projected(output);
-  if (d?.status==='running' && d.sessionId) return {ok:true,status:'running',sessionId:d.sessionId,
-    ...(result && {result}),next:'用 process 的 poll 查询原进程，不能再次提交原命令。'};
   if (layers.some(v=>v.error || v.isError || v.ok===false || v.success===false ||
     /^(?:error|failed|denied|forbidden|rejected)$/iu.test(v.status)) || Number.isInteger(d?.exitCode) && d.exitCode!==0)
     return {ok:false,status:'failed',error:'OpenClaw 报告执行失败。核实原结果，勿重复提交。',...(result && {result})};
+  const sessionId=d?.sessionId ?? (name==='process' && args.action==='poll' ? args.sessionId : undefined);
+  if (d?.status==='running' && sessionId) return {ok:true,status:'running',sessionId,
+    ...(result && {result}),next:'用 process 的 poll 查询原进程，不能再次提交原命令。'};
   return result!==undefined ? {ok:true,result} : uncertain;
 }
 
@@ -170,7 +171,7 @@ export function gatewayCalls({request,sessionKey,turn}) {
       const reply=await request(name,args,signal);
       if (reply?.cancelled) return {ok:false,submission:'not-submitted'};
       if (reply?.busy) {busyTurn=current;return busy;}
-      return receipt(reply,name);
+      return receipt(reply,name,args);
     };
     // A poll or a re-read must observe changes, including an edit made by V.
     if (name==='read' || name==='process' && ['poll','log','list'].includes(args.action)) return call();
