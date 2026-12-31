@@ -19,6 +19,17 @@ import {rateKeys} from '../catalog.mjs';
 const dateAt = days => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
 const rangeTitle = ({from, to}) => (from + '   ~   ' + to).replaceAll('-', '/');
 const shortTime = time => time.slice(5, 16).replace('-', '/');
+const callTime = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+  timeZoneName: 'short',
+});
+const rowName = (data, row) => modelName(data, row.kind === 'direct' ? row.detail.model : row.kind);
 const labels = {
   asrSeconds: '语音识别',
   prompt: '输入',
@@ -29,6 +40,7 @@ const labels = {
 };
 const tokens = q => (q.prompt ?? 0) + (q.cached ?? 0) + (q.completion ?? 0);
 function usage(row) {
+  if (row.kind === 'direct') return '站点直连 · ' + number(row.detail.durationMs / 1000) + ' 秒';
   const q = row.detail.qty;
   if (!q)
     return row.kind === 'reversal'
@@ -45,6 +57,7 @@ function usage(row) {
   return '输入 ' + number(q[row.kind + 'In']) + ' 秒 · 输出 ' + number(q[row.kind + 'Out']) + ' 秒';
 }
 function status(row, data) {
+  if (row.kind === 'direct') return '未计费';
   if (row.decision) return row.decision === 'waive' ? '已免收' : '已核对';
   if (row.review) return '待核对';
   if (row.detail.status === 'failed' || (row.detail.status === 'setup-failed' && !row.delta)) return '未计费';
@@ -72,6 +85,18 @@ export function Breakdown({row, data}) {
       );
   return (
     <div className="breakdown">
+      {row.kind === 'direct' && (
+        <p>这通电话由本站直接处理，未使用 V Voice 云端服务，未扣积分。完整对话可在飞书通话纪要中查看。</p>
+      )}
+      {Number.isFinite(d.started) &&
+        Number.isFinite(d.durationMs) &&
+        d.durationMs >= 0 &&
+        row.kind !== 'images' && (
+          <p className="muted">
+            {callTime.formatRange?.(d.started, d.started + d.durationMs) ?? callTime.format(d.started)} ·{' '}
+            {number(d.durationMs / 1000)} 秒
+          </p>
+        )}
       {q && (
         <>
           <h3>用量明细</h3>
@@ -249,7 +274,7 @@ async function exportRows(data, filter, tenant) {
       rows.push([
         row.created,
         row.id,
-        row.kind === 'review' && d.model ? modelName(data, d.model) + ' · 核对' : modelName(data, row.kind),
+        row.kind === 'review' && d.model ? modelName(data, d.model) + ' · 核对' : rowName(data, row),
         usage(row),
         row.delta / 1e6,
         status(row, data),
@@ -257,7 +282,11 @@ async function exportRows(data, filter, tenant) {
         JSON.stringify(d.qty ?? {}),
         JSON.stringify(prices),
         d.order ?? d.source ?? '',
-        ...(staff ? [(d.cost ?? 0) / 1e6, (d.shortfall ?? 0) / 1e6, d.unconfirmed ?? 0] : []),
+        ...(staff
+          ? row.kind === 'direct'
+            ? ['', '', '']
+            : [(d.cost ?? 0) / 1e6, (d.shortfall ?? 0) / 1e6, d.unconfirmed ?? 0]
+          : []),
       ]);
     }
     before = page.next;
@@ -319,7 +348,7 @@ function Dates({filter, change, close}) {
     </Dialog>
   );
 }
-function Summary({data, rows}) {
+function Summary({data, rows, directCount}) {
   const services = rows.filter(r => data.models[r.kind]);
   const corrections = services.some(r => r.correction);
   if (staff)
@@ -358,8 +387,9 @@ function Summary({data, rows}) {
               ))}
             </tbody>
           </table>
-          {!services.length && <p className="empty">这段时间暂无语音或搜图用量</p>}
+          {!services.length && !directCount && <p className="empty">这段时间暂无语音或搜图用量</p>}
         </div>
+        {directCount > 0 && <p className="muted">{directCount} 次站点直连未计费，列在下方流水中。</p>}
         <h3 className="sectionTitle">账单流水明细</h3>
       </>
     );
@@ -369,7 +399,7 @@ function Summary({data, rows}) {
   return (
     <div className="summaryLine">
       <span>
-        <strong>{calls}</strong> 次通话
+        <strong>{calls + directCount}</strong> 次通话{directCount > 0 && '（含 ' + directCount + ' 次直连）'}
       </span>
       <span>
         <strong>{photos}</strong> 次搜图
@@ -383,14 +413,15 @@ function Summary({data, rows}) {
 
 export function Statement({data, account, version}) {
   const {tenant} = account;
-  const [filter, change] = useState(() => ({from: dateAt(29), to: dateAt(0), kind: ''})),
+  const [selection, change] = useState({kind: ''}),
     [picker, show] = useState(false);
+  const filter = {from: dateAt(29), to: dateAt(0), ...selection};
   const [expanded, expand] = useState(staff ? null : undefined),
     [pages, turn] = useState([]),
     [limit, size] = useState(20);
   const task = useTask();
   const clear = patch => {
-    change({...filter, ...patch});
+    change({...selection, ...patch});
     turn([]);
     expand(null);
   };
@@ -412,7 +443,14 @@ export function Statement({data, account, version}) {
           <Icon name="box" />
           <select aria-label="按服务筛选" value={filter.kind} onChange={e => clear({kind: e.target.value})}>
             <option value="">全部服务</option>
-            {[...Object.keys(data.models), 'credit', 'adjustment', 'review', 'reversal'].map(id => (
+            {[
+              ...Object.keys(data.models),
+              ...(data.trial ? ['direct'] : []),
+              'credit',
+              'adjustment',
+              'review',
+              'reversal',
+            ].map(id => (
               <option key={id} value={id}>
                 {modelName(data, id)}
               </option>
@@ -430,6 +468,11 @@ export function Statement({data, account, version}) {
         </button>
       </div>
       <Warning>{error || task.error}</Warning>
+      {account.active > 0 && (
+        <p role="status" className="muted">
+          {account.active} 通电话进行中，挂断后自动更新账单。
+        </p>
+      )}
       {loading && (
         <p className="empty" role="status">
           正在读取账单…
@@ -437,7 +480,11 @@ export function Statement({data, account, version}) {
       )}
       {table && (
         <>
-          <Summary data={data} rows={staff ? table.serviceTotals : table.summary} />
+          <Summary
+            data={data}
+            rows={staff ? table.serviceTotals : table.summary}
+            directCount={table.summary.find(r => r.kind === 'direct')?.count ?? 0}
+          />
           <div className="scroll bills">
             <table>
               <thead>
@@ -461,7 +508,7 @@ export function Statement({data, account, version}) {
                     <Fragment key={row.id}>
                       <tr className={'record' + (open ? ' selected' : '')} onClick={toggle}>
                         <td title={row.created}>{staff ? row.created : shortTime(row.created)}</td>
-                        <td>{modelName(data, row.kind)}</td>
+                        <td>{rowName(data, row)}</td>
                         <td>{usage(row)}</td>
                         {staff && <td>{row.detail.cost === undefined ? '—' : amount(row.detail.cost)}</td>}
                         <td className={'numeric' + (row.delta > 0 ? ' positive' : '')}>{signed(row.delta)}</td>

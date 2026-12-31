@@ -124,6 +124,7 @@ const actionNames = {
   'account.password': '修改密码',
   'order.request': '申请充值',
   'order.credited': '充值入账',
+  'call.direct': '登记未计费的站点直连通话',
   'order.rejected': '拒绝申请',
   'order.cancelled': '取消申请',
   'order.disputed': '支付争议',

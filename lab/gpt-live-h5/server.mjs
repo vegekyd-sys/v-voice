@@ -273,6 +273,17 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
   // A call that has a report keeps its board with it (board-history.mjs): the report's page shows the
   // board as it was at each line. A call with no report (a guest's) keeps nothing, as before.
   const boardHistory=board&&callReportsDirectory?createBoardHistory({directory:join(callReportsDirectory,'boards'),board,photos:boardPhotos,assets:boardAssets,audit:callControlAudit}):null;
+  // A switch of the installed phone must not strand a link already sent in
+  // Feishu. Look in earlier directories only after the same scope check.
+  // Keep each board/photos together with the report that authorized it.
+  const reportSources=[{calls:callReports,boards:boardHistory}];
+  if(web&&directVoice?.cloudUltra)for(const directory of new Set(web.previousReports??[])){
+    if(directory===callReportsDirectory)continue;
+    reportSources.push({
+      calls:createConversationCalls({directory}),
+      boards:board?createBoardHistory({directory:join(directory,'boards'),board}):null,
+    });
+  }
   const beginReport=(binding,target,ownerId,options)=>{const report=callReports.begin(binding,target,ownerId,options);if(report)boardHistory?.watch(ownerId);return report;};
   // (The board is kept first: letting it go drops it from the director.)
   const forgetBoard=id=>{void boardHistory?.finish(id);board?.forget(id);};
@@ -1249,16 +1260,26 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
       context.touchedAt = Date.now();
       if(req.method==='GET'&&/^\/api\/calls\/[a-f0-9-]{36}\/board(?:-photo)?$/u.test(pathname)){
         // The board a call left (board-history.mjs), for the same readers as its report, and its photographs.
-        const [id,what]=pathname.slice('/api/calls/'.length).split('/'),report=boardHistory?await callReports.load(binding,id):null;
-        const record=report?await boardHistory.read(report.ownerId):null;
+        const [id,what]=pathname.slice('/api/calls/'.length).split('/');
+        let report,boards;
+        for(const source of reportSources){
+          report=await source.calls.load(binding,id);
+          if(report){boards=source.boards;break;}
+        }
+        const record=report&&boards?await boards.read(report.ownerId):null;
         if(!record)return json(res,404,{error:'这通电话没有保存的画板。'});
         if(what==='board'){const {voiceSessionId:_,...kept}=record;return json(res,200,kept);}
-        const name=url.searchParams.get('name')??'',found=Object.values(record.photos??{}).includes(name)?await boardHistory.photo(report.ownerId,name):null;
+        const name=url.searchParams.get('name')??'',found=Object.values(record.photos??{}).includes(name)?await boards.photo(report.ownerId,name):null;
         if(!found)return json(res,404,{error:'没有这张照片。'});
         res.writeHead(200,{'content-type':found.type,'cache-control':'private, max-age=86400','content-length':found.bytes.length});res.end(found.bytes);return;
       }
       if(req.method==='GET'&&pathname.startsWith('/api/calls/')){
-        const report=await callReports.read(binding,pathname.slice('/api/calls/'.length));return json(res,report?200:404,report??{error:'没有这通电话的记录，或当前会话无权查看。'});
+        const id=pathname.slice('/api/calls/'.length);
+        for(const source of reportSources){
+          const report=await source.calls.read(binding,id);
+          if(report)return json(res,200,report);
+        }
+        return json(res,404,{error:'没有这通电话的记录，或当前会话无权查看。'});
       }
       if(hosted&&pathname==='/api/ios-binding'){
         const principal=bindingPrincipal(req,binding);

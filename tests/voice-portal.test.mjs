@@ -9,7 +9,7 @@ import {tmpdir} from 'node:os';
 import {ledger} from '../cloud/ledger.mjs';
 import {portal, validateSite} from '../cloud/portal-api.mjs';
 import {identities} from '../cloud/identity.mjs';
-import {importTrial, openingStatement} from '../cloud/trial-import.mjs';
+import {importTrial, openingStatement, noteDirectCall} from '../cloud/trial-import.mjs';
 import {unit} from '../cloud/catalog.mjs';
 
 const rates = {asrSeconds: 100, ttsChars: 3, prompt: 2, cached: 1, completion: 4, images: 100};
@@ -93,6 +93,73 @@ async function fixture(t, {processor = null, phones} = {}) {
   }
   return {client, enter, wallet, app, token, advance: ms => (time += ms)};
 }
+
+test('a site-direct trial receipt is scoped and visible without metering, credit changes or duplicate notes', async t => {
+  const {enter, wallet, app} = await fixture(t);
+  const tenant = 'ours',
+    model = 'seedrealtime';
+  const receipt = {
+    tenant,
+    model,
+    receipt: randomBytes(32).toString('hex'),
+    startedAt: 1700000000000,
+    endedAt: 1700000040123,
+  };
+  const note = patch => noteDirectCall(wallet, tenant, {...receipt, ...patch}, app.auth.log.bind(null, '@trial'));
+  for (const patch of [
+    {tenant: 'elsewhere'},
+    {receipt: randomUUID()},
+    {model: 'images'},
+    {model: 'unknown'},
+    {endedAt: receipt.startedAt},
+    {endedAt: Date.now() + 3600000},
+    {transcript: 'text'},
+    {cost: 123},
+  ])
+    assert.throws(() => note(patch));
+  const live = ledger(':memory:', {trial: false});
+  t.after(() => live.close());
+  live.create(account(tenant));
+  assert.throws(() => noteDirectCall(live, tenant, receipt, () => {}));
+  assert.throws(() =>
+    noteDirectCall(wallet, tenant, receipt, () => {
+      throw Error('audit unavailable');
+    })
+  );
+  assert.deepEqual(note(), {posted: true});
+  assert.deepEqual(note(), {posted: false});
+  assert.throws(() => note({model: 'ultra'}), /Conflicting/);
+  const admin = await enter(),
+    a = await enter(tenant),
+    b = await enter('elsewhere');
+  const page = await admin.api('statement', {tenant, kind: model});
+  assert.equal(page.entries.length, 1);
+  assert.deepEqual(page.serviceTotals, []);
+  assert.deepEqual(page.entries[0].detail, {
+    trial: true,
+    model,
+    meter: 'site-direct',
+    status: 'unbilled',
+    started: receipt.startedAt,
+    durationMs: 40123,
+  });
+  assert.equal(page.entries[0].created, '2023-11-14 22:14:00');
+  assert.equal((await admin.api('audit', {tenant})).rows.filter(r => r.action === 'call.direct').length, 1);
+  const {entries, summary} = await a.api('statement', {kind: 'direct'});
+  assert.equal(entries[0].delta, 0);
+  assert.equal(entries[0].detail.model, model);
+  assert.equal(entries[0].detail.durationMs, 40123);
+  assert.equal(entries[0].detail.status, 'unbilled');
+  assert.equal(entries[0].detail.estimate, undefined);
+  assert.doesNotMatch(JSON.stringify(entries), /operator|@trial|transcript|cost|voiceSessionId/);
+  assert.deepEqual(summary, [{kind: 'direct', count: 1, delta: 0, review: 0}]);
+  assert.equal((await b.api('statement', {tenant})).entries.length, 0);
+  assert.equal((await a.api('statement', {kind: 'ultra'})).entries.length, 0);
+  assert.equal((await a.api('statement', {from: '2023-11-15'})).entries.length, 0);
+  assert.equal(wallet.balance(tenant), 0);
+  assert.equal(wallet.held(tenant), 0);
+  assert.equal(wallet.reviews({tenant}).rows.length, 0);
+});
 test('operator-configured return links are visible only to the corresponding customer', async t => {
   const phone = 'https://customer.example/voice/';
   const {enter, wallet} = await fixture(t, {phones: {elsewhere: phone}});

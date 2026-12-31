@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {ledger} from './ledger.mjs';
 import {portal, validateSite} from './portal-api.mjs';
 import {identities} from './identity.mjs';
-import {importTrial} from './trial-import.mjs';
+import {importTrial, noteDirectCall} from './trial-import.mjs';
 import {stripeProcessor} from './stripe.mjs';
 import {edgeService} from './edge.mjs';
 import {cloudConnection, siteRequest} from '../lab/realtime-direct-tools/cloud-connector.mjs';
@@ -92,6 +92,9 @@ if (action === 'serve') {
     if (argument === 'opening') console.log(importTrial(wallet, site.tenant, JSON.parse(readFileSync(0, 'utf8'))));
     else if (argument) throw Error('Unexpected argument');
     console.log('Initialized trial tenant', site.tenant);
+  } else if (action === 'note-direct' && !argument && trial && site?.tenant && edge?.tenant === site.tenant) {
+    const data = JSON.parse(readFileSync(0, 'utf8'));
+    console.log(JSON.stringify(noteDirectCall(wallet, site.tenant, data, auth.log.bind(null, operator))));
   } else if (action === 'status') {
     const tenant = site?.tenant;
     console.log(
@@ -106,6 +109,7 @@ if (action === 'serve') {
         }),
       })
     );
-  } else throw Error('Use serve, init-trial [opening], approve CODE [TENANT], ticket [TENANT] or status');
+  } else
+    throw Error('Use serve, init-trial [opening], note-direct, approve CODE [TENANT], ticket [TENANT] or status');
   wallet.close();
 }

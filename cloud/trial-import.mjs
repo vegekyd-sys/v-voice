@@ -1,5 +1,4 @@
-// One-time opening statement, not ongoing replication. Only numeric trial
-// receipts from a single earlier wallet can cross this boundary.
+// Offline, per-tenant trial imports. Never take reports, audio or caller IDs.
 import {createHash} from 'node:crypto';
 import {quantities, models, prices, markup} from './catalog.mjs';
 
@@ -7,6 +6,63 @@ const count = n => Number.isSafeInteger(n) && n >= 0 && n <= 1e12;
 const invalid = () => {
   throw Error('Invalid opening statement');
 };
+
+// Keep a record of a call handled by the site during a trial cutover.
+// Never estimate audio/token quantities from wall time or touch reservations.
+export function noteDirectCall(ledger, tenant, input, audit) {
+  const {receipt, model, startedAt, endedAt} = input ?? {};
+  if (
+    !ledger.trial ||
+    !ledger.profile(tenant) ||
+    input?.tenant !== tenant ||
+    Object.keys(input).length !== 5 ||
+    typeof receipt !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(receipt) ||
+    typeof model !== 'string' ||
+    !Object.hasOwn(models, model) ||
+    model === 'images' ||
+    !Number.isSafeInteger(startedAt) ||
+    startedAt <= 0 ||
+    !Number.isSafeInteger(endedAt) ||
+    endedAt <= startedAt ||
+    endedAt > Date.now()
+  )
+    throw Error('Invalid direct call receipt');
+  const id = 'direct/' + receipt;
+  const created = new Date(endedAt).toISOString().slice(0, 19).replace('T', ' ');
+  const detail = JSON.stringify({
+    trial: true,
+    meter: 'site-direct',
+    status: 'unbilled',
+    model,
+    started: startedAt,
+    durationMs: endedAt - startedAt,
+  });
+  const {db, transaction} = ledger.store;
+  return transaction(() => {
+    const existing = db
+      .prepare('SELECT kind,delta,detail,created FROM entries WHERE tenant=? AND id=?')
+      .get(tenant, id);
+    if (existing) {
+      if (
+        existing.kind !== 'direct' ||
+        existing.delta !== 0 ||
+        existing.detail !== detail ||
+        existing.created !== created
+      )
+        throw Error('Conflicting direct call receipt');
+      return {posted: false};
+    }
+    db.prepare("INSERT INTO entries(tenant,id,kind,delta,detail,created) VALUES(?,?,'direct',0,?,?)").run(
+      tenant,
+      id,
+      detail,
+      created
+    );
+    audit(tenant, 'call.direct', id);
+    return {posted: true};
+  });
+}
 export function openingStatement(tenant, {entries, next}, balance) {
   if (next || !Array.isArray(entries) || !entries.length || entries.some(row => row.tenant !== tenant)) invalid();
   return {

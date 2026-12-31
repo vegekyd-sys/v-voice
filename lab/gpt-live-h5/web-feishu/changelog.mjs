@@ -1,4 +1,13 @@
-// Only the hosted connector installs this entry into its customer feed.
+// Only the hosted connector installs these entries into its customer feed.
+const FEISHU_BILLING_UPDATE = {
+  version:'voice-cloud.20261231.2',date:'2026-12-31',status:'candidate-validation',
+  title:'飞书电话与通话账单',
+  items:[
+    '已接入语音云的站点可以直接从飞书拨号。打开「用量与账单」可查看进行中的通话，挂断后自动刷新。',
+    '展开明细可按本地时间核对通话。已登记的站点直连电话标为「未计费」，不扣积分。',
+    '站点切换电话服务后，可以继续从原飞书纪要查看已保留的对话、画板与图片。',
+  ],
+};
 const VOICE_PORTAL_CANDIDATE_UPDATE = {
   version:'voice-cloud.20261231.1',date:'2026-12-31',status:'candidate-validation',
   title:'语音用量与充值',
@@ -9,7 +18,7 @@ const VOICE_PORTAL_CANDIDATE_UPDATE = {
   ],
 };
 // The standalone build displays only updates relevant to installed customers.
-export const CLOUD_UPDATES = [VOICE_PORTAL_CANDIDATE_UPDATE,{
+export const CLOUD_UPDATES = [FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
   version:'voice-cloud.20261226.1', date:'2026-12-26', title:'语音服务与讲解配图',
   items:[
     '可以在设置里选择本站开通的语音模型。Ultra、豆包、Gemini Live 和 Grok Voice 由语音云提供，GPT Live 使用本站自己的登录。',

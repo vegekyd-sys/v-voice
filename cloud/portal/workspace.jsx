@@ -278,13 +278,19 @@ export function Workspace({who, refresh, payment}) {
       sync();
     };
     const focus = () => {
-      if (!document.hidden) sync();
+      if (!document.hidden && !document.querySelector('dialog[open]')) sync();
     };
+    const timer = window.setInterval(() => {
+      if (['usage', 'tenants'].includes(current())) focus();
+    }, 12000);
     window.addEventListener('hashchange', navigate);
+    window.addEventListener('focus', focus);
     document.addEventListener('visibilitychange', focus);
     sync();
     return () => {
       window.removeEventListener('hashchange', navigate);
+      window.removeEventListener('focus', focus);
+      window.clearInterval(timer);
       document.removeEventListener('visibilitychange', focus);
     };
   }, []);

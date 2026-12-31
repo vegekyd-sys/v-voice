@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {request} from 'node:http';
-import {createHmac} from 'node:crypto';
-import {mkdtemp,writeFile,rm,symlink,chmod} from 'node:fs/promises';
+import {createHmac,createHash,randomUUID} from 'node:crypto';
+import {mkdtemp,writeFile,rm,symlink,chmod,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {customerWeb,privateChat} from '../lib/customer-web.mjs';
@@ -96,6 +96,39 @@ async function fixture(t,options={}) {
   }
   return {send,login,bridge,calls,rpc,cookies,origins,setActor:id=>actor=id,group:()=>kind='group',revoke:()=>deny=true};
 }
+
+test('installed OAuth rechecks the conversation for a previous phone report, board and picture',async t=>{
+  const {dir}=await directory(t);
+  for(const path of ['relative','/','/here/../there',dir+':'])
+    assert.throws(()=>customerWeb({...env,VOICE_PREVIOUS_REPORT_DIRS:path}));
+  const hash=data=>createHash('sha256').update(JSON.stringify(data)).digest('hex');
+  const id=randomUUID(),ownerId=randomUUID(),entry=phone,name='a'.repeat(32)+'.jpg';
+  const scope=hash([entry,'agent:makaron:feishu:direct:'+owner,'default','feishu-'+hash([appId,'tenant',owner]).slice(0,32)]);
+  const previous=join(dir,'previous'), boardDir=join(previous,'boards',ownerId);
+  await mkdir(boardDir,{recursive:true});
+  await writeFile(join(previous,id+'.json'),JSON.stringify({id,scope,entry,ownerId,turns:[]}),{mode:0o600});
+  await writeFile(join(boardDir,'board.json'),JSON.stringify({v:1,frames:[],photos:{key:name},voiceSessionId:ownerId}));
+  await writeFile(join(boardDir,name),'fixture');
+  const paths=['','/board','/board-photo'].map(suffix=>'/api/calls/'+id+suffix+'?phone='+phone+'&name='+name);
+  const options={cloud:true,VOICE_PREVIOUS_REPORT_DIRS:join(dir,'missing')+':'+previous,board:{canvas(){return null;}}};
+  const f=await fixture(t,options);
+  await f.login();
+  assert.deepEqual((await f.send(paths[0])).json(),{id,turns:[]});
+  assert.deepEqual((await f.send(paths[1])).json(),{v:1,frames:[],photos:{key:name}});
+  assert.equal((await f.send(paths[2])).text,'fixture');
+  assert.equal((await f.send(paths[2].replace(name,'b'.repeat(32)+'.jpg'))).status,404);
+  const peer=await fixture(t,options);
+  peer.setActor('ou_other');
+  await peer.login(phone);
+  assert.equal((await peer.send('/api/status?phone='+phone)).status,200);
+  for(const path of paths)assert.equal((await peer.send(path)).status,404);
+  const unconfigured=await fixture(t,{cloud:true});
+  await unconfigured.login();
+  assert.equal((await unconfigured.send(paths[0])).status,404);
+  f.revoke();
+  for(const path of paths)assert.notEqual((await f.send(path)).status,200);
+  assert.equal(f.calls.length+peer.calls.length+unconfigured.calls.length,0);
+});
 
 test('installed portal link can open an independent site without billing OAuth or a tenant token',async t=>{
   const url='https://billing.example/console/';

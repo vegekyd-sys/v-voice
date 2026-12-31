@@ -200,14 +200,14 @@ export function ledger(file,{trial=true}={}) {
   function statement(tenant,{before=Number.MAX_SAFE_INTEGER,limit=50,from='0000-01-01',to='9999-12-31',kind=''}={}){
     if(!Number.isSafeInteger(before)||!Number.isInteger(limit)||limit<1||limit>1000||
         ![from,to].every(v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v))||to<from)throw Error('请检查日期和分页');
-    if(kind&&!Object.hasOwn(models,kind)&&!['credit','adjustment','review','reversal'].includes(kind))throw Error('请选择服务');
+    if(kind&&!Object.hasOwn(models,kind)&&!['credit','adjustment','review','reversal','direct'].includes(kind))throw Error('请选择服务');
     // A later waiver or confirmation belongs to the same service for
     // reporting. Keep its own posting date and never count it as another call.
     const byModel=Object.hasOwn(models,kind);
     const range=[tenant,from,to+' 23:59:59',...(byModel?[kind,kind]:kind?[kind]:[])];
     const where=` FROM entries e LEFT JOIN billing_reviews r ON r.tenant=e.tenant AND r.entry=e.id
       WHERE e.tenant=? AND created BETWEEN ? AND ?`+(byModel?
-      " AND (e.kind=? OR (e.kind='review' AND json_extract(e.detail,'$.model')=?))":kind?' AND e.kind=?':'');
+      " AND (e.kind=? OR (e.kind IN ('review','direct') AND json_extract(e.detail,'$.model')=?))":kind?' AND e.kind=?':'');
     const entries=db.prepare(`SELECT e.rowid AS seq,e.*,r.entry AS review,r.reserved,r.decision,r.decided`+where+
       ' AND e.rowid<? ORDER BY e.rowid DESC LIMIT ?').all(...range,before,limit+1);
     const more=entries.length>limit;

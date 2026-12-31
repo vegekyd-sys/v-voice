@@ -44,7 +44,7 @@ let info,tenant,selected,records=[],next,version=0,timer;
 const names={credit:'管理员充值',adjustment:'余额调整',save:'更新配置',bootstrap:'导入配置',create:'开通租户',rotate:'轮换密钥'};
 const title=id=>info.models[id]??names[id]??id;
 // Earlier receipts did not record the provider. Never attribute them to today's route.
-const rowTitle=row=>row.kind==='ultra'&&!row.detail.route?'Ultra · 旧版记录':title(row.kind);
+const rowTitle=row=>row.kind==='direct'?title(row.detail.model)+' · 站点直连':row.kind==='ultra'&&!row.detail.route?'Ultra · 旧版记录':title(row.kind);
 const number=n=>n.toLocaleString('zh-CN',{maximumFractionDigits:6});
 const format=n=>number(n/info.unit);
 const change=n=>(n>0?'+':'')+format(n);
@@ -246,6 +246,7 @@ function renderTenant(){
   $('rates').replaceChildren(hint('按每笔服务开始时的价表计算，成本合计向上取整至百万分之一积分，再乘 '+info.markup+'。未开通的服务不会扣除积分。'),rateTable(tenant.rates));
 }
 function status(row){
+  if(row.kind==='direct')return '未计费';
   const d=row.detail;
   if(row.decision)return row.decision==='waive'?'已免收':'已核对';
   if(row.review)return '待核对';
@@ -257,6 +258,7 @@ function status(row){
 }
 function usage(row){
   const d=row.detail,u=d.usage;
+  if(row.kind==='direct')return number(d.durationMs/1000)+' 秒';
   if(!u)return d.note||'—';
   if(row.kind==='images')return u.images+' 次';
   if(row.kind==='ultra')return number(u.prompt+u.completion)+' tokens · '+u.ttsChars+' 字';

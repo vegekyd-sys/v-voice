@@ -9,7 +9,14 @@ export const signed = value => (value > 0 ? '+' : '') + amount(value);
 export const userLabel = actor =>
   actor === '@feishu-owner' ? '飞书所有者' : actor?.startsWith('@') ? (staff ? '管理员' : '授权设备') : actor;
 export const modelName = (data, id) =>
-  ({ultra: 'Ultra', credit: '积分充值', adjustment: '积分调整', review: '账单核对', reversal: '退款与争议'})[id] ??
+  ({
+    ultra: 'Ultra',
+    direct: '站点直连',
+    credit: '积分充值',
+    adjustment: '积分调整',
+    review: '账单核对',
+    reversal: '退款与争议',
+  })[id] ??
   data.models[id] ??
   id;
 let viewId = null;
@@ -172,7 +179,7 @@ export function useTask() {
   return {busy, error, run, clear: () => setError('')};
 }
 export function useRows(route, body, version) {
-  const key = JSON.stringify([route, body, version]);
+  const key = JSON.stringify([route, body]);
   const [result, save] = useState({});
   useEffect(() => {
     const controller = new AbortController();
@@ -183,7 +190,7 @@ export function useRows(route, body, version) {
       }
     );
     return () => controller.abort();
-  }, [key]);
+  }, [key, version]);
   return result.key === key ? result : {loading: true};
 }
 export function Steps({page, pages, setPages, next, limit, setLimit}) {
