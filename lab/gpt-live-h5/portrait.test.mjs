@@ -101,16 +101,21 @@ test('private likeness needs a real owner cookie, the selected build and an exac
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const sum=buf=>createHash('sha256').update(buf).digest('hex');
   const files={};
-  for(const key of 'scene.mjs speech.mjs motion.bin wardrobe.bin portrait.bin arc.bin articulation.bin expressions.bin silver.bin atelier.webp back.webp cover.webp'.split(' ')){
+  for(const key of 'scene.mjs speech.mjs motion.bin wardrobe.bin portrait.bin arc.bin articulation.bin expressions.bin silver.bin seat.bin atelier.webp back.webp cover.webp'.split(' ')){
     const blob=key.endsWith('.bin')?gzipSync(key):Buffer.from(key);
     await writeFile(join(dir,key),blob);files[key]=sum(blob);
   }
   const manifest=JSON.stringify(files);
   await writeFile(join(dir,'assets.json'),manifest);
   const portrait=await loadPortrait(dir,sum(manifest));
-  const {get,cookie}=await owner(t,'glimmer-contour-1231',portrait);
+  const {get,cookie}=await owner(t,'glimmer-window-1231',portrait);
   assert.equal((await get(prefix+'portrait.bin')).status,401);
   assert.equal((await get(prefix+'scene.mjs?callerId=tianyi')).status,401);
+  assert.equal((await get(prefix+'seat.bin')).status,401);
+  const seat=await get(prefix+'seat.bin?v=1',cookie);
+  assert.equal(seat.status,200);
+  assert.equal(gunzipSync(seat.body).toString(),'seat.bin');
+  assert.match(seat.headers['cache-control'],/no-store/);
   const r=await get(prefix+'portrait.bin?v=1',cookie);
   assert.equal(r.status,200);
   assert.match(r.headers['cache-control'],/no-store/);
@@ -118,7 +123,7 @@ test('private likeness needs a real owner cookie, the selected build and an exac
   assert.equal(gunzipSync(r.body).toString(),'portrait.bin');
   assert.equal(JSON.parse((await get('/voice/api/status',cookie)).body).glimmer,true);
   for (const path of ['assets.json','raw.dna','child/scene.mjs','other.webp',''])assert.equal((await get(prefix+path,cookie)).status,404);
-  const prior=await owner(t,'glimmer-cadence-1231',portrait);
+  const prior=await owner(t,'glimmer-contour-1231',portrait);
   assert.equal((await prior.get(prefix+'portrait.bin',prior.cookie)).status,404);
   assert.equal(JSON.parse((await prior.get('/voice/api/status',prior.cookie)).body).glimmer,undefined);
   const other=await owner(t,'different-build',portrait);

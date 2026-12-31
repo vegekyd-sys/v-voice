@@ -5,6 +5,7 @@ const icon = path => '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><p
 const smile=icon('M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8.4 10v.8m7.2-.8v.8M8.2 14.3c2 3 5.6 3 7.6 0');
 const circle=icon('M8 7.1a12 6 0 0 1 8-.1m2.8 1.1c5.8 3.4 2.4 8.5-6.8 8.5S-.6 11.5 5.2 8.1M9.6 13.6l-3.3 2.6L9.6 20M12 3.6v9');
 const restore=icon('M4 10a8.2 8.2 0 1 1 1.6 7M4 4.8V10h5.2');
+const lens=icon('M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM7.5 17.5c.9-4.7 8.1-4.7 9 0');
 const cc=icon('M5 4.5h14A2.5 2.5 0 0 1 21.5 7v10a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17V7A2.5 2.5 0 0 1 5 4.5ZM6.5 10h1m3 0h7M6.5 14h7m3 0h1');
 const paper=icon('M3 5h18v13H3zM7 9h10M7 13h6M12 18v3M9 21h6');
 const button=(id,name,svg)=>'<button id="'+id+'" title="'+name+'" aria-label="'+name+'" type="button">'+svg+'</button>';
@@ -28,7 +29,7 @@ export async function present(view) {
   screen.hidden=true;
   screen.innerHTML='<img id="glimmerCover" alt=""><canvas id="glimmerCanvas" aria-label="拖动环看微光，长按引导视线"></canvas>'+
     '<div class="glimmer-brand"><i>V</i><div><strong>微光</strong><small><span class="glimmer-light"></span><span id="glimmerState"></span><span class="glimmer-level" aria-hidden="true"><b></b><b></b><b></b><b></b><b></b></span></small></div></div>'+
-    button('glimmerSmile','笑一笑',smile)+button('glimmerOrbit','环看',circle)+button('glimmerCaptions','显示字幕',cc)+button('glimmerBoard','查看画面',paper);
+    button('glimmerLens','切换到近景',lens+'<span>近景</span>')+button('glimmerSmile','笑一笑',smile)+button('glimmerOrbit','环看',circle)+button('glimmerCaptions','显示字幕',cc)+button('glimmerBoard','查看画面',paper);
   screen.querySelector('img').src=asset('cover.webp');
   await styles();
   if(!document.querySelector('.call-page'))return;
@@ -38,7 +39,8 @@ export async function present(view) {
   const color=document.querySelector('meta[name="theme-color"]'),original=color?.content;
   const desk=element('glimmerBoard'),captions=element('glimmerCaptions'),joy=element('glimmerSmile'),spin=element('glimmerOrbit');
   let stage,last={},ready=false,visible=false,disposed=false,controller,sink;
-  let active=false,rotated=false,subtitles=true,failures=0;
+  const camera=element('glimmerLens'),shotLabel=camera.querySelector('span');
+  let near=false,active=false,rotated=false,subtitles=true,failures=0,framed=false;
   const callPage=document.querySelector('.call-page');
   const stats={phase:'idle',level:0};
   function controls(){
@@ -60,7 +62,7 @@ export async function present(view) {
       spin.title=rotated?'回到正面':'环看';
       attribute(spin,'aria-label',spin.title);
     }
-    joy.hidden=state.call!=='idle';joy.disabled=spin.disabled=!ready;
+    joy.hidden=state.call!=='idle';joy.disabled=spin.disabled=camera.disabled=!ready;
     spin.hidden=state.call==='dialing'||(connected&&!rotated);
     captions.hidden=!connected;
     desk.hidden=!inCall||!ready||state.glimmerOpened||!(state.board?.title||state.board?.blocks?.length);
@@ -69,6 +71,7 @@ export async function present(view) {
     attribute(captions,'aria-label',on?'收起字幕':'显示字幕');
     captions.title=on?'收起字幕':'显示字幕';
     attribute(body,'data-glimmer-caption',on?'on':'off');
+    if(on!==framed){framed=on;stage?.resize()}
   }
   function update(){
     if(disposed)return;
@@ -107,12 +110,26 @@ export async function present(view) {
   captions.onclick=()=>{subtitles=!subtitles;controls()};
   joy.onclick=()=>stage?.smile();
   spin.onclick=()=>stage?.orbit();
+  const shot=value=>{
+    near=value;
+    const target=near?'半身':'近景';
+    setText(shotLabel,target);
+    camera.title='切换到'+target;
+    attribute(camera,'aria-label',camera.title);
+    attribute(body,'data-glimmer-shot',near?'portrait':'seated');
+    stage?.closeUp(near);
+  };
+  camera.onclick=()=>shot(!near);
+  shot(false);
   const layout=(w,h)=>{
     const safe=parseFloat(getComputedStyle(screen).paddingTop)||0;
     const base=parseFloat(getComputedStyle(screen).paddingBottom)||0;
-    if(w>h*1.28&&h<540)return {top:10,bottom:34,landscape:true};
+    if(w>h*1.28&&h<540)return {top:10,bottom:34,seatTop:safe+10,seatBottom:framed?base+91:32,landscape:true};
     const bottom=Math.min(188,Math.max(136,h*.235))+base*.65;
-    return {top:Math.min(h*.096,79)+safe*.64,bottom,landscape:false};
+    const compact=h<=685,footer=Math.max(base,compact?7:16);
+    const seatTop=safe+(compact?31:41);
+    const reserve=framed&&w<=1140?(compact?166:184):compact?103:121;
+    return {top:Math.min(h*.096,79)+safe*.64,bottom,seatTop,seatBottom:footer+reserve,landscape:false};
   };
   function stop(){
     if(disposed)return;
@@ -120,7 +137,7 @@ export async function present(view) {
     view.set({glimmerFocus:false,glimmerOpened:false});
     visible=false;body.classList.remove('glimmer');screen.remove();
     if(color)color.content=original;
-    delete body.dataset.glimmerCaption;delete body.dataset.glimmerWords;
+    delete body.dataset.glimmerShot;delete body.dataset.glimmerCaption;delete body.dataset.glimmerWords;
   }
   function start(mount){
     stage=mount({canvas,poster,layout,
@@ -131,6 +148,7 @@ export async function present(view) {
       progress:value=>{
         if(value!==100)return;
         ready=true;screen.classList.add('live');update();
+        if(near)stage?.closeUp(true);
         controls();
       },
       lost(){
