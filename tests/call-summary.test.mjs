@@ -11,7 +11,9 @@ test('structured minutes persist as readable text and restore history without ca
  const calls=createConversationCalls({gateway:{request:async(m,a)=>{if(m==='tools.invoke'){edits.push(a);return {ok:true,output:{details:{ok:true,messageId:'receipt'}}};}assert.equal(m,'send');sent.push(a);return {messageId:'receipt',chatId:'oc_fixture'};}},publicOrigin:'https://example.com',summarize:async()=>summary});
  const call=calls.begin(binding,{to:'ou_fixture'},'owner',{statusCard:false});call.ready();call.user('提出计划并核实信息');call.captureTask('pending');call.close();call.close();await calls.flush();
  const report=await calls.read(binding,call.id);assert.deepEqual(report.summaryDocument,summary);assert.equal(report.summary,summaryText(summary));assert.equal(sent.length,1);
- assert.equal(edits.length,1);const card=edits[0].args.card;assert.equal(card.body.elements[0].columns[0].background_style,'purple-50');
+ assert.equal(edits.length,1);const card=edits[0].args.card;assert.equal(card.body.elements[0].content,"**计划与待核实信息** <text_tag color='purple'>电话纪要</text_tag>");
+ assert.equal(card.body.elements[1].content,'**建议**　先做 A，再做 B；尚未确认。');
+ assert.doesNotMatch(JSON.stringify(card),/background_style|column_set/);
  assert.match(JSON.stringify(card),/电话纪要/);assert.match(JSON.stringify(card),/部分任务仍在后台处理/);
  assert.equal(conversationReplyText(JSON.stringify(card)),'语音通话纪要：计划与待核实信息\n\n建议\n\n先做 A，再做 B；尚未确认。\n\n待核实\n\n交易信息仍需核实。');
 });
@@ -43,7 +45,7 @@ for(const mismatch of [false,true])test(`summary style uses the exact DM receipt
   assert.equal(args.args.messageId,'owned');assert.equal(args.args.target,'oc_fixture');return {ok:true,output:{details:{ok:true,messageId:'owned'}}};
  }}});
  const call=calls.begin(binding,target,'owner',{statusCard:false});call.ready();call.user('能听到吗');call.close();call.close();await calls.flush();
- assert.equal(sent.length,1);const fallback=JSON.parse(sent[0].message);assert.equal(fallback.header.title.content,'电话纪要');assert.match(fallback.body.elements[0].text.content,/声音清楚/);assert.equal(fallback.body.elements.at(-1).tag,'button');
+ assert.equal(sent.length,1);const fallback=JSON.parse(sent[0].message);assert.equal(fallback.header,undefined);assert.equal(conversationReplyText(sent[0].message),'语音通话总结：'+summaryText(brief));assert.match(fallback.body.elements[0].text.content,/声音清楚/);assert.equal(fallback.body.elements.at(-1).tag,'button');
  assert.equal(edits.length,mismatch?0:2);if(!mismatch)assert.deepEqual(edits[0],edits[1]);
  assert.equal(audits.some(e=>e.type==='call.summary-styled'),!mismatch);assert.equal(audits.some(e=>e.stage==='summary-style'),mismatch);
  assert.equal((await calls.read(binding,call.id)).summaryState,'generated');
@@ -61,4 +63,33 @@ for(const conflict of [false,true])test(`durable DM binding survives missing ses
  assert.equal(edits.length,conflict?0:1);
  if(conflict){assert.equal(report.summaryDelivery.error,'call-card-target-unconfirmed');assert.equal(audit.find(e=>e.stage==='summary-style').error,'call-card-target-unconfirmed');}
  else{assert.equal(edits[0].args.target,'oc_bound');assert.equal(audit.find(e=>e.type==='call.summary-styled').voiceSessionId,'owner');}
+});
+
+test('compact minutes retain lead, all three topics and literal text, excluding actions and delivery state',()=>{
+ const summary={kind:'substantive',title:'A & B',lead:'先读这里。',sections:[
+  {label:'试 * 音',text:'[链接] 和 <at id=all> 只当文字。'},
+  {label:'问题',text:'多行\n内容。'},
+  {label:'待核实',text:'尚未确定。'},
+ ]};
+ const card=minutesCard({summaryDocument:summary,pendingTasks:true},'https://example.com/report?call=private');
+ assert.equal(conversationReplyText(JSON.stringify(card)),['语音通话纪要：A & B',summary.lead,...summary.sections.flatMap(x=>[x.label,x.text])].join('\n\n'));
+ assert.throws(()=>minutesCard({summaryDocument:summary},'http://example.com'),/HTTPS/);
+});
+
+test('grouped minutes from previous calls still restore context without the footer',()=>{
+ const block=(...lines)=>({tag:'column_set',columns:[{elements:lines.map(content=>({tag:'markdown',content}))}]});
+ const old={schema:'2.0',body:{elements:[
+  block("<font color='grey'>电话纪要</font>",'**周末**'),block('**计划**','去看展。'),block('[查看完整对话 ↗](https://example.com)'),
+ ]}};
+ assert.equal(conversationReplyText(JSON.stringify(old)),'语音通话纪要：周末\n\n计划\n\n去看展。');
+});
+
+test('a flattened send receipt keeps the summary and omits the transcript URL',()=>{
+ const card={schema:'2.0',body:{elements:[
+  {tag:'markdown',content:'可以听清。'},
+  {tag:'button',text:{tag:'plain_text',content:'电话纪要 · 查看完整对话'},behaviors:[{type:'open_url',default_url:'https://example.com/report?call=private'}]},
+ ]}};
+ assert.equal(conversationReplyText(JSON.stringify(card)),'语音通话总结：可以听清。');
+ card.body.elements[1].text.content='查看其他消息';
+ assert.equal(conversationReplyText(JSON.stringify(card)),JSON.stringify(card));
 });
