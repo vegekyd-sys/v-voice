@@ -905,19 +905,19 @@ test('recovering from unrelated errors never resubmits a completed or uncertain 
   for (const lost of [false,true]) {
     const box=await sandbox(t), submitted=[];
     box.project={project:'projects/test',attach(){},close(){}};
-    const dispatch=gatewayCalls({turn:()=>1,request:async name=>{
-      submitted.push(name);
-      if (name==='exec') return {ok:true,output:lost?{}:{content:[{type:'text',text:'saved'}]}};
+    const dispatch=gatewayCalls({turn:()=>1,request:async (name,args)=>{
+      submitted.push(args.command??name);
+      if (args.command==='printer make') return {ok:true,output:lost?{}:{content:[{type:'text',text:'saved'}]}};
       return {ok:true,output:{content:[{type:'text',text:'verified'}]}};
     }});
     box.library=Object.assign((input,signal)=>input.tool ? dispatch(input.tool,input.args,signal) :
       {ok:false,status:'invalid-input',submission:'not-submitted'}, {native:true});
     const make=id=>tool(id,'openclaw',{tool:'exec',args:{command:'printer make'}});
     const h=await phone(t,box,[make('first'),tool('a','openclaw_search',{query:'more'}),tool('b','openclaw_search',{query:'again'}),
-      make('duplicate'),tool('check','openclaw',{tool:'read',args:{path:'report'}}),reply('核对完了。')]);
+      make('duplicate'),tool('check','openclaw',{tool:'exec',args:{command:'printer status'}}),reply('核对完了。')]);
     h.say('把内容整理好。');
     await wait(()=>h.spoken.length && !h.workspace.busy);
-    assert.deepEqual(submitted,['exec','read']);
+    assert.deepEqual(submitted,['printer make','printer status']);
     const history=h.requests.at(-1).messages;
     assert.equal(history.find(m=>m.tool_call_id==='first').content,history.find(m=>m.tool_call_id==='duplicate').content);
     assert.match(history.at(-1).content,/verified/);

@@ -738,13 +738,14 @@ test('on-demand catalog records hit counts and approved identifiers, no queries 
  for(const [operation,ok,name] of [['search',true,'SECRET'],['guide',true,'project-skill'],['invoke',false,'SECRET']])
    assert(f.log.audit({type:'tool.library',voiceSessionId:'v1',callId:'demo',operation,ok,name,ms:36,matchCount:0,localCount:1,query:'SECRET',args:{key:'SECRET'},result:'SECRET'}));
  for(const [ok,program,status] of [[false,'SECRET','denied'],[true,'printer','SECRET'],[true,'/path/SECRET','SECRET'],[true,'printer','running']])
-   assert(f.log.audit({type:'tool.library',voiceSessionId:'v1',callId:'demo',operation:'invoke',name:'exec',ok,program,status}));
+   assert(f.log.audit({type:'tool.library',voiceSessionId:'v1',callId:'demo',operation:'invoke',name:'exec',ok,program,status,route:ok?'rpc':'SECRET'}));
  await f.log.close();
  const rows=(await f.rows()).filter(row=>row.type==='tool.library');
  assert.equal(rows[0].matchCount,0);
  assert.equal(rows[0].localCount,1);
  assert(rows.slice(1).every(r=>r.localCount===undefined && r.matchCount===undefined));
  assert.deepEqual(rows.map(r=>r.name),[undefined,'project-skill',undefined,undefined,'exec','exec','exec']);
+ assert.deepEqual(rows.slice(-4).map(r=>r.route),[undefined,'rpc','rpc','rpc']);
  assert.deepEqual(rows.slice(-4).map(r=>[r.status,r.program]),[['denied',undefined],[undefined,'printer'],[undefined,undefined],['running','printer']]);
  assert(!JSON.stringify(rows).includes('SECRET'));
 });

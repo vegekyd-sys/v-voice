@@ -138,7 +138,7 @@ export function createLibrary({client,sessionKey,enter,preview,now=Date.now}) {
       ...((suggest || broad) && t?.length && {toolNames:alternatives(t)})};
   }
 
-  async function execute(input,signal,dispatch) {
+  async function execute(input,signal,dispatch,trace) {
     if (!object(input)) return invalid;
     input={...input};
     // Some models emit empty optional fields. Never dispatch a mixed request.
@@ -171,7 +171,7 @@ export function createLibrary({client,sessionKey,enter,preview,now=Date.now}) {
     }
     if (!word(tool) || !only(input,['tool','args','separate']) ||
         (input.separate!=null && input.separate!==true)) return invalid;
-    const response=await dispatch(tool,input.args??{},signal,input.separate);
+    const response=await dispatch(tool,input.args??{},signal,input.separate,trace);
     if (response.status==='not-found' || response.status==='not-started' && response.retryable) {
       const alternatives=await search(tool,0,true).catch(()=>({}));
       return {...alternatives,...response};
@@ -189,13 +189,15 @@ export function createLibrary({client,sessionKey,enter,preview,now=Date.now}) {
         const start=now();
         const turn=handlers?.turn?.();
         signal.throwIfAborted();
-        const result=await execute(input,signal,dispatch).catch(()=>unavailable);
+        let route;
+        const result=await execute(input,signal,dispatch,value=>{route=value;}).catch(()=>unavailable);
         signal.throwIfAborted();
         if (result.toolNames && input?.query) {
           if (suggestedTurn===turn) delete result.toolNames;
           else suggestedTurn=turn;
         }
         audit({callId,operation:input?.query?'search':input?.skill?'guide':'invoke',ok:result.ok,
+          ...(route && {route}),
           ...(result.status && {status:result.status}),
           ...(result.ok && {name:result.skill??input.tool,matchCount:result.matches?.length}),
           ms:now()-start});

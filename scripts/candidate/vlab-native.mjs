@@ -5,7 +5,9 @@ import {summary} from './vlab-skills.mjs';
 
 const invalid={ok:false,status:'not-started',submission:'not-submitted',retryable:true,
   error:'未提交。请按工具签名提供参数。'};
-const uncertain={ok:false,status:'unknown',error:'没有取得可核实的结果，不能当作成功，也不要重复提交。'};
+const uncertain={ok:false,status:'unknown',error:'结果未确认。先用独立查询核实原操作，勿换写法重做。不能据此推断网络或权限问题。'};
+const skipped={ok:false,status:'not-started',submission:'not-submitted',
+  error:'同批前一步结果未确认，这一步未提交。请先独立回查前一步。'};
 const names=/^[a-zA-Z][\w.-]{0,78}$/u;
 
 // RPC fields never come from a model. Hints contain parameter names and
@@ -25,11 +27,11 @@ export function argumentHints(report) {
 const control=/^(?:__proto__|prototype|constructor|senderIsOwner|confirm|confirmation|approvals?|approvalId|authorization|authToken|accessToken|privateKey|callerId|operatorScopes?|conversationReadOrigin|idempotencyKey|actor|senderId|gateway(?:Token|Url)|elevated|apiKey|credential|password|secret)$/iu;
 
 // Receipts belong to the operation *and its input*. A turn is only a
-// barrier while an earlier write's fate is unresolved, never a receipt key.
+// barrier for already queued work, never a receipt key or a turn-wide lock.
 // Keep no command bodies in the ledger. Each call gets its own ledger.
 function writeLedger() {
   const receipts=new Map(),tails=new Map(),finished=new Map(),refused=new Map();
-  return (operation,input,turn,start,{separate=false}={})=>{
+  return (operation,input,turn,start,{separate=false,trace}={})=>{
     const canonical=JSON.stringify([operation,input],(_,value)=>
       value && typeof value==='object' && !Array.isArray(value)
         ? Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])) : value);
@@ -47,12 +49,15 @@ function writeLedger() {
       receipts.delete(key);
       refused.delete(key);
     }
-    if (receipts.has(key)) return receipts.get(key);
+    if (receipts.has(key)) {trace?.('cached');return receipts.get(key);}
     const lane=JSON.stringify([operation,turn??key]);
     const previous=tails.get(lane);
     let started=false;
     const pending=Promise.resolve(previous).then(result=>{
-      if (result?.status==='unknown' || result?.status==='partial') return uncertain;
+      if (result===skipped || result?.status==='unknown' || result?.status==='partial') {
+        trace?.('queued-skip');
+        return skipped;
+      }
       started=true;
       return start();
     }).catch(()=>uncertain);
@@ -63,7 +68,9 @@ function writeLedger() {
       if (started && result?.ok && result.status!=='running') finished.set(key,turn);
       if (!started || result?.submission==='not-submitted' || result?.status==='offline')
         receipts.delete(key);
-      if (tails.get(lane)===pending && !['unknown','partial'].includes(result?.status)) tails.delete(lane);
+      // Later calls can verify a lost receipt via the same tool. The exact
+      // submission stays pinned in receipts, even on the next user turn.
+      if (tails.get(lane)===pending) tails.delete(lane);
     });
     return pending;
   };
@@ -112,7 +119,7 @@ function projected(output) {
   return body.length>4800 ? {text:body.slice(0,4800),truncated:true} : clean;
 }
 
-function receipt(reply,name,args) {
+function receipt(reply,name,args,trace) {
   if (!reply || reply.toolName!==undefined && reply.toolName!==name) return uncertain;
   if (reply.output?.details?.status==='approval-pending' || reply.requiresApproval || reply.error?.code==='requires_approval')
     return {ok:false,status:'approval',error:'OpenClaw 要求额外批准，尚未执行。请告知用户，不能自行确认或换入口。'};
@@ -121,6 +128,10 @@ function receipt(reply,name,args) {
     if (code==='not_found' || code==='forbidden' || code==='tool_call_blocked')
       return {ok:false,status:code==='not_found'?'not-found':'denied',error:'OpenClaw 未向当前会话开放该操作，不能改用其他身份。'};
     if (code==='validation_error') return invalid;
+    if (code==='internal_error') {
+      trace?.('gateway-error');
+      return {...uncertain,error:'OpenClaw 返回内部错误。'+uncertain.error};
+    }
     return uncertain;
   }
   const output=reply.output,d=output?.details;
@@ -135,7 +146,9 @@ function receipt(reply,name,args) {
   const sessionId=d?.sessionId ?? (name==='process' && args.action==='poll' ? args.sessionId : undefined);
   if (d?.status==='running' && sessionId) return {ok:true,status:'running',sessionId,
     ...(result && {result}),next:'用 process 的 poll 查询原进程，不能再次提交原命令。'};
-  return result!==undefined ? {ok:true,result} : uncertain;
+  if (result!==undefined) return {ok:true,result};
+  trace?.('empty-output');
+  return {...uncertain,error:'工具没有可供核对的输出。'+uncertain.error};
 }
 
 // Only fields of the tool itself cross the args boundary. Neither a schema
@@ -161,21 +174,21 @@ export function gatewayCalls({request,sessionKey,turn}) {
   let busyTurn;
   const busy={ok:false,status:'not-started',submission:'not-submitted',retryable:false,
     error:'测试环境正忙，本次未提交，也未排队。不会自动重试。'};
-  return async (name,values,signal,separate=false)=>{
+  return async (name,values,signal,separate=false,trace)=>{
     if (!values || Object.getPrototypeOf(values)!==Object.prototype || !names.test(name)) return invalid;
     const args=values.sessionKey==='current'?{...values,sessionKey}:values;
     const current=turn?.();
     const call=async()=>{
       if (signal.aborted) return {ok:false,status:'not-started',submission:'not-submitted',error:'已取消，未提交。'};
       if (current!=null && busyTurn===current) return busy;
-      const reply=await request(name,args,signal);
+      const reply=await request(name,args,signal,{onStart:()=>trace?.('rpc')});
       if (reply?.cancelled) return {ok:false,submission:'not-submitted'};
       if (reply?.busy) {busyTurn=current;return busy;}
-      return receipt(reply,name,args);
+      return receipt(reply,name,args,trace);
     };
     // A poll or a re-read must observe changes, including an edit made by V.
     if (name==='read' || name==='process' && ['poll','log','list'].includes(args.action)) return call();
-    return submit(name,args,current,call,{separate});
+    return submit(name,args,current,call,{separate,trace});
   };
 }
 

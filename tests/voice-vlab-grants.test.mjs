@@ -82,15 +82,31 @@ test('Gateway submissions deduplicate normalized payloads, including a lost rece
   a.answer={ok:true,output:{details:{}}};
   assert.equal((await ask('C')).status,'unknown');
   assert.equal((await ask('C')).status,'unknown');
-  assert.equal((await ask('D')).status,'unknown');
   assert.equal(a.calls.length,3);
+  a.answer={ok:true,output:{details:{rows:[{}]}}};
+  assert.equal((await ask('D')).result.rows.length,1);
+  assert.deepEqual(a.logs.slice(-3).map(row=>row.route),['empty-output','cached','rpc']);
   a.turn=2;
   assert.equal((await ask('C')).status,'unknown');
-  a.answer={ok:true,output:{details:{rows:[{}]}}};
   await ask('A');
-  assert.equal(a.calls.length,3);
-  assert.equal((await a.run({tool:fake.id,args:{shelf:'A',n:1},separate:true})).result.rows.length,1);
   assert.equal(a.calls.length,4);
+  assert.equal((await a.run({tool:fake.id,args:{shelf:'A',n:1},separate:true})).result.rows.length,1);
+  assert.equal(a.calls.length,5);
+});
+
+test('an ambiguous exec holds queued work but allows a later independent check in the same turn',async()=>{
+  const a=lab();
+  const run=(command,separate)=>a.run({tool:'exec',args:{command},separate});
+  a.answer={ok:false,error:{code:'internal_error',message:'private'}};
+  const batch=await Promise.all(['make','append','publish'].map(cmd=>run(cmd)));
+  assert.deepEqual(batch.map(r=>r.status),['unknown','not-started','not-started']);
+  assert.deepEqual(a.logs.map(row=>row.route),['gateway-error','queued-skip','queued-skip']);
+  assert.doesNotMatch(JSON.stringify([batch,a.logs]),/private/);
+  a.answer={ok:true,output:{details:{rows:[{}]}}};
+  assert.equal((await run('verify')).ok,true);
+  a.turn=2;
+  assert.equal((await run('make',true)).status,'unknown');
+  assert.deepEqual(a.calls.map(c=>c.args.command),['make','verify']);
 });
 
 test('only the server can identify this call and a JSON result omits private routing data',async()=>{
