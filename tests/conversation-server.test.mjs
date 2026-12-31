@@ -231,7 +231,7 @@ test(`iOS ${kind} ${transport}: no live status, one end summary with readable tr
  assert.equal((await f.request(entry.id,'close',device,{voiceSessionId:call.voiceSessionId})).status,200);
  for(let i=0;f.bridge.releaseReadiness().backgroundTasks&&i<100;i++)await new Promise(r=>setTimeout(r,2));
  const sent=f.calls.filter(c=>c.method==='send');assert.equal(sent.length,1);
- const edits=f.calls.filter(c=>c.method==='tools.invoke');assert.equal(edits.length,1,'only the end summary is styled');assert.equal(edits[0].args.args.target,kind==='dm'?'oc_bound_dm':entry.sessionKey.split(':').at(-1));assert.equal(edits[0].args.args.card.body.elements[0].columns[0].background_style,'purple-50');
+ const edits=f.calls.filter(c=>c.method==='tools.invoke');assert.equal(edits.length,1,'only the end summary is styled');assert.equal(edits[0].args.args.target,kind==='dm'?'oc_bound_dm':entry.sessionKey.split(':').at(-1));assert.equal(edits[0].args.args.card.body.elements[0].icon.token,'call_outlined');
  const card=JSON.parse(sent[0].args.message);assert.match(JSON.stringify(card),/电话纪要/);
  assert.match(JSON.stringify(card),/讨论了计划。/);
  assert.equal(sent[0].args.sessionKey,entry.sessionKey);assert.equal(sent[0].args.to,entry.sessionKey.split(':').at(-1));
