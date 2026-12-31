@@ -2160,9 +2160,10 @@ export class UltraVoiceBridge {
     // The draft in history can contain a quiz or navigation the listener has
     // not heard. Project live playout for this request, preserving tool pairs.
     const playing = new Map();
-    if (this.goal?.preparedSlides) {
+    if (this.goal?.preparedSlides || this.workspace?.openclaw) {
       for (const response of this.responses) {
-        if (response.live && response.message) playing.set(response.message, response.said.join(''));
+        if (response.live && response.message && (this.goal?.preparedSlides || response.workAside))
+          playing.set(response.message, response.said.join(''));
       }
     }
     // Navigation results are instructions for a particular presentation step,
@@ -2712,6 +2713,10 @@ export class UltraVoiceBridge {
       started - (exchange.lastUpdate ?? -Infinity) >= WORK_INTERVAL_MS && !receipt.followedUp && !receipt.waiting &&
       !floor && !jointRead && !speculation && !note && !this.input && !this.clientPlaying &&
       started - Math.max(exchange.at,this.stoppedAt) >= WORK_QUIET_MS;
+    // Resuming after an aside and reporting a new finding can coincide.
+    // Attach both cues to the same continuation, never a separate request.
+    const workNote = continuingProject ? (shareProgress ? RESUME_PROJECT+'\n'+WORK_NOTE : RESUME_PROJECT)
+      : shareProgress && WORK_NOTE;
     const ask = result?.question || (receiptId && origin ? origin.combined ?? origin.text : this.lastUserText());
     const prior=this.completedReply?.message;
     const sameReceipt=receipt?.spoke && !response.callerTurn && !result && !receipt.presentation && !jointRead &&
@@ -2764,7 +2769,7 @@ export class UltraVoiceBridge {
         {type:'tools', calls:[{id:randomUUID(), name:prepared.after, arguments:'{}'}]},
       ] : speculation?.stream ?? (receipt?.resume ?? this.chat)({messages: result ? this.reportMessages(result) : this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null, origin, receipt?.presentation),
         tools: leadIn || result || tentative ? [] : this.tools, signal: (draft ?? response).controller.signal,
-        ...(continuingProject ? {workNote:RESUME_PROJECT} : shareProgress ? {workNote:WORK_NOTE} : {})});
+        ...(workNote && {workNote})});
       if (draft) {
         const {signal} = response.controller;
         signal.addEventListener('abort', () => draft.controller.abort(), {once:true});
@@ -3219,12 +3224,9 @@ export class UltraVoiceBridge {
     if (!batch.accepting || batch.ignored) {
       const opening = [...this.responses].find(r => r.toolOpening && r.message === batch.message);
       if (opening?.live && opening.firstAudioAt == null) {
-        // Even an instant native result can start a long project. Keep
-        // the opening until replacement audio is ready. A progress aside
-        // can yield as soon as the next tool returns.
-        if (opening.workAside)
-          this.stop(opening,'response-replaced',{queued:true,clearedResponseId:opening.id});
-        else if (!batch.ignored && this.workspace?.openclaw)
+        // Even an instant receipt can be followed by many more tools.
+        // Only replacement audio can retire a pending project update.
+        if (!batch.ignored && this.workspace?.openclaw)
           opening.pendingProjectLead=true;
         else this.stop(opening, 'response-replaced', {queued:true});
       }

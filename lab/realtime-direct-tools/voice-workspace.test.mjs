@@ -420,6 +420,39 @@ test('X can give a second update after another long step, without extra requests
   assert.equal(calls,3);
 });
 
+test('after a side question, a fast receipt keeps the progress line alive until audio or a real answer',async t=>{
+  const box=await sandbox(t), busy=Promise.withResolvers(), audio=Promise.withResolvers(), answer=Promise.withResolvers();
+  let now=100;
+  box.library=async input=>{
+    if (input.args.path==='first') await busy.promise;
+    now+=input.args.path==='second' ? 11000 : 40;
+    return {ok:true,result:input.args.path};
+  };
+  const update='已经读完两份了。';
+  box.beforeAudio=text=>text===update ? audio.promise : undefined;
+  const read=(path,voice='')=>tool(path,'openclaw',{tool:'read',args:{path},voice});
+  const h=await phone(t,box,[read('first'),reply('十二。'),read('second'),read('third',update),answer.promise]);
+  h.b.now=()=>now;
+  t.after(()=>{busy.resolve();audio.resolve();answer.resolve(reply('看完了。'));});
+  h.say('把资料核一遍。');
+  await wait(()=>h.b.calls.size);
+  h.say('对了，七加五呢？');
+  await wait(()=>h.spoken.length);
+  busy.resolve();
+  await wait(()=>h.requests.length===5);
+  const next=h.requests[3].messages.at(-1);
+  assert.match(next.content,/接着做未完部分/);
+  assert.match(next.content,/刚确认的/);
+  assert.deepEqual(h.spoken,['十二。']);
+  assert.deepEqual(h.requests[4].messages.filter(m=>m.content?.includes(update)),[]);
+  audio.resolve();
+  await wait(()=>h.spoken.includes(update));
+  answer.resolve(reply('看完了。'));
+  await wait(()=>!h.workspace.busy && h.spoken.includes('看完了。'));
+  assert.deepEqual(h.spoken,['十二。',update,'看完了。']);
+  assert.equal(h.requests.length,5);
+});
+
 test('a long aside is skipped whole and a quick result retires an unheard short aside',async t=>{
   const box=await sandbox(t), delayed=Promise.withResolvers(), synthesized=[];
   let now=100;
