@@ -24,7 +24,7 @@ function setup(tone=role=>role==='user'?'soft':'rising'){
     sink:{signal:value=>signals.push(value),tone},
     observe:value=>observed.push(value),
     request:(body,{signal})=>new Promise(resolve=>{
-      sent.push({body,signal,finish:(look,revision=body.revision)=>resolve({look,revision,movement:'nod'})});
+      sent.push({body,signal,finish:(look,revision=body.revision,gesture)=>resolve({look,revision,movement:'nod',gesture})});
     })
   });
   const send=(type,fields={},mute=false)=>channel.receive({type,...fields},mute);
@@ -151,4 +151,83 @@ test('old sessions do not receive a new audio signal or microphone window',async
   live.signal({kind:'yield'});live.hear(.12,true,.07,new Int16Array(480));
   assert.equal(live.tone('user'),'new');
   assert.deepEqual(seen,[['new','yield'],['new',480]]);
+});
+
+test('the same visual request selects a face, a head cue and a permitted hand gesture',async()=>{
+  const samples=[];
+  const choose=async(role,gesture,partial=false)=>{
+    const responder=portraitResponder(async(state,questions)=>{
+      samples.push({state,questions});
+      return {answers:{look:{type:'choice',choice:'curious'},movement:{type:'choice',choice:'nod'},
+        gesture:{type:'choice',choice:gesture},freeText:'ignore'}};
+    });
+    return responder.select({owner:'fixture',context:{turns:[{role,text:'上下文'}],revision:1,partial,tone:'animated'},isCurrent:()=>true});
+  };
+  const answer=await choose('assistant','balance');
+  assert.equal(samples.length,1);
+  assert.equal(samples[0].state.tone,'animated');
+  assert.equal(Object.keys(samples[0].questions.gesture.criteria).length,9);
+  assert.equal(answer.gesture,'balance');assert.equal(answer.movement,'nod');assert.equal(answer.look,'curious');
+  assert.equal(answer.freeText,undefined);
+  for(const invalid of [undefined,'thumbsUp','constructor','__proto__','',true,['offer']]){
+    assert.equal((await choose('assistant',invalid)).gesture,'rest');
+  }
+  assert.equal((await choose('user','offer')).gesture,'rest');
+  assert.equal((await choose('user','listen',true)).gesture,'listen');
+  assert.equal((await choose('user','heart',true)).gesture,'rest');
+  assert.equal((await choose('user','heart',false)).gesture,'heart');
+});
+
+test('closed hand cues reach the scene without conversation text or a second classification call',async()=>{
+  const {advance,sent,signals,text}=setup();
+  text('user','第一句');text('assistant','第二句');
+  await advance(0);sent[0].finish('attend',1,'point');await advance(450);
+  assert.equal(signals.at(-1).gesture,'rest');
+  sent[1].finish('explain',2,'offer');await advance(500);
+  assert.equal(sent.length,2);
+  assert.deepEqual(signals.at(-1),{kind:'meaning',role:'assistant',look:'explain',movement:'nod',partial:false,revision:2,gesture:'offer'});
+});
+
+test('a streamed thought keeps growing while the previous facial cue resolves, without a token loop',async()=>{
+  const {advance,sent,text,signals}=setup();
+  text('user','对比一下');text('assistant','可以从这里开始',false);
+  await advance(0);
+  text('assistant','。另一种',false);await advance(113);
+  text('assistant','办法也可以。',false);
+  sent[0].finish('consider',1,'rest');
+  await advance(320);
+  assert.equal(sent[1].body.turns.at(-1).text,'可以从这里开始。另一种办法也可以。');
+  assert.equal(sent[1].body.partial,true);
+  sent[1].finish('explain',2,'balance');
+  for(let n=0;n<18;n++){text('assistant','甲乙',false);await advance(75);}
+  assert.equal(sent.length,2);
+  assert.equal(signals.at(-1).gesture,'balance');
+});
+
+test('incomplete speech can invite listening, without acting out a tentative claim',async()=>{
+  const {advance,sent,signals,send}=setup();
+  send('input.speech.started');send('input.caption',{text:'你能听见我的声音吗'});
+  await advance(525);sent[0].finish('curious',1,'heart');await advance(20);
+  assert.equal(signals.at(-1).gesture,'rest');assert.equal(signals.at(-1).movement,'still');
+  await advance(1790);send('input.caption',{text:'你能听见我的声音吗我很小声'});
+  await advance(400);sent[1].finish('curious',2,'listen');await advance(10);
+  assert.equal(signals.at(-1).gesture,'listen');
+  assert.equal(signals.at(-1).partial,true);
+});
+
+test('a replaced or interrupted draft cannot move the arms of its successor',async()=>{
+  for(const reason of ['response-replaced','interrupted']){
+    const {advance,sent,signals,send,text}=setup();
+    text('assistant','前一轮尚未回答完',false);await advance(200);
+    send('audio.clear',{reason});
+    assert.equal(sent[0].signal.aborted,true);
+    sent[0].finish('delighted',1,'wave');
+    await advance(350);
+    assert.equal(signals.at(-1).kind,reason==='response-replaced'?'replacement':'cut');
+    text('assistant','最后的回复');await advance(15);
+    assert.equal(sent[1].body.turns.at(-1).text,'最后的回复');
+    sent[1].finish('attend',2,'answer');await advance(15);
+    assert.equal(signals.at(-1).gesture,'answer');
+    assert.ok(!signals.some(x=>x.gesture==='wave'));
+  }
 });

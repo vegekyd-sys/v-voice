@@ -88,6 +88,7 @@ export async function present(view) {
       !connected?stats.smiling?'开心':'在线':talking?'说话中':state.muted?'麦克风已关':
       listening?'在听':stats.phase==='thinking'?'想一想':'在听';
     setText(stateLabel,label);
+    attribute(screen,'data-hands',stats.arms??'rest');
     attribute(screen,'data-look',inCall?(stats.look??'attend'):'idle');
     attribute(screen,'data-phase',!ready?'loading':talking?'speaking':listening?'hearing':'rest');
     const amp=talking||listening?Math.min(1,stats.level*1.68):0;

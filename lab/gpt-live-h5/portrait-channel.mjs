@@ -62,6 +62,8 @@ export function portraitChannel() {
 
 // A per-call companion for the personal Ultra portrait. Only this display
 // path ever sees the selected expression. There is no call-control callback.
+const handCues=new Set(['offer','answer','balance','heart','listen','wave','point','ease','rest']);
+const listeningCues=new Set(['listen','heart','ease']);
 export function portraitMeaning({sink,request,active,visible,observe=()=>{},
   now=()=>performance.now(),set=setTimeout,cancel=clearTimeout}) {
   let generation=0,closed=false,revision=0,lastAt=-Infinity;
@@ -132,10 +134,12 @@ export function portraitMeaning({sink,request,active,visible,observe=()=>{},
       // gestures until the caller finishes that thought.
       if(partial&&role==='user'&&(!open||!user.startsWith(item.text)))return;
       if(role==='assistant'&&open)return;
-      const cue={kind:'meaning',role,look:result.look,movement:partial?'still':result.movement,
+      const gesture=handCues.has(result.gesture)&&(role==='assistant'||(listeningCues.has(result.gesture)&&(!partial||result.gesture==='listen')))
+        ? result.gesture : 'rest';
+      const cue={kind:'meaning',role,look:result.look,gesture,movement:partial?'still':result.movement,
         partial,revision:id};
       send(cue);
-      observe({phase:'applied',role,partial,id,look:result.look,ms:Math.round(now()-lastAt)});
+      observe({phase:'applied',role,partial,id,look:result.look,gesture,ms:Math.round(now()-lastAt)});
     }catch{
       if(owner===generation&&!closed)observe({phase:'unavailable',id,role,reason:'transport'});
     }finally{
@@ -178,7 +182,7 @@ export function portraitMeaning({sink,request,active,visible,observe=()=>{},
         if(flight?.item.role==='assistant')drop();
         else if(pending?.role==='assistant'){cancel(timer);timer=null;pending=null;}
         answer='';assistantAt=-Infinity;
-        if(event.reason!=='response-replaced')send({kind:'cut'});
+        send({kind:event.reason==='response-replaced'?'replacement':'cut'});
         return;
       case 'transcript':break;
       default:return;
@@ -204,7 +208,15 @@ export function portraitMeaning({sink,request,active,visible,observe=()=>{},
     answer=(event.final?text:answer+event.text).slice(-220);
     // A final caller reaction may still be in flight at the start of audio.
     // Let it land before cueing the reply, then keep a phrase-sized interval.
-    if(first||now()-assistantAt>=2700){
+    const waiting=afterUser??pending;
+    if(waiting?.role==='assistant'){
+      // Accumulate the actual phrase while waiting for the current request
+      // slot. Do not debounce again on each incremental token.
+      waiting.text=answer;
+      waiting.turns[waiting.turns.length-1]={role:'assistant',text:answer};
+      waiting.partial=!event.final;
+      waiting.stamp=now();
+    }else if(first||now()-assistantAt>=2700){
       if(event.final||answer.length>=7)queue('assistant',answer,!event.final,event.final?0:125);
     }
     if(event.final){keep('assistant',answer);answer='';}

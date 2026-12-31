@@ -1,0 +1,22 @@
+{
+  "version": "glimmer-gesture-1231",
+  "date": "2026-12-31",
+  "title": "微光的双手和对话手势",
+  "status": "candidate-validation",
+  "items": [
+    "微光放松地把双手搭在桌上，手腕、指尖和甲缘更细致。颈部和手臂的肤色与脸部更协调。",
+    "聊天时她会随内容和语气做手势。讲到两种选择时可以先后摊开双手，听你插话时会收回动作。",
+    "未通话时可以点桌上的手预览动作。换衣和切换远近均保留当前通话。"
+  ],
+  "base": "847f7e18fe3addabdb83811614307a662b824c1c",
+  "surface": "personal-web",
+  "provider": "ultra",
+  "productionDeployment": false,
+  "gatewayRestart": false,
+  "portrait": {
+    "sourceCommit": "81381a8e8d8be1a4316c2cd398b24211e685e963",
+    "manifestSha256": "1141d5895cac0cf2ea21c3217e9af64b296856111767c6c252d831e28dc4acba",
+    "assetCount": 19
+  },
+  "validation": "docs/candidates/glimmer-gesture-1231.md"
+}

@@ -10,13 +10,13 @@ import {portraitChannel,portraitView} from './portrait-channel.mjs';
 import {createCallView} from './call-view.mjs';
 import {VOICE_UPDATES} from './changelog.mjs';
 
-test('Atelier is listed as a private candidate only',async()=>{
-  const registry=new URL('../../docs/releases/glimmer-atelier-1231/candidate.json',import.meta.url);
+test('Gesture is listed as a private candidate only',async()=>{
+  const registry=new URL('../../docs/releases/glimmer-gesture-1231/candidate.json',import.meta.url);
   const item=JSON.parse(await readFile(registry,'utf8'));
   assert.equal(item.productionDeployment,false);
   assert.equal(item.gatewayRestart,false);
-  assert.equal(item.portrait.assetCount,18);
-  assert.equal(item.version,'glimmer-atelier-1231');
+  assert.equal(item.portrait.assetCount,19);
+  assert.equal(item.version,'glimmer-gesture-1231');
   assert.equal(item.status,'candidate-validation');
   assert.equal(VOICE_UPDATES.some(update=>update.version===item.version),false);
 });
@@ -113,18 +113,18 @@ test('private likeness needs a real owner cookie, the selected build and an exac
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const sum=buf=>createHash('sha256').update(buf).digest('hex');
   const files={};
-  for(const key of 'scene.mjs speech.mjs motion.bin wardrobe.bin portrait.bin arc.bin articulation.bin expressions.bin silver.bin seat.bin figure.bin dawn.bin iris.bin dawn.webp iris.webp atelier.webp back.webp cover.webp'.split(' ')){
+  for(const key of 'scene.mjs speech.mjs motion.bin wardrobe.bin portrait.bin arc.bin articulation.bin expressions.bin silver.bin seat.bin figure.bin gestures.bin dawn.bin iris.bin dawn.webp iris.webp atelier.webp back.webp cover.webp'.split(' ')){
     const blob=key.endsWith('.bin')?gzipSync(key):Buffer.from(key);
     await writeFile(join(dir,key),blob);files[key]=sum(blob);
   }
   const manifest=JSON.stringify(files);
   await writeFile(join(dir,'assets.json'),manifest);
   const portrait=await loadPortrait(dir,sum(manifest));
-  const {get,cookie}=await owner(t,'glimmer-atelier-1231',portrait);
+  const {get,cookie}=await owner(t,'glimmer-gesture-1231',portrait);
   assert.equal((await get(prefix+'portrait.bin')).status,401);
   assert.equal((await get(prefix+'scene.mjs?callerId=tianyi')).status,401);
   assert.equal((await get(prefix+'seat.bin')).status,401);
-  for(const name of ['figure.bin','dawn.bin','iris.bin','dawn.webp','iris.webp']){
+  for(const name of ['figure.bin','gestures.bin','dawn.bin','iris.bin','dawn.webp','iris.webp']){
     assert.equal((await get(prefix+name)).status,401);
     const file=await get(prefix+name,cookie);
     assert.equal(file.status,200);
@@ -142,8 +142,8 @@ test('private likeness needs a real owner cookie, the selected build and an exac
   assert.equal(r.headers['cross-origin-resource-policy'],'same-origin');
   assert.equal(gunzipSync(r.body).toString(),'portrait.bin');
   assert.equal(JSON.parse((await get('/voice/api/status',cookie)).body).glimmer,true);
-  for (const path of ['assets.json','raw.dna','body.npz','Glimmer-Atelier.blend','child/scene.mjs','other.webp',''])assert.equal((await get(prefix+path,cookie)).status,404);
-  const prior=await owner(t,'glimmer-window-1231',portrait);
+  for (const path of ['assets.json','raw.dna','body.npz','gestures.npz','gestures.json','Glimmer-Atelier.blend','child/scene.mjs','other.webp',''])assert.equal((await get(prefix+path,cookie)).status,404);
+  const prior=await owner(t,'glimmer-atelier-1231',portrait);
   assert.equal((await prior.get(prefix+'portrait.bin',prior.cookie)).status,404);
   assert.equal(JSON.parse((await prior.get('/voice/api/status',prior.cookie)).body).glimmer,undefined);
   const other=await owner(t,'different-build',portrait);
