@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {portraitMeaning,portraitChannel} from './portrait-channel.mjs';
 import {portraitResponder} from './portrait-response.mjs';
 
-function setup(){
+function setup(tone=role=>role==='user'?'soft':'rising'){
   let time=0,key=0,visible=true,active=true;
   const queue=new Map(),sent=[],signals=[],observed=[];
   const set=(f,delay)=>{queue.set(++key,{f,due:time+delay});return key;};
@@ -21,7 +21,7 @@ function setup(){
   };
   const channel=portraitMeaning({
     set,cancel:id=>queue.delete(id),now:()=>time,active:()=>active,visible:()=>visible,
-    sink:{signal:value=>signals.push(value),tone:role=>role==='user'?'soft':'rising'},
+    sink:{signal:value=>signals.push(value),tone},
     observe:value=>observed.push(value),
     request:(body,{signal})=>new Promise(resolve=>{
       sent.push({body,signal,finish:(look,revision=body.revision)=>resolve({look,revision,movement:'nod'})});
@@ -128,6 +128,20 @@ test('a real cut takes precedence over a delayed assistant cue. Hiding the page 
   sent[1].finish('delighted',99);await advance(10);
   assert.ok(!signals.some(x=>x.kind==='meaning'));
 });
+test('a delayed final can use the last in-turn cadence without attaching it to a typed message',async()=>{
+  let tone='falling';
+  const {advance,send,text,sent}=setup(()=>tone);
+  send('input.speech.started');
+  send('input.caption',{text:'短句'});
+  tone=undefined;await advance(1950);
+  text('user','完整句子');await advance(0);
+  assert.equal(sent[0].body.tone,'falling');
+  sent[0].finish('curious');await advance(460);
+  tone='bright';
+  send('transcript',{role:'user',text:'另一场景',typed:true,final:true});await advance(20);
+  assert.equal(sent[1].body.tone,undefined);
+});
+
 test('old sessions do not receive a new audio signal or microphone window',async()=>{
   const seen=[],c=portraitChannel();
   await c.load(()=>({face:id=>({signal:v=>seen.push([id,v.kind]),tone:()=>id,hear:(_a,_b,_c,s)=>seen.push([id,s.length])})}));

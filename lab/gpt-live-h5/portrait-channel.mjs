@@ -67,7 +67,7 @@ export function portraitMeaning({sink,request,active,visible,observe=()=>{},
   let generation=0,closed=false,revision=0,lastAt=-Infinity;
   let pending=null,afterUser=null,timer=null,flight=null,partialTimer=null;
   let open=false,began=0,user='',answer='',captionAt=-Infinity;
-  let speaker='',interim='',assistantAt=-Infinity,lastUser=null;
+  let speaker='',interim='',assistantAt=-Infinity,lastUser=null,lastTone;
   const history=[];
   const usable=()=>!closed&&active()&&visible();
   const send=cue=>{try{sink.signal(cue);}catch{/* animation can be absent */}};
@@ -83,13 +83,13 @@ export function portraitMeaning({sink,request,active,visible,observe=()=>{},
   function begin(){
     if(open)return;
     drop();open=true;began=now();user=answer=interim='';speaker='user';
-    captionAt=assistantAt=-Infinity;lastUser=null;
+    captionAt=assistantAt=-Infinity;lastUser=null;lastTone=undefined;
     send({kind:'listen'});
   }
   function aside(){
     drop();open=false;user=interim=answer='';speaker='';
     if(lastUser&&history.at(-1)===lastUser)history.pop();
-    lastUser=null;
+    lastUser=null;lastTone=undefined;
     send({kind:'aside'});
   }
   function schedule(wait=0){
@@ -99,7 +99,7 @@ export function portraitMeaning({sink,request,active,visible,observe=()=>{},
   }
   function queue(role,text,partial,wait=0){
     if(!text||!usable())return;
-    const next={role,partial,text,turns:[...history,{role,text}],stamp:now()};
+    const next={role,partial,text,turns:[...history,{role,text}],stamp:now(),tone:role==='user'?lastTone:undefined};
     if(role==='assistant'&&pending?.role==='user'){afterUser=next;return;}
     pending=next;
     schedule(wait);
@@ -119,7 +119,7 @@ export function portraitMeaning({sink,request,active,visible,observe=()=>{},
     flight={controller,item};
     const end=set(()=>controller.abort(),2150);
     try{
-      const tone=sink.tone?.(role);
+      const tone=role==='user'?item.tone:sink.tone?.(role);
       observe({phase:'requested',role,partial,id,tone});
       const result=await request({glimmer:true,turns,partial,revision:id,tone},{signal:controller.signal});
       if(owner!==generation||controller.signal.aborted||!usable()||result?.revision!==id)return;
@@ -145,6 +145,7 @@ export function portraitMeaning({sink,request,active,visible,observe=()=>{},
   }
   function caption(text){
     if(!open||!text||text===user)return;
+    lastTone=sink.tone?.('user')??lastTone;
     if(user&&!text.startsWith(user)){
       cancel(partialTimer);partialTimer=null;
       if(pending?.partial||flight?.item.partial)drop();
@@ -153,13 +154,13 @@ export function portraitMeaning({sink,request,active,visible,observe=()=>{},
     user=text;
     // One short, stable phrase at a time. Long continuations can change
     // direction, but fragmented partials should not request a pose per token.
-    if(user.length<7||now()-captionAt<2220||partialTimer!=null)return;
+    if(user.length<5||now()-captionAt<1510||partialTimer!=null)return;
     const fragment=user;
     partialTimer=set(()=>{
       partialTimer=null;
       if(!open||!user.startsWith(fragment)||!usable())return;
       captionAt=now();queue('user',user,true);
-    },Math.max(285,began+805-now()));
+    },Math.max(246,began+460-now()));
   }
   function receive(event,muted){
     if(closed||!active()||event.prior)return;
@@ -189,6 +190,7 @@ export function portraitMeaning({sink,request,active,visible,observe=()=>{},
       if(!event.final){if(!muted)caption(text);return;}
       if(!open&&!event.typed&&muted)return;
       if(!open)begin();
+      lastTone=event.typed?undefined:(sink.tone?.('user')??lastTone);
       if(interim&&!text.startsWith(interim))send({kind:'revise'});
       drop();open=false;user=answer=interim='';speaker='user';
       send({kind:'settle'});
