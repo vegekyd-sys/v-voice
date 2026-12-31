@@ -24,7 +24,7 @@ const account = tenant => ({
 const origin = 'https://voice.example',
   siteKey = 'b'.repeat(64);
 const password = 'local-test-only-pass';
-async function fixture(t, {processor = null} = {}) {
+async function fixture(t, {processor = null, phones} = {}) {
   let time = Date.now();
   const wallet = ledger(':memory:');
   const {token} = wallet.create(account('ours'));
@@ -34,6 +34,7 @@ async function fixture(t, {processor = null} = {}) {
     publicURL: origin + '/console/',
     processor,
     services: ['ultra', 'images'],
+    phones,
     clock: () => time,
     site: {tenant: 'ours', phone: origin + '/voice/cloud/', key: siteKey},
     edgeTenant: 'ours',
@@ -92,6 +93,28 @@ async function fixture(t, {processor = null} = {}) {
   }
   return {client, enter, wallet, app, token, advance: ms => (time += ms)};
 }
+test('operator-configured return links are visible only to the corresponding customer', async t => {
+  const phone = 'https://customer.example/voice/';
+  const {enter, wallet} = await fixture(t, {phones: {elsewhere: phone}});
+  const a = await enter('ours'),
+    b = await enter('elsewhere');
+  const info = await a.api('overview', {tenant: 'elsewhere'});
+  assert.equal(info.phone, origin + '/voice/cloud/');
+  assert.ok(!JSON.stringify(info).includes(phone));
+  assert.equal((await b.api('overview')).phone, phone);
+  for (const bad of [
+    'http://site.example/voice/',
+    'https://u@site.example/voice/',
+    phone + '?phone=other',
+    phone + '#token',
+    'https://site.example/admin/',
+    'javascript:alert(0)',
+  ])
+    assert.throws(
+      () => portal({ledger: wallet, publicURL: origin + '/console/', phones: {elsewhere: bad}, services: []}),
+      /Invalid phone/
+    );
+});
 test('an old customer tab cannot change or log out the account opened in a new tab', async t => {
   const {enter, app} = await fixture(t);
   const customer = await enter('ours');
@@ -265,6 +288,20 @@ test('portal trial orders, review reservations, customer price projection and au
   assert.equal((await admin.submit('resolve', {...resolve, decision: 'waive'})).code, 400);
   assert.equal(wallet.balance('ours'), 22 * unit - 14);
   assert.equal(wallet.held('ours'), 0);
+  const after = await a.api('statement', {kind: 'ultra'});
+  assert.deepEqual(
+    after.entries.map(e => [e.kind, e.delta]),
+    [
+      ['review', -14],
+      ['ultra', 0],
+    ]
+  );
+  assert.ok(!Object.hasOwn(after, 'serviceTotals'));
+  const totals = (await admin.api('statement', {tenant: 'ours', kind: 'ultra'})).serviceTotals;
+  assert.deepEqual(totals, [
+    {kind: 'ultra', count: 1, cost: 7, delta: 0, correction: -14, net: -14, shortfall: 0, review: 0},
+  ]);
+  assert.equal((await a.api('statement', {kind: 'images'})).entries.length, 0);
   assert.equal(
     (await admin.api('audit', {tenant: 'ours'})).rows.filter(r => r.action === 'review.confirm').length,
     1
@@ -310,6 +347,11 @@ test('trial opening is atomic and sanitized, an already debited legacy review ca
   assert.equal(db.decide(tenant, row.entry, 'waive', 'incomplete', 'operator').change, 20);
   assert.equal(db.decide(tenant, row.entry, 'waive', 'incomplete', 'operator').posted, false);
   assert.equal(db.balance(tenant), 100);
+  db.store.db.prepare("UPDATE entries SET created=? WHERE kind='review'").run('2026-01-02 00:00:01');
+  const verified = db.statement(tenant, {kind: 'ultra'}).serviceTotals[0];
+  assert.deepEqual([verified.count, verified.delta, verified.correction, verified.net], [1, -20, 20, 0]);
+  assert.equal(db.statement(tenant, {kind: 'ultra', to: '2026-01-01'}).serviceTotals[0].net, -20);
+  assert.equal(db.statement(tenant, {kind: 'ultra', from: '2026-01-02'}).serviceTotals[0].net, 20);
   db.close();
   assert.throws(() => ledger(file, {trial: false}), /separate/);
   const live = ledger(join(dir, 'live.sqlite'), {trial: false});

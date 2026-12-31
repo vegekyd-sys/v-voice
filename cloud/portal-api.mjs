@@ -102,6 +102,7 @@ export function portal({
   services,
   defaults = {},
   site,
+  phones = {},
   processor = null,
   offers,
   assets,
@@ -121,6 +122,23 @@ export function portal({
       (site.key && !/^[0-9a-f]{64}$/.test(site.key)))
   )
     throw Error('Invalid site');
+  // Return links are operator configuration, never browser input. An
+  // ordinary installation always performs its own authorization on arrival.
+  if (!phones || typeof phones !== 'object' || Array.isArray(phones)) throw Error('Invalid phone list');
+  const phoneLinks = new Map(Object.entries(phones));
+  for (const [tenant, value] of phoneLinks) {
+    const url = typeof value === 'string' && URL.parse(value);
+    if (
+      !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(tenant) ||
+      !url ||
+      url.protocol !== 'https:' ||
+      !['/voice/', '/voice/cloud/'].includes(url.pathname) ||
+      value !== url.origin + url.pathname ||
+      tenant === site?.tenant
+    )
+      throw Error('Invalid phone link');
+  }
+  if (site) phoneLinks.set(site.tenant, site.phone);
   const files = new Map();
   if (assets) {
     const load = name => readFileSync(new URL(name, assets));
@@ -222,7 +240,7 @@ export function portal({
         return {
           ...config,
           account: account(ledger.profile(tenant)),
-          ...(tenant === site?.tenant ? {phone: site.phone} : {}),
+          ...(phoneLinks.has(tenant) ? {phone: phoneLinks.get(tenant)} : {}),
         };
       case 'statement':
         return customerStatement(ledger, tenant, body);

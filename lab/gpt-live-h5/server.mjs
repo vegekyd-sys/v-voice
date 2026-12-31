@@ -1149,7 +1149,7 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
           }
           if(clientLoginConfig)html=(feishuDesktopContainer(req.headers['user-agent'])==='embedded'?html:html.replace('</head>','<link rel="preconnect" href="https://lf1-cdn-tos.bytegoofy.com"><link rel="preload" as="script" href="https://lf1-cdn-tos.bytegoofy.com/goofy/lark/op/h5-js-sdk-1.5.26.js"></head>')).replace('<script type="module" src="./entry-startup.mjs"></script>',`<script type="application/json" id="login-config">${JSON.stringify(clientLoginConfig).replaceAll('<','\\u003c')}</script><script type="module" src="./entry-startup.mjs"></script>`);
           if(speakerRouting)html=html.replace('<body','<body data-speaker-routing="true"');
-          if(web?.portal)html=html.replace('<body','<body data-voice-portal="'+web.portal.path+'"');
+          if(web?.portalHref)html=html.replace('<body','<body data-voice-portal="'+web.portalHref+'"');
           if(candidateRelease)html=html.replace('<script type="module" src="./app.js"></script>',`<script type="application/json" id="voiceCandidateRelease">${JSON.stringify(candidateRelease).replaceAll('<','\\u003c')}</script><script type="module" src="./app.js"></script>`);
           // Only an authenticated request receives an entry snapshot. It is a
           // presentation hint; every session/tool request still authorizes itself.

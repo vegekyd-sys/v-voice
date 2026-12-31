@@ -201,18 +201,34 @@ export function ledger(file,{trial=true}={}) {
     if(!Number.isSafeInteger(before)||!Number.isInteger(limit)||limit<1||limit>1000||
         ![from,to].every(v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v))||to<from)throw Error('请检查日期和分页');
     if(kind&&!Object.hasOwn(models,kind)&&!['credit','adjustment','review','reversal'].includes(kind))throw Error('请选择服务');
-    const range=[tenant,from,to+' 23:59:59',...(kind?[kind]:[])];
+    // A later waiver or confirmation belongs to the same service for
+    // reporting. Keep its own posting date and never count it as another call.
+    const byModel=Object.hasOwn(models,kind);
+    const range=[tenant,from,to+' 23:59:59',...(byModel?[kind,kind]:kind?[kind]:[])];
     const where=` FROM entries e LEFT JOIN billing_reviews r ON r.tenant=e.tenant AND r.entry=e.id
-      WHERE e.tenant=? AND created BETWEEN ? AND ?`+(kind?' AND e.kind=?':'');
+      WHERE e.tenant=? AND created BETWEEN ? AND ?`+(byModel?
+      " AND (e.kind=? OR (e.kind='review' AND json_extract(e.detail,'$.model')=?))":kind?' AND e.kind=?':'');
     const entries=db.prepare(`SELECT e.rowid AS seq,e.*,r.entry AS review,r.reserved,r.decision,r.decided`+where+
       ' AND e.rowid<? ORDER BY e.rowid DESC LIMIT ?').all(...range,before,limit+1);
     const more=entries.length>limit;
     if(more)entries.pop();
-    const summary=db.prepare(`SELECT kind,count(*) AS count,sum(delta) AS delta,
+    const grouped=db.prepare(`SELECT kind,count(*) AS count,sum(delta) AS delta,
+      CASE WHEN kind='review' THEN json_extract(e.detail,'$.model') END AS service,
       sum(coalesce(json_extract(detail,'$.cost'),0)) AS cost,
       sum(coalesce(json_extract(detail,'$.shortfall'),0)) AS shortfall,
-      sum(CASE WHEN r.entry IS NOT NULL AND r.decision IS NULL THEN 1 ELSE 0 END) AS review`+where+' GROUP BY kind').all(...range);
-    return {summary,entries:entries.map(r=>({...r,detail:JSON.parse(r.detail)})),next:more?entries.at(-1).seq:null};
+      sum(CASE WHEN r.entry IS NOT NULL AND r.decision IS NULL THEN 1 ELSE 0 END) AS review`+where+' GROUP BY kind,service').all(...range);
+    const summary=[],totals=new Map();
+    for(const {service,...row} of grouped){
+      summary.push(row);
+      const key=service??row.kind;
+      if(!Object.hasOwn(models,key))continue;
+      const total=totals.get(key)??{kind:key,count:0,cost:0,delta:0,correction:0,shortfall:0,review:0};
+      if(service)total.correction+=row.delta;
+      else Object.assign(total,row);
+      totals.set(key,total);
+    }
+    const serviceTotals=[...totals.values()].map(r=>({...r,net:r.delta+r.correction}));
+    return {summary,serviceTotals,entries:entries.map(r=>({...r,detail:JSON.parse(r.detail)})),next:more?entries.at(-1).seq:null};
   }
   return {
     // Private store for authenticated portal operations. Never serialize it.

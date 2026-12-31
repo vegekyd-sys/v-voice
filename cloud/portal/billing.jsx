@@ -146,6 +146,12 @@ export function Breakdown({row, data}) {
               </dd>
             </div>
           )}
+          {row.kind === 'review' && d.model && (
+            <div>
+              <dt>原服务</dt>
+              <dd>{modelName(data, d.model)}</dd>
+            </div>
+          )}
           <div>
             <dt>时间 · UTC</dt>
             <dd>{row.created}</dd>
@@ -243,7 +249,7 @@ async function exportRows(data, filter, tenant) {
       rows.push([
         row.created,
         row.id,
-        modelName(data, row.kind),
+        row.kind === 'review' && d.model ? modelName(data, d.model) + ' · 核对' : modelName(data, row.kind),
         usage(row),
         row.delta / 1e6,
         status(row, data),
@@ -315,6 +321,7 @@ function Dates({filter, change, close}) {
 }
 function Summary({data, rows}) {
   const services = rows.filter(r => data.models[r.kind]);
+  const corrections = services.some(r => r.correction);
   if (staff)
     return (
       <>
@@ -323,7 +330,15 @@ function Summary({data, rows}) {
           <table className="summary">
             <thead>
               <tr>
-                {['服务', '笔数', '成本', '原扣积分', '未扣差额', '待核对'].map(title => (
+                {[
+                  '服务',
+                  '笔数',
+                  '成本',
+                  '原扣积分',
+                  ...(corrections ? ['核对变动', '净扣积分'] : []),
+                  '未扣差额',
+                  '待核对',
+                ].map(title => (
                   <th key={title}>{title}</th>
                 ))}
               </tr>
@@ -335,6 +350,8 @@ function Summary({data, rows}) {
                   <td>{r.count}</td>
                   <td>{amount(r.cost)}</td>
                   <td>{amount(-r.delta || 0)}</td>
+                  {corrections && <td>{signed(r.correction)}</td>}
+                  {corrections && <td>{amount(-r.net || 0)}</td>}
                   <td>{amount(r.shortfall)}</td>
                   <td>{r.review}</td>
                 </tr>
@@ -348,7 +365,7 @@ function Summary({data, rows}) {
     );
   const calls = services.reduce((n, r) => n + (r.kind === 'images' ? 0 : r.count), 0);
   const photos = services.find(r => r.kind === 'images')?.count ?? 0;
-  const spend = services.reduce((n, r) => n - r.delta, 0) - (rows.find(r => r.kind === 'review')?.delta ?? 0);
+  const spend = rows.reduce((n, r) => (data.models[r.kind] || r.kind === 'review' ? n - r.delta : n), 0);
   return (
     <div className="summaryLine">
       <span>
@@ -358,7 +375,7 @@ function Summary({data, rows}) {
         <strong>{photos}</strong> 次搜图
       </span>
       <span>
-        {data.trial ? '试算消耗' : '已消耗'} <strong>{amount(spend)}</strong> 积分
+        {spend < 0 ? '净退回' : data.trial ? '试算消耗' : '已消耗'} <strong>{amount(Math.abs(spend))}</strong> 积分
       </span>
     </div>
   );
@@ -420,7 +437,7 @@ export function Statement({data, account, version}) {
       )}
       {table && (
         <>
-          <Summary data={data} rows={table.summary} />
+          <Summary data={data} rows={staff ? table.serviceTotals : table.summary} />
           <div className="scroll bills">
             <table>
               <thead>

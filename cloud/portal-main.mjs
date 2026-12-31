@@ -65,6 +65,7 @@ if (action === 'serve') {
     ledger: wallet,
     publicURL,
     site,
+    phones: config.phones,
     processor,
     defaults,
     offers,

@@ -247,6 +247,8 @@ function renderTenant(){
 }
 function status(row){
   const d=row.detail;
+  if(row.decision)return row.decision==='waive'?'已免收':'已核对';
+  if(row.review)return '待核对';
   if(d.shortfall)return '余额不足';
   if(d.status==='interrupted')return '异常中断';
   if(d.status&&d.status!=='complete')return ({balance:'余额用完',revoked:'授权失效',failed:'搜索失败','setup-failed':'连接失败','provider-error':'服务异常'})[d.status]||'已中断';
@@ -319,14 +321,14 @@ async function refresh(append=false){
     next=data.next;
     records.push(...data.entries);
     const sum=(list,k)=>list.reduce((n,row)=>n+row[k],0);
-    const calls=data.summary.filter(r=>!['images','credit','adjustment'].includes(r.kind));
-    const spent=data.summary.filter(r=>!['credit','adjustment'].includes(r.kind));
+    const spent=data.serviceTotals;
+    const calls=spent.filter(r=>r.kind!=='images');
     const totals=[['语音记录',sum(calls,'count')+' 笔'],['图片搜索',sum(spent,'count')-sum(calls,'count')+' 笔'],
-      ['试算消耗',format(-sum(spent,'delta'))],['充值与调整',format(sum(data.summary,'delta')-sum(spent,'delta'))]];
+      [info.trial?'试算消耗':'净消耗',format(-sum(spent,'net'))],['充值与调整',format(sum(data.summary,'delta')-sum(spent,'net'))]];
     $('totals').replaceChildren(...totals.map(([k,v])=>{const node=el('span',k+' ');node.append(el('b',v));return node;}));
     $('byService').replaceChildren(spent.length?grid(
-      ['服务','笔数','成本（积分）','已扣积分','未扣差额','待核对'],
-      spent.map(r=>[r.kind==='ultra'?'Ultra':title(r.kind),r.count,format(r.cost),format(-r.delta),format(r.shortfall),r.review])
+      ['服务','笔数','成本（积分）','净扣积分','未扣差额','待核对'],
+      spent.map(r=>[r.kind==='ultra'?'Ultra':title(r.kind),r.count,format(r.cost),format(-r.net),format(r.shortfall),r.review])
     ):hint('所选日期内没有语音或搜图记录。'));
     $('audit').replaceChildren(hint('最近 25 次配置变更，时间均为 UTC。'),grid(['时间','操作','版本','状态',''],data.audit.map(a=>[
       a.created,title(a.action),String(a.revision),a.profile.enabled?'已启用':'已停用',button('查看快照',()=>modal('配置版本 '+a.revision,

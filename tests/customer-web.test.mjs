@@ -97,6 +97,24 @@ async function fixture(t,options={}) {
   return {send,login,bridge,calls,rpc,cookies,origins,setActor:id=>actor=id,group:()=>kind='group',revoke:()=>deny=true};
 }
 
+test('installed portal link can open an independent site without billing OAuth or a tenant token',async t=>{
+  const url='https://billing.example/console/';
+  for(const invalid of ['http://billing.example/','https://user@billing.example/','https://billing.example/?session=1',
+    url+'#ticket=invalid',url+'admin/','https://billing.example/"','//billing.example/','javascript:alert(0)'])
+    assert.throws(()=>customerWeb({...env,VOICE_PORTAL_URL:invalid}));
+  assert.throws(()=>customerWeb({...env,VOICE_PORTAL_URL:url,VOICE_PORTAL_SITE_KEY:'1'.repeat(64)}));
+  assert.throws(()=>customerWeb({...env,VOICE_PORTAL_URL:url,VOICE_PORTAL_PATH:'/console/'}));
+  assert.equal(customerWeb({...env,VOICE_PORTAL_URL:'https://billing.example'}).portalHref,'https://billing.example/');
+  assert.equal(customerWeb({...env,VOICE_PORTAL_URL:url}).portal,null);
+  const f=await fixture(t,{cloud:true,VOICE_PORTAL_URL:url,V_OWNER_FEISHU_OPEN_ID:''});
+  const page=await f.login();
+  assert.equal(page.status,200);
+  assert.ok(page.text.includes('data-voice-portal="'+url+'"'));
+  assert.ok(!page.text.includes('billing.example/console/?'));
+  assert.notEqual((await f.send('/portal-owner',{},undefined,{'x-voice-challenge':'n'.repeat(43)})).status,200);
+  assert.equal(f.calls.length,0);
+});
+
 test('billing OAuth revalidates the site owner without returning the caller identity or opening a phone',async t=>{
   const key='d'.repeat(64);
   const f=await fixture(t,{VOICE_PORTAL_SITE_KEY:key});

@@ -93,6 +93,8 @@ ssh -N -L 127.0.0.1:37910:/run/voice-cloud/admin.sock "$VOICE_CLOUD_SSH"
 
 ## 连接客户站点
 
+如果多个客户站点共用独立网站，只需在每个连接器设置 `VOICE_PORTAL_URL=https://voice.example.com/`。该配置与同源飞书登录用的 `VOICE_PORTAL_SITE_KEY`、`VOICE_PORTAL_PATH` 二选一。通过「用量与充值」前往网站时不会携带当前电话的身份、会话或令牌。网站可在私有配置里按租户填写 `"phones": {"demo": "https://customer.example.com/voice/"}`，让已登录的客户从「服务与接入」返回自己的网页电话。只接受固定的 HTTPS 电话入口，不允许查询参数或链接票据。电话仍需独立登录授权。
+
 - 按原 Web 和飞书部署配置 HTTPS、飞书登录、本站 Gateway、会话目录、助手名和可选静态头像。使用 `VOICE_DEPLOYMENT=web-feishu`、`VOICE_GUEST_CALLS=0` 和 `VOICE_LESSON_AGENT=0`。配置 `VOICE_CLOUD_URL` 为以 `/v1/ultra` 结尾的 WSS 地址，`VOICE_CLOUD_TOKEN` 只给站点服务进程。私有 CA 使用 `VOICE_CLOUD_CA` 文件，必要时通过 `VOICE_CLOUD_SERVER_NAME` 指定证书主机名。站点无需云端的模型或搜图密钥。
 - 讲解需要本站启用 `VOICE_BOARD=1`，配置绘板模型并按原站点授权设置 `VOICE_BOARD_AUDIENCE`。可选 GPT Live 1.2 需本站启用 `VOICE_ENABLE_GPT_LIVE_12=1`、`VOICE_GPT_LIVE_AUTH=gateway`，并设置本站的 `VOICE_GPT_LIVE_AUTH_AGENT`。仅本站登录有效时显示。移除 `OPENROUTER_API_KEY`、`VOICE_JEV_API_KEY`、`VOICE_CALL_CONTROL_API_KEY` 和旧 OpenRouter 地址。
 - 按锁文件安装运行依赖，配置隔离的端口、记录目录和发布控制套接字，再启动 `node lab/gpt-live-h5/server.mjs`。挂载原有登录入口。每次通话由站点验证身份，云端重新检查租户、凭据、余额、并发和模型权限。用站点私有发布接口 `GET /status` 的 `gateway.voiceCloud` 查看模型列表、绘板和搜图可用性。
@@ -102,4 +104,4 @@ ssh -N -L 127.0.0.1:37910:/run/voice-cloud/admin.sock "$VOICE_CLOUD_SSH"
 
 每笔服务按开始时的费率快照计算。1 积分等于 1,000,000 个最小单位。先将各项成本相加、向上取整到最小单位，再乘 2。识别、合成和实时音频按服务端实际处理的文本或 PCM 计量，包含已送达的静音和未播放的预合成内容。订阅 token 按运营配置分摊成本。上游没有返回用量的推理标记待核对，不凭空填补。
 
-语音约每秒更新预留，搜图发起前全额预留，失败释放。账户余额耗尽时拒绝新通话并停止继续消费。语音用量超过可用积分的部分单列，不透支。崩溃可能丢失最近一次检查点之后的用量。回执不全的新记录先保留可核算的金额，管理员在「异常账单」填写依据，确认扣除或免收。历史已扣记录可确认原金额或退回，不重复扣款。
+语音约每秒更新预留，搜图发起前全额预留，失败释放。账户余额耗尽时拒绝新通话并停止继续消费。语音用量超过可用积分的部分单列，不透支。崩溃可能丢失最近一次检查点之后的用量。回执不全的新记录先保留可核算的金额，管理员在「异常账单」填写依据，确认扣除或免收。历史已扣记录可确认原金额或退回，不重复扣款。按服务筛选时会包含该服务的核对变动。变动按实际入账日期汇总，不改变原扣记录或通话笔数。

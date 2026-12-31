@@ -96,10 +96,11 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
         .replace('<img id="avatarPrevious" alt="" hidden />','')
         .replace('className="avatar-name" href=', 'className="avatar-name" title="V" href=')
         .replace("Array.from(context.accountLabel)[0]:'V'","Array.from(context.accountLabel)[0]:'访'")
-        .replace(settings,connector?`{['/console/','/voice/console/'].includes(document.body.dataset.voicePortal)&&
+        .replace(settings,connector?`{(['/console/','/voice/console/'].includes(document.body.dataset.voicePortal)||
+          document.body.dataset.voicePortal?.startsWith('https://'))&&
           <section className="settings-section">
             <h3>V Voice</h3>
-            <a className="access-option" target="_blank" rel="noreferrer" href={document.body.dataset.voicePortal}>
+            <a className="access-option" target="_blank" rel="noopener noreferrer" href={document.body.dataset.voicePortal}>
               <span>用量与充值<small>登录后查看语音账单、可用积分与充值记录</small></span>
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="M3 13L13 3M4 3h9v9"/></svg>
             </a>

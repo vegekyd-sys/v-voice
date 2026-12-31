@@ -1,7 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import {createServer} from 'node:http';
 import Stripe from 'stripe';
+import {portal} from '../cloud/portal-api.mjs';
 import {ledger} from '../cloud/ledger.mjs';
 import {unit} from '../cloud/catalog.mjs';
 import {orders} from '../cloud/orders.mjs';
@@ -19,7 +22,7 @@ function store(t, {trial = true} = {}) {
   return {db, auth: identities(db)};
 }
 const secret = 'whsec_local0000000';
-function fixture(t) {
+function fixture(t, publicURL = base) {
   const {db, auth} = store(t);
   const stripe = new Stripe('sk_test_local0000');
   const adapter = stripeProcessor({
@@ -41,7 +44,7 @@ function fixture(t) {
   const processor = {
     ...adapter,
     async create(order, url) {
-      assert.equal(url, base);
+      assert.equal(url, publicURL);
       assert.equal(order.tenant, 'one');
       assert.equal(order.cents, 500);
       assert.equal(order.credits, 500);
@@ -69,7 +72,7 @@ function fixture(t) {
       return structuredClone(session);
     },
   };
-  const shop = orders(db, auth, {base, processor});
+  const shop = orders(db, auth, {base: publicURL, processor});
   const open = () =>
     shop.checkout(who, {method: 'test', pack: 'starter', request: randomUUID(), credits: 1, cents: 1});
   const paid = () =>
@@ -87,7 +90,7 @@ function fixture(t) {
       },
       line_items: {data: [{quantity: 1, currency: 'usd', amount_total: 500}], has_more: false},
     });
-  function send(type = 'checkout.session.completed', override = {}) {
+  function signed(type = 'checkout.session.completed', override = {}) {
     const payload = JSON.stringify({
       type,
       object: 'event',
@@ -96,12 +99,18 @@ function fixture(t) {
       ...override,
     });
     const signature = stripe.webhooks.generateTestHeaderString({payload, secret});
+    return {payload, signature};
+  }
+  function send(type, override) {
+    const {payload, signature} = signed(type, override);
     return shop.webhook(Buffer.from(payload), signature);
   }
   return {
     shop,
     db,
     open,
+    processor,
+    signed,
     paid,
     send,
     charge,
@@ -110,6 +119,68 @@ function fixture(t) {
     calls: () => calls,
   };
 }
+
+test('loopback portal verifies the unmodified HTTP body, credits once and reflects a partial refund', async t => {
+  const server = createServer().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const origin = 'http://127.0.0.1:' + server.address().port,
+    publicURL = origin + '/voice/console/';
+  const {db, processor, paid, signed, charge} = fixture(t, publicURL);
+  const app = portal({ledger: db, publicURL, services: ['grok'], processor});
+  server.on('request', app.handle);
+  let cookie = '';
+  const post = async (name, data = {}) => {
+    const r = await fetch(publicURL + 'api/' + name, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {origin, cookie, 'x-voice-client': 'portal', 'content-type': 'application/json'},
+      body: JSON.stringify(data),
+    });
+    assert.equal(r.status, 200);
+    if (r.headers.has('set-cookie')) cookie = r.headers.get('set-cookie').split(';')[0];
+    return r.json();
+  };
+  const notify = async ({payload, signature}) => {
+    const r = await fetch(publicURL + 'stripe/webhook', {
+      method: 'POST',
+      redirect: 'error',
+      body: payload,
+      headers: {'content-type': 'application/json', 'stripe-signature': signature},
+    });
+    const {received} = await r.json();
+    assert.equal(received, r.status === 200);
+    return r.status;
+  };
+  await post('ticket', {ticket: app.auth.grant('ticket', '@acceptance', 'one').value});
+  assert.equal((await post('status')).mode, 'test');
+  const {order} = await post('order', {
+    method: 'test',
+    pack: 'starter',
+    request: randomUUID(),
+    tenant: 'two',
+    credits: 999,
+  });
+  assert.equal(order.credits, 500);
+  assert.equal((await post('refresh', {id: order.id})).order.status, 'open');
+  paid();
+  const event = signed();
+  assert.equal(await notify({...event, payload: event.payload + ' '}), 400);
+  assert.equal((await post('overview')).account.balance, 0);
+  assert.deepEqual(await Promise.all([notify(event), notify(event)]), [200, 200]);
+  assert.equal((await post('overview')).account.balance, 500 * unit);
+  charge.amount_refunded = 100;
+  assert.equal(await notify(signed('charge.refunded')), 200);
+  assert.equal(await notify(event), 200);
+  const account = (await post('overview')).account;
+  assert.equal(account.balance, 400 * unit);
+  assert.equal((await post('orders')).rows[0].status, 'partial');
+  assert.deepEqual(
+    (await post('statement')).entries.map(e => e.delta),
+    [-100 * unit, 500 * unit]
+  );
+  assert.equal(db.balance('two'), 0);
+});
 
 test('Checkout uses the server price and a signed webhook with retrieved paid evidence, never the return page', async t => {
   const {shop, db, open, send, paid, charge, session} = fixture(t);
