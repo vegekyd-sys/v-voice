@@ -13,7 +13,7 @@
     "markdown.mjs": "a556476a8a88b35aba790f993a8bde333150aebab9dc7fdce14aa2e3c586ace0",
     "media-references.mjs": "3c806dd3c7e7ef31c50fea1fc656e1f8471fd186d8689de1f181429e93622310",
     "model-options.mjs": "40313cf49945c3b4c10d33f2e65e21664bf54220621897a6e32b00ad99793775",
-    "changelog.mjs": "5551cb2e9d7d9dd58ff82d8bffbd81ed84cf658677a05803ad62ecde4aecd11c",
+    "changelog.mjs": "424a4bec1b2c0a8ecf3dba12c0fc36f062a617a7a1bc11e55df7bfc5c465be13",
     "avatar.mjs": "eb9fd1187927026f99ec44ff5759634d57892f2b317018a71086f90e241465a8",
     "avatar-reactions.mjs": "69880767130ffc0ff6adcecd6e4ea13b65073def959ce9a5189ab8806f9f1b1e",
     "avatar-telemetry.mjs": "236b9d6e5ad67009d83347f72002b69b01f3c5e7eb71bdde7d4166d59c9b254c",
@@ -135,7 +135,7 @@
     "ios/H5/native-h5.mjs": "b9da65de92b0dcbe5d2de9185474e39e901b51b2e02f9eaa890f90d67edbfd17",
     "ios/H5/default-model.mjs": "3f4afa8be0e8b7d5f1e72be1100bd32f9d32c30f25a40b600fa60f3ca0b7ea92"
   },
-  "build": "c6a532752185",
+  "build": "68db11e453eb",
   "updated": "2026-12-30",
   "outputs": {
     "index.html": "70161080fd60677cefe41f6c2423ae5d7177fef152dc3ec09e09e9f938052615",
