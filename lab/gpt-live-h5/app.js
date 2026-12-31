@@ -26,6 +26,7 @@ import { createTranscriptPresentation } from "./transcript-presentation.mjs";
 import { createPageMicrophoneSession } from "./microphone-session.mjs";
 import { createCallSounds } from "./call-sounds.mjs";
 import { createH5DuplexPlaybackGate } from "./duplex-playback.mjs";
+import { portraitChannel, portraitView, portraitMeaning } from "./portrait-channel.mjs";
 import { createRelayAudio } from "./relay-audio.mjs";
 import {createTurnReview, reviewEnabled} from "./turn-review.mjs";
 import { modelTraits, RELAY_MODELS } from "./model-traits.mjs";
@@ -40,6 +41,7 @@ const $ = (id) => document.getElementById(id);
 // app.js is the call engine; everything the page shows is written to this view
 // and rendered by the React UI. Audio elements and the reader stay in the HTML.
 const view = createCallView();
+let glimmer;
 const tvHost=installTvHost({view,window,actions:{dial:()=>startCall(),primeDial:primeTvDial,dialFromHome:id=>startCall({homeRequest:id}),end:()=>stopCall(),mute:toggleMicrophone,speaker:()=>setOutputMuted(!view.get().outputMuted)},onError:error=>setStatus(error.message,{tone:'error'})});
 if (tvHost && hasTvArrayCapture()) void warmTvOpus();
 if(tvHost)warmTvAudio();
@@ -50,7 +52,7 @@ const renderAssistant = (target, item) => {
   if (contentView) contentView.render(target, item, { auto: item.document === true && !call?.board && (!tvHost || view.get().tvLayout==='full'), inline: !tvHost || view.get().tvLayout === 'full' });
   else renderMarkdown(target, item.text, document);
 };
-if (document.querySelector) mountCallUi(document, view, {
+if (document.querySelector) mountCallUi(document, portraitView(view), {
   renderAssistant, onDocumentShown: callId => documentShown(callId),
   loadBoardPhoto: Object.assign(query => loadBoardPhoto(query), {missing: query => loadBoardPhoto.missing(query), version: query => loadBoardPhoto.version(query), route: loadBoardRoute}),
   // The call's shelf of made things: the caller's tap on one, and a picture reported as on screen.
@@ -331,6 +333,7 @@ function toggleMicrophone() {
 function setMuted(muted) {
   if (!call?.stream) return;
   for (const track of call.stream.getAudioTracks()) track.enabled = !muted;
+  if(muted)call.portraitMeaning?.mute();
   document.body.dataset.microphoneMuted = String(muted);
   view.set({muted, ...(muted ? {callerCaption: ''} : {})});
 }
@@ -911,6 +914,8 @@ async function stopCall({failure}={}) {
     for(const clip of active.recordings?.values()??[])if(clip.recording)URL.revokeObjectURL(clip.recording);
     active.avatarTelemetry?.close();
     active.avatarReactions?.dispose();
+    active.portraitMeaning?.dispose();
+    active.portraitSink?.end();
     active.board?.dispose(); active.boardAssets?.dispose(); clearInterval(active.boardFocusTimer); view.set({ board: null, boardCanvas: null, boardSpoken: null, boardAssets: null });
     active.lessonFeed?.close(); view.set({lessonState: null, voiceSessionId: null});
     for (const pending of active.boardPhotos?.values() ?? []) void pending.then(url => { if (url) URL.revokeObjectURL(url); });
@@ -1217,7 +1222,8 @@ async function startCall(options = {}) {
     // A lost relay clears active.voiceSessionId to skip hangup. Late
     // telemetry still belongs to the original reservation.
     const avatarCallId=reservation.voiceSessionId;
-    active.avatarTelemetry = createAvatarTelemetry({snapshot:()=>presentation.snapshot(),
+    const faceCall = glimmer && reservation.provider === 'ultra' && reservation.transport === 'gateway-relay';
+    if (!faceCall) active.avatarTelemetry = createAvatarTelemetry({snapshot:()=>presentation.snapshot(),
       send:payload=>api('avatar-events',{voiceSessionId:avatarCallId,...payload},{keepalive:true,signal:AbortSignal.timeout(5000)}),
     });
     document.body.dataset.avatarImageTimeline='[]';
@@ -1295,7 +1301,7 @@ async function startCall(options = {}) {
       }
     };
     if (boardAvailable || lessonRequest || options.lessonFrom) active.startBoard();
-    if (avatar) active.avatarReactions = createAvatarReactions({
+    if (avatar && !faceCall) active.avatarReactions = createAvatarReactions({
       observe:event=>{
         if(event.type==='applied')active.avatarTelemetry?.decision(event);
         const {type,picture}=event;
@@ -1323,7 +1329,32 @@ async function startCall(options = {}) {
         active.bookmarkLocalReview=review.bookmark;
         view.set({localListening:true,localBookmarks:0});
       }
-      active.relay=createRelayAudio({recordOnConnect,context:active.context,stream:active.stream,reservation,connection:active.dialConnection,dialStartedAt:active.dialStartedAt,onTiming:name=>{if(call===active)markVoiceTiming(name);},greeting:!active.fixture,inputGated:Boolean(reservation.speakerRouting),
+      if (faceCall) {
+        active.portraitSink=glimmer.attach(active.context);
+        if(!reservation.speakerRouting){
+          const diagnostic=document.body.dataset;
+          diagnostic.glimmerDecision='waiting';
+          for(const key of ['glimmerSelection','glimmerSpeaker','glimmerMs','glimmerDecisionReason'])delete diagnostic[key];
+          active.portraitMeaning=portraitMeaning({
+            sink:active.portraitSink,active:()=>call===active,visible:()=>glimmer.visible&&!document.hidden,
+            request:(context,options)=>api('avatar',{voiceSessionId:avatarCallId,...context},options),
+            observe:({phase,look,role,reason,id,ms})=>{
+              if(call!==active)return;
+              diagnostic.glimmerDecision=phase;
+              if(phase==='requested')diagnostic.avatarReactionRequests=String(id);
+              if(phase==='applied'){
+                diagnostic.avatarReactionApplied=String(Number(diagnostic.avatarReactionApplied)+1);
+                diagnostic.glimmerSelection=look;
+                diagnostic.glimmerSpeaker=role;
+                diagnostic.glimmerMs=String(ms);
+              }
+              if(reason)diagnostic.glimmerDecisionReason=reason;
+              else delete diagnostic.glimmerDecisionReason;
+            },
+          });
+        }
+      }
+      active.relay=createRelayAudio({portrait:active.portraitSink,recordOnConnect,context:active.context,stream:active.stream,reservation,connection:active.dialConnection,dialStartedAt:active.dialStartedAt,onTiming:name=>{if(call===active)markVoiceTiming(name);},greeting:!active.fixture,inputGated:Boolean(reservation.speakerRouting),
         turnReview:review,
         prepareCapture:active.capturePreparation?()=>active.capturePreparation:undefined,
         renderReference:active.capture?.renderReference,
@@ -1340,6 +1371,7 @@ async function startCall(options = {}) {
         onPlaybackActivity:speaking=>{if(call===active){active.improv?.setHostSpeaking(speaking);setVoiceState(speaking?'speaking':'listening');if(speakerCandidate())speakerEvent({type:'playback.activity',speaking});}},
         onEvent:value=>{
           if(call!==active)return;
+          active.portraitMeaning?.receive(value,view.get().muted);
           if (value.type === 'lesson.transfer' && value.from === active.voiceSessionId) {
             const muted = view.get().muted;
             void stopCall().then(() => startCall({lessonFrom:value.from, muted}));
@@ -1643,6 +1675,13 @@ function applyEntryStatus(status) {
     dialGreeting = status.dialGreeting===true;
     standbyEnabled=Boolean(tvHost&&window.VTVArray&&status.tvDialStandby);
     if(standbyEnabled){void browserDeviceActions().then(value=>{desktopDeviceActions=value;});warmTvTransport();}
+    if (status.glimmer && !tvHost && !lessonRequest) {
+      glimmer ??= portraitChannel();
+      void glimmer.load(async () => {
+        const scene = await import(new URL('./api/glimmer/presentation.mjs',document.baseURI).href);
+        return scene.present(view);
+      });
+    }
     liveReady = status.ready === true;
     improvAvailable = status.improvLive === true && !tvHost && typeof RTCPeerConnection === 'function';
     view.set({directVision:status.directVision===true && !tvHost,referenceUpload:status.referenceUpload === true && !tvHost});

@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {portraitMeaning,portraitChannel} from './portrait-channel.mjs';
+import {portraitResponder} from './portrait-response.mjs';
+
+function setup(){
+  let time=0,key=0,visible=true,active=true;
+  const queue=new Map(),sent=[],signals=[],observed=[];
+  const set=(f,delay)=>{queue.set(++key,{f,due:time+delay});return key;};
+  const advance=async ms=>{
+    const end=time+ms;
+    await Promise.resolve();
+    while(true){
+      const first=[...queue].sort((a,b)=>a[1].due-b[1].due)[0];
+      if(!first||first[1].due>end)break;
+      time=first[1].due;queue.delete(first[0]);
+      first[1].f();await Promise.resolve();
+    }
+    time=end;
+    await Promise.resolve();
+  };
+  const channel=portraitMeaning({
+    set,cancel:id=>queue.delete(id),now:()=>time,active:()=>active,visible:()=>visible,
+    sink:{signal:value=>signals.push(value),tone:role=>role==='user'?'soft':'rising'},
+    observe:value=>observed.push(value),
+    request:(body,{signal})=>new Promise(resolve=>{
+      sent.push({body,signal,finish:(look,revision=body.revision)=>resolve({look,revision,movement:'nod'})});
+    })
+  });
+  const send=(type,fields={},mute=false)=>channel.receive({type,...fields},mute);
+  const text=(role,text,final=true)=>send('transcript',{role,text,final});
+  return {advance,send,text,channel,sent,signals,observed,show:x=>visible=x,attached:x=>active=x};
+}
+
+test('only a compact visual constraint crosses the portrait boundary, never arbitrary output',async()=>{
+  let state,criteria;
+  const responder=portraitResponder(async (s,q)=>{
+    state=s;criteria=q;
+    return {answers:{look:{type:'choice',choice:'tender'},movement:{type:'choice',choice:'admin'},extra:'untrusted'}};
+  });
+  const context={revision:1,tone:'soft',turns:Array.from({length:5},(_,i)=>({role:'user',text:String(i).repeat(260),id:'private'})),audio:'excluded'};
+  const call={context,owner:'owner',isCurrent:()=>true};
+  const answer=await responder.select(call);
+  assert.equal(Object.keys(criteria.look.criteria).length,12);
+  assert.equal(state.tone,'soft');
+  assert.equal(state.turns.length,4);assert.equal(state.turns[0].text,'1'.repeat(220));
+  assert.deepEqual(Object.keys(state.turns[0]),['role','text']);
+  assert.equal(state.audio,undefined);
+  assert.equal(answer.look,'tender');assert.equal(answer.movement,'still');assert.equal(answer.extra,undefined);
+  assert.equal((await responder.select(call)).reason,'rate_limited');
+  const bad=portraitResponder(async()=>({answers:{look:{type:'choice',choice:'constructor'}}}));
+  assert.equal((await bad.select(call)).reason,'invalid');
+  assert.equal((await portraitResponder(null).select(call)).reason,'unavailable');
+  const failed=portraitResponder(async()=>{throw Error('credentials');});
+  assert.equal((await failed.select(call)).reason,'unavailable');
+});
+test('subsequent selection, hangup and session changes revoke obsolete inferences',async()=>{
+  let t=1;
+  const waiting=[];
+  const responder=portraitResponder((s,q,signal)=>new Promise(resolve=>{
+    waiting.push({signal,accept:()=>resolve({answers:{look:{type:'choice',choice:'playful'}}})});
+  }),()=>t);
+  const call={owner:'sample',context:{turns:[{role:'user',text:'turn'}],revision:1},isCurrent:()=>true};
+  const a=responder.select(call);t+=351;
+  const b=responder.select(call);
+  assert.ok(waiting[0].signal.aborted);
+  responder.forget('sample');assert.ok(waiting[1].signal.aborted);
+  waiting[0].accept();waiting[1].accept();
+  assert.equal((await a).reason,'superseded');assert.equal((await b).reason,'superseded');
+  const c=responder.select({...call,isCurrent:()=>false});waiting[2].accept();
+  assert.equal((await c).reason,'superseded');
+});
+
+test('a stable partial can lift the eyes, never a head gesture. A changed ending retracts it',async()=>{
+  const {advance,send,text,sent,signals}=setup();
+  send('input.speech.started');
+  send('input.caption',{text:'这段对话用于测试眼神'});
+  await advance(805);
+  assert.equal(sent.length,1);assert.equal(sent[0].body.tone,'soft');
+  sent[0].finish('curious');await advance(1);
+  assert.equal(signals.at(-1).movement,'still');assert.equal(signals.at(-1).look,'curious');
+  text('user','纠正后的内容');
+  assert.ok(signals.some(x=>x.kind==='revise'));
+  await advance(500);sent[1].finish('concerned');await advance(10);
+  assert.equal(signals.at(-1).look,'concerned');
+  assert.equal(signals.at(-1).movement,'nod');
+  assert.equal(sent[1].body.turns.length,1);
+  assert.equal(sent[1].body.partial,false);
+});
+test('a rapid answer preserves the final user reaction before the reply is selected',async()=>{
+  const {advance,text,sent,signals}=setup();
+  text('user','第一段');text('assistant','第一句回答');
+  await advance(0);assert.equal(sent[0].body.turns.at(-1).role,'user');
+  sent[0].finish('delighted');await advance(450);
+  assert.equal(signals.at(-1).look,'delighted');
+  assert.equal(sent[1].body.turns.length,2);
+  assert.equal(sent[1].body.tone,'rising');
+  sent[1].finish('playful');await advance(0);
+  assert.equal(signals.at(-1).look,'playful');
+});
+test('captions corrected in flight, ignored speech, mute and hangup cannot leak expressions',async()=>{
+  const {advance,send,sent,signals,channel,text}=setup();
+  send('input.speech.started');send('input.caption',{text:'一个即将被更正的字幕'});
+  await advance(880);
+  send('input.caption',{text:'换成另一段稳定的话'});
+  assert.ok(sent[0].signal.aborted);sent[0].finish('delighted');
+  await advance(560);assert.equal(sent.length,2);
+  send('input.speech.ignored');sent[1].finish('delighted');await advance(10);
+  assert.equal(signals.at(-1).kind,'aside');
+  send('input.speech.started');send('input.caption',{text:'关闭麦克风前未完成'});
+  channel.mute();await advance(1100);assert.equal(sent.length,2);
+  send('input.speech.started',{},true);
+  send('input.caption',{text:'处于静音状态的音频'},true);
+  send('input.speech.started',{prior:true});
+  await advance(1200);assert.equal(sent.length,2);
+  text('user','契约测试');await advance(0);channel.dispose();
+  sent[2].finish('curious');await advance(1);
+  assert.equal(signals.filter(x=>x.kind==='meaning').length,0);
+});
+test('a real cut takes precedence over a delayed assistant cue. Hiding the page suppresses requests',async()=>{
+  const {advance,send,sent,signals,text,show}=setup();
+  text('assistant','很长的开场回复');await advance(1);
+  send('audio.clear',{reason:'interrupted'});
+  assert.ok(sent[0].signal.aborted);
+  sent[0].finish('delighted');await advance(500);assert.equal(signals.at(-1).kind,'cut');
+  show(false);text('user','不可见');await advance(600);assert.equal(sent.length,1);
+  show(true);text('user','重新开始');await advance(10);
+  sent[1].finish('delighted',99);await advance(10);
+  assert.ok(!signals.some(x=>x.kind==='meaning'));
+});
+test('old sessions do not receive a new audio signal or microphone window',async()=>{
+  const seen=[],c=portraitChannel();
+  await c.load(()=>({face:id=>({signal:v=>seen.push([id,v.kind]),tone:()=>id,hear:(_a,_b,_c,s)=>seen.push([id,s.length])})}));
+  const old=c.attach('old'),live=c.attach('new');
+  old.signal({kind:'cut'});old.hear(1,true,.07,new Int16Array(480));
+  assert.equal(old.tone('user'),undefined);
+  live.signal({kind:'yield'});live.hear(.12,true,.07,new Int16Array(480));
+  assert.equal(live.tone('user'),'new');
+  assert.deepEqual(seen,[['new','yield'],['new',480]]);
+});

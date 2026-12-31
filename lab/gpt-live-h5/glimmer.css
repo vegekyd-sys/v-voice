@@ -1,0 +1,209 @@
+/* Personal Ultra, in a single uninterrupted portrait. The panel and dial
+   below are still Voice's controls, including all permission/error states. */
+body.glimmer {
+  --g-ink:#192e4c;--g-text:#304862;--g-card:rgba(247,250,255,.72);
+  --g-edge:rgba(255,255,255,.83);--g-shadow:0 5px 18px #24426b12,inset 0 1px #ffffff40;
+  --g-safe:max(16px,env(safe-area-inset-bottom));--g-top:calc(env(safe-area-inset-top) + 17px);
+  --g-side:max(19px,env(safe-area-inset-left));--g-base:calc(var(--g-safe) + 46px);
+  --g-width:clamp(154px,50vw,216px);--g-offset:calc(var(--g-width)*.5 + 14px);
+  --ink:var(--g-ink);--ink-soft:var(--g-text);--muted:#4a6481;--faint:#58718f;--accent:#da5261;
+  --lav:#e6eefb;--line:#dce7f6;
+  background:#becee6;color:var(--g-ink);
+}
+#glimmerStage {
+  position:fixed;inset:0;overflow:hidden;isolation:isolate;
+  height:var(--voice-height);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  background:radial-gradient(ellipse at 100% 46%,white,transparent 38%),linear-gradient(#acbdd9,#c9d8f3 64%,#dce5f4);
+  -webkit-user-select:none;user-select:none;
+}
+#glimmerStage::after {
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(0deg,#c3d3ebc9 0%,#e6effb46 17%,transparent 34%);
+}
+#glimmerCover,#glimmerCanvas {position:absolute;display:block;max-width:none;z-index:-2}
+#glimmerCover {transform:translateX(-50%);pointer-events:none;transition:opacity .4s}
+#glimmerCanvas {inset:0;width:100%;height:100%;cursor:grab;opacity:0;touch-action:none;transition:opacity .34s}
+#glimmerStage.live #glimmerCanvas {opacity:1}
+#glimmerStage.live #glimmerCover {opacity:0}
+#glimmerCanvas:active {cursor:grabbing}
+.glimmer-brand {
+  position:absolute;left:var(--g-side);top:var(--g-top);display:flex;gap:10px;align-items:center;
+  color:var(--g-ink);text-shadow:0 2px 16px #ffffff73;pointer-events:none;
+}
+.glimmer-brand i {font:italic 49px/.99 Georgia,"Times New Roman",serif;letter-spacing:-.02em;margin-left:-2px}
+.glimmer-brand strong {font-size:17px;font-weight:650;letter-spacing:.14em}
+.glimmer-brand small {margin-top:1px;display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:550;line-height:1.4;letter-spacing:.035em;color:#38526d}
+.glimmer-light {width:6.5px;height:6.5px;border-radius:50%;background:#199e88;box-shadow:0 0 0 2px #ffffffe0}
+#glimmerStage[data-phase=loading] .glimmer-light {background:#6886ac;animation:gPulse 1s ease-in-out infinite alternate}
+.glimmer-level {display:flex;gap:1.8px;align-items:center;opacity:0;transition:opacity .18s}
+#glimmerStage:is([data-phase=hearing],[data-phase=speaking]) .glimmer-level {opacity:1}
+.glimmer-level b {display:block;border-radius:2px;background:currentColor;width:2px;height:calc(3px + var(--amplitude,0)*5px);transition:height 65ms linear}
+.glimmer-level b:nth-child(2) {height:calc(4px + var(--amplitude,0)*10px)}
+.glimmer-level b:nth-child(3) {height:calc(4px + var(--amplitude,0)*7px)}
+.glimmer-level b:nth-child(4) {height:calc(3px + var(--amplitude,0)*9px)}
+@keyframes gPulse {to{opacity:.32}}
+.glimmer #app,.glimmer .call-page,.glimmer .stage,.glimmer .home {pointer-events:none}
+.glimmer #app :is(button,label,input,a,dialog,details,.model-menu,.turns,.settings-scrim,.sheet-scrim,.turn-review,.conversation-photos) {pointer-events:auto}
+.glimmer .call-page:is([data-call]) {
+  display:block;max-width:none;margin:0;width:100%;padding:0;position:relative;overflow:hidden;
+}
+.glimmer .call-page .avatar,.glimmer .avatar-name {display:none}
+.glimmer .topbar {position:absolute;top:calc(var(--g-top) + 4px);left:50%;transform:translateX(-50%);color:var(--g-text);font-weight:550;z-index:3}
+.glimmer .call-page:is([data-call]) .stage {position:static;display:contents}
+.glimmer .home {display:contents}
+.glimmer .home>.dial {
+  position:fixed;bottom:var(--g-base);left:calc(50% - var(--g-width)*.5);
+  width:var(--g-width);height:58px;margin:0;border-radius:80px;
+  display:flex;align-items:center;justify-content:center;gap:10px;
+  border:1px solid #edf7ff57;
+  color:#fff;background:linear-gradient(115deg,#27496c,#1b3356 88%);
+  box-shadow:0 9px 28px #203a633d,inset 0 1px #ffffff35,0 1px 0 #fff6;
+  font-size:16.5px;font-weight:550;letter-spacing:.052em;
+}
+.glimmer .dial svg {width:22px;height:22px;stroke-width:1.85}
+.glimmer .home>#start::after {content:"和微光通话"}
+.glimmer .home>.dial.dialing {background:#da5261}
+.glimmer .home>.dial.dialing::before {content:"取消呼叫";order:1}
+.glimmer .home>.dial.dialing::after {width:17px;height:17px;position:static;border-color:#fff6;border-top-color:white}
+.glimmer .dial.dialing svg {display:none}
+#glimmerStage button,.glimmer #settingsOpen {
+  position:fixed;display:flex;align-items:center;justify-content:center;border:1px solid var(--g-edge);
+  background:var(--g-card);backdrop-filter:blur(18px) saturate(127%);-webkit-backdrop-filter:blur(18px) saturate(127%);
+  color:var(--g-ink);width:50px;height:50px;padding:0;border-radius:50%;box-shadow:var(--g-shadow);
+  transition:background .16s,transform .16s;
+}
+#glimmerStage button svg,.glimmer #settingsOpen svg {width:24px;height:24px;stroke-width:1.68}
+#glimmerStage button:active,.glimmer #settingsOpen:active {transform:scale(.91)}
+#glimmerSmile {bottom:calc(var(--g-base) + 4px);right:calc(50% + var(--g-offset))}
+#glimmerOrbit {bottom:calc(var(--g-base) + 4px);left:calc(50% + var(--g-offset))}
+#glimmerStage #glimmerCaptions,.glimmer #settingsOpen {
+  top:calc(var(--g-top) + 2px);right:max(18px,env(safe-area-inset-right));width:42px;height:42px;
+  margin:0;font-size:0;gap:0;
+}
+.glimmer #settingsOpen svg,#glimmerStage #glimmerCaptions svg {width:22px;height:22px}
+.glimmer #glimmerCaptions[aria-pressed=true] {background:#243e5c;color:white;border-color:#ffffff59}
+.glimmer:is([data-call-state=connected],[data-call-state=ending]) #glimmerOrbit {
+  top:calc(var(--g-top) + 2px);bottom:auto;left:auto;right:70px;width:42px;height:42px;
+}
+.glimmer #glimmerBoard {
+  right:max(var(--g-side),env(safe-area-inset-right));top:calc(var(--g-top) + 54px);width:42px;height:42px;
+}
+.glimmer #glimmerBoard svg {width:22px;height:22px}
+.glimmer #glimmerBoard::after {
+  content:"";position:absolute;right:2px;top:1px;border:1.5px solid white;border-radius:50%;width:7px;height:7px;background:#447ccf;
+}
+.glimmer .topbar .board-open {
+  display:flex;align-items:center;justify-content:center;padding:6px 14px;line-height:1.55;
+  font-weight:550;font-size:13px;white-space:nowrap;border-radius:24px;background:var(--g-card);
+  border:1px solid var(--g-edge);color:var(--g-ink);box-shadow:var(--g-shadow);
+}
+.glimmer .changelog-trigger {display:none}
+.glimmer .home>.model-picker,.glimmer .home>.access-summary {
+  position:fixed;bottom:var(--g-safe);margin:0;display:flex;justify-content:center;align-items:center;height:36px;min-width:76px;
+}
+.glimmer .home>.model-picker {left:calc(50% + 5px)}
+.glimmer .home>.access-summary {right:50%;padding-right:13px}
+.glimmer .access-summary span,.glimmer .access-summary strong {display:none}
+.glimmer .home>.access-summary::before {content:'我的 V';font-size:13px;font-weight:550;letter-spacing:.045em;color:#324c69}
+.glimmer .home>.access-summary::after {content:'';height:10px;width:1px;background:#324c6966;position:absolute;right:0}
+.glimmer #modelTrigger {background:none;border:0;color:#324c69;font-size:13px;font-weight:550;gap:5px;padding:0 7px}
+.glimmer #modelName {max-width:110px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.glimmer .model-menu {bottom:calc(100% + 8px);top:auto;left:0;transform:translateX(-50%);max-width:min(300px,90vw);z-index:7}
+.glimmer .home-badge,.glimmer .home-note,.glimmer .home .record-armed {
+  position:fixed;bottom:calc(var(--g-base) + 72px);left:50%;transform:translateX(-50%);
+  color:var(--g-ink);margin:0;max-width:min(88vw,490px);width:max-content;padding:6px 14px;
+  border-radius:19px;background:var(--g-card);font-size:13px;backdrop-filter:blur(9px);
+}
+.glimmer .home .home-note[data-tone=error] {color:#982d49}
+.glimmer .home-note~.home-badge,.glimmer .home-badge:has(~.home-note){display:none}
+.glimmer .stage .status {
+  position:absolute;left:50%;top:calc(var(--g-top) + 49px);transform:translateX(-50%);margin:0;
+  color:var(--g-ink);max-width:min(94vw,478px);background:var(--g-card);animation:none;pointer-events:auto;z-index:4;
+}
+.glimmer .stage .status:is([data-key=voice],[aria-hidden=true]) {display:none}
+.glimmer .call-page .chat-panel {
+  display:contents;
+}
+.glimmer .chat-panel>.controls {
+  position:absolute;bottom:0;left:0;right:0;padding:0 12px var(--g-safe);
+}
+.glimmer .pill,.glimmer .composer {
+  color:var(--g-ink);background:#f4f8fff0;border-color:#fffffff2;box-shadow:var(--g-shadow);
+}
+.glimmer .pill button:not(.hangup,[aria-pressed=true]) {color:#263f60}
+.glimmer .pill .hangup {background:#dd4e59;color:white}
+.glimmer .chat-panel .conversation {
+  position:absolute;left:50%;transform:translateX(-50%);width:min(94%,576px);margin:0;
+  bottom:calc(var(--controls-height,83px) + 9px);max-height:clamp(88px,17vh,148px);
+  overflow:hidden;border:1px solid #ffffffb3;border-radius:22px;background:#f6f9ffe0;
+  backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);box-shadow:var(--g-shadow);
+  pointer-events:auto;display:flex;justify-content:flex-end;
+}
+.glimmer .conversation .earlier {display:none}
+.glimmer .chat-panel .turns {padding:14px 19px;gap:7px;min-height:0;flex:auto;mask-image:none;-webkit-mask-image:none}
+.glimmer .chat-panel .turn,.glimmer .chat-panel .turns .turn.assistant .turn-text {font-size:15.5px;line-height:1.58}
+.glimmer .chat-panel .turn .turn-who {font-size:11px;line-height:1.2}
+.glimmer .chat-panel .turn.user .turn-text {background:#dfebfb;color:#243d58}
+.glimmer .conversation .conversation-toggle {
+  top:12px;right:10px;z-index:2;min-width:48px;height:31px;padding:0 10px;
+  color:#345374;border:1px solid #ffffffbf;border-radius:16px;background:#e3ecfa;
+}
+/* Reserve a real column for the transcript toggle. Top padding alone scrolls
+   away under the button as the caller's words arrive. */
+.glimmer .chat-panel .conversation:has(.conversation-toggle) .turns {padding-right:68px}
+.glimmer .chat-panel .conversation[data-history=true] {
+  background:#f7fafff5;backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);
+}
+.glimmer .chat-panel .conversation .turns {overscroll-behavior:contain}
+@media(max-width:700px) {
+  .glimmer .chat-panel .conversation[data-history=false] {max-height:clamp(78px,15.6vh,132px)}
+  .glimmer .chat-panel .conversation[data-history=false] .turns {
+    padding-top:12px;padding-bottom:14px;
+    mask-image:linear-gradient(transparent,#000 12px);
+    -webkit-mask-image:linear-gradient(transparent,#000 12px);
+  }
+  /* Keep ordinary dialogue to the current speaker. Retain mixed media,
+     controls and scrollback in the existing transcript. */
+  .glimmer .conversation:has(.conversation-toggle[aria-expanded=false]) .turns.now:not(:has(button,img,audio,video,a,.content-card))
+    > .turn:has(~ .turn:last-child) {display:none}
+  .glimmer .conversation[data-history=false] .turn.user {
+    align-items:flex-start;
+  }
+  .glimmer .conversation[data-history=false] .turn.user .turn-who {color:#40658c}
+  .glimmer .chat-panel .conversation[data-history=false] .turn.user .turn-text {
+    background:transparent;max-width:100%;padding:0;color:#263e59;
+  }
+}
+
+.glimmer .chat-panel .conversation[data-history=true]:has(.conversation-toggle) {height:68%;max-height:calc(100% - var(--controls-height,83px) - 94px);background:#f7fbfff7}
+.glimmer:is([data-glimmer-caption=off],[data-glimmer-words=empty]) .chat-panel .conversation,.glimmer .conversation:empty {display:none}
+@media(min-width:701px) {
+  .glimmer .chat-panel .conversation {
+    left:auto;right:21px;width:min(29vw,395px);bottom:21px;transform:none;max-height:min(54vh,490px);border-radius:24px;
+  }
+  .glimmer .chat-panel .turns {gap:17px;padding:20px 21px}
+  .glimmer .chat-panel>.controls {max-width:min(95vw,620px);margin:auto}
+  .glimmer .home>.dial {height:60px}
+}
+@media(min-width:701px) and (max-width:1140px) {
+  .glimmer .chat-panel .conversation {left:50%;transform:translateX(-50%);right:auto;bottom:calc(var(--controls-height,82px) + 10px);width:min(80vw,565px);max-height:19vh}
+  .glimmer .chat-panel .turns {padding:12px 20px;gap:9px}
+}
+@media(max-height:685px) {
+  body.glimmer {--g-top:calc(env(safe-area-inset-top) + 10px);--g-safe:max(7px,env(safe-area-inset-bottom));--g-base:calc(var(--g-safe) + 38px)}
+  .glimmer .home>.dial {height:52px}
+  #glimmerSmile,#glimmerOrbit {width:44px!important;height:44px!important}
+  .glimmer .chat-panel .conversation {max-height:100px}
+}
+@media(max-height:540px) and (orientation:landscape) {
+  .glimmer .chat-panel .conversation {left:auto;right:10px;transform:none;width:min(26vw,300px);bottom:14px;max-height:56%}
+  .glimmer .home>.dial {bottom:22px;left:auto;right:18px;width:160px}
+  .glimmer .home>.model-picker {bottom:80px;left:auto;right:27px}
+  .glimmer .home>.access-summary {bottom:80px;right:92px}
+  #glimmerSmile,#glimmerOrbit {left:19px;right:auto;bottom:24px}
+  #glimmerOrbit {left:76px}
+  .glimmer .chat-panel>.controls {width:340px;max-width:65vw;left:0;right:auto;margin:0}
+}
+@media(prefers-reduced-motion:reduce) {
+  #glimmerStage *,#glimmerStage .glimmer-light {animation:none!important;transition:none!important}
+}
