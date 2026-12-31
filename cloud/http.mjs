@@ -27,7 +27,7 @@ export function offered(providers){
     ...Object.keys(providers.native??{}),...(providers.search?['images']:[])];
 }
 export const permitted=(account,providers)=>account.enabled
-  ? account.models.filter(id=>offered(providers).includes(id)&&priced(id,account.rates)) : [];
+  ? account.models.filter(id=>offered(providers).includes(id)&&priced(id,account.rates,account.tariff)) : [];
 
 // A single, fixed upstream. No forwarded request headers, callbacks or redirects.
 export function imageSearch(key,fetchImpl=fetch){
@@ -78,7 +78,7 @@ export function siteApi(ledger,providers){
       if((waiting.get(tenant)??0)>=8)return json(res,429,{});
       const price=current.rates.images*markup;
       if(ledger.available(tenant)<Math.max(1,price))return json(res,402,{});
-      job=ledger.open(tenant,current.rates,'images',current.revision,'brave-images');
+      job=ledger.open(tenant,current.rates,'images',current.revision,'brave-images',undefined,current.tariff);
       waiting.set(tenant,(waiting.get(tenant)??0)+1);
       const abort=new AbortController();
       res.once('close',()=>abort.abort());

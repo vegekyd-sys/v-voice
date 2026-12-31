@@ -1,5 +1,18 @@
 import {useState} from 'react';
-import {amount, api, Buttons, Dialog, Icon, modelName, modes, Steps, useRows, useTask, Warning} from './ui.jsx';
+import {
+  amount,
+  api,
+  Buttons,
+  Dialog,
+  Icon,
+  modelName,
+  modes,
+  Steps,
+  useRows,
+  useTask,
+  Warning,
+  unitAmount,
+} from './ui.jsx';
 import {Breakdown, Rates, Statement} from './billing.jsx';
 import {Adjust, Secret, Settings} from './settings.jsx';
 
@@ -165,11 +178,12 @@ function Audit({account, data, version}) {
                   {v.profile.name} · {v.profile.enabled ? '已启用' : '已停用'} · 并发上限 {v.profile.concurrency}
                 </p>
                 <p>{v.profile.models.map(id => modelName(data, id)).join('、')}</p>
+                <p>{v.profile.tariff ? 'API 公开价 · ' + v.profile.tariff : '自定义费率'}</p>
                 <dl className="facts">
                   {Object.entries(v.profile.rates).map(([k, value]) => (
                     <div key={k}>
                       <dt>{data.prices[k]}</dt>
-                      <dd>{amount(value)} 积分</dd>
+                      <dd>{unitAmount(value)} 积分</dd>
                     </div>
                   ))}
                 </dl>

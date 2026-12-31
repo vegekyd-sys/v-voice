@@ -11,6 +11,7 @@ import {portal, validateSite} from '../cloud/portal-api.mjs';
 import {identities} from '../cloud/identity.mjs';
 import {importTrial, openingStatement, noteDirectCall} from '../cloud/trial-import.mjs';
 import {unit} from '../cloud/catalog.mjs';
+import {apiTariff} from '../cloud/api-prices.mjs';
 
 const rates = {asrSeconds: 100, ttsChars: 3, prompt: 2, cached: 1, completion: 4, images: 100};
 const account = tenant => ({
@@ -93,6 +94,37 @@ async function fixture(t, {processor = null, phones} = {}) {
   }
   return {client, enter, wallet, app, token, advance: ms => (time += ms)};
 }
+
+test('a public tariff switched by the operator locks the API rate and exposes only the sale in customer statements', async t => {
+  const {enter, wallet} = await fixture(t);
+  const admin = await enter(),
+    customer = await enter('ours');
+  const cfg = {...account('ours'), revision: 1, models: ['ultra', 'images', 'seedrealtime']};
+  assert.equal((await admin.api('overview')).publicTariff, apiTariff);
+  await admin.api('save', {...cfg, tariff: apiTariff, rates: {prompt: 0}});
+  const a = wallet.profile('ours');
+  assert.equal(a.revision, 2);
+  assert.equal(a.rates.prompt, 37.5);
+  assert.equal(a.rates.cached, 0.75);
+  assert.notEqual((await admin.submit('save', {...account('ours'), revision: 2})).code, 200);
+  wallet.credit('ours', 'open', 100 * unit);
+  const c = wallet.open('ours', a.rates, 'ultra', a.revision, 'private-route', 'delivered', a.tariff);
+  c.connected();
+  Object.assign(c.usage, {prompt: 1000000, cached: 1000000, chatRequests: 1, receipts: 1});
+  c.settle();
+  await admin.api('save', {...account('ours'), revision: 2, tariff: null});
+  const result = await customer.api('statement', {kind: 'ultra'});
+  assert.equal(result.entries[0].delta, -1500000);
+  const detail = result.entries[0].detail;
+  assert.equal(detail.price.cached, 1.5);
+  assert.equal(detail.tariff, apiTariff);
+  assert.ok(detail.connected > 0 && detail.connectedMs >= 0);
+  assert.doesNotMatch(JSON.stringify(result), /private-route|"markup"|"cost"|"rates"/);
+  const bill = await admin.api('statement', {tenant: 'ours', kind: 'ultra'});
+  assert.equal(bill.entries[0].detail.cost, 750000);
+  assert.equal(bill.entries[0].detail.route, 'private-route');
+  assert.equal(wallet.balance('ours'), 98500000);
+});
 
 test('a site-direct trial receipt is scoped and visible without metering, credit changes or duplicate notes', async t => {
   const {enter, wallet, app} = await fixture(t);

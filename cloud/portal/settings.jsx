@@ -56,11 +56,18 @@ export function Secret({value, invite, close}) {
 
 export function Settings({data, account, close, done}) {
   const create = !account;
-  const initial = account ?? {enabled: true, models: data.services, rates: data.defaults, concurrency: 1};
+  const initial = account ?? {
+    enabled: true,
+    models: data.services,
+    rates: data.defaults,
+    tariff: data.publicTariff,
+    concurrency: 1,
+  };
+  const [tariff, setTariff] = useState(initial.tariff ?? '');
   const [ids, choose] = useState(initial.models),
     [rotation, rotate] = useState(false);
   const [rates, edit] = useState(() =>
-    Object.fromEntries(Object.entries(initial.rates).map(([k, v]) => [k, String(v / 1e6)]))
+    initial.tariff ? {} : Object.fromEntries(Object.entries(initial.rates).map(([k, v]) => [k, String(v / 1e6)]))
   );
   const [enabled, enable] = useState(initial.enabled);
   const keys = [...new Set(ids.flatMap(rateKeys))];
@@ -70,8 +77,8 @@ export function Settings({data, account, close, done}) {
     const form = Object.fromEntries(new FormData(e.currentTarget));
     task.run(async () => {
       if (!ids.some(id => id !== 'images')) throw Error('至少启用一个语音模型');
-      const next = {...initial.rates};
-      for (const k of keys) next[k] = fromCredits(rates[k]);
+      const next = initial.tariff ? {} : {...initial.rates};
+      if (!tariff) for (const k of keys) next[k] = fromCredits(rates[k]);
       if (Object.values(next).some(v => v > 1e9)) throw Error('单位成本不能超过 1,000 积分');
       const tenant = account?.tenant ?? form.tenant.trim();
       const response = await api(create ? 'create' : 'save', {
@@ -80,7 +87,8 @@ export function Settings({data, account, close, done}) {
         name: form.name,
         enabled,
         models: ids,
-        rates: next,
+        rates: tariff ? undefined : next,
+        tariff: tariff || null,
         concurrency: Number(form.concurrency),
       });
       done(create ? '已创建租户' : '已保存配置', response.token, tenant);
@@ -170,43 +178,58 @@ export function Settings({data, account, close, done}) {
         {data.edgeTenant && data.edgeTenant !== account?.tenant && (
           <div className="notice">此试用节点只连接指定站点。新租户可配置账号和账单，语音需独立接入。</div>
         )}
-        <details className="pricing" open={create || keys.some(k => rates[k] === undefined)}>
-          <summary>设置单位成本与售价</summary>
-          <p className="muted">每项单价为成本 × {data.markup}，免费项填 0。新单价从下一次使用起生效。</p>
-          <div className="scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>服务</th>
-                  <th>成本（积分）</th>
-                  <th>售价（积分）</th>
-                </tr>
-              </thead>
-              <tbody>
-                {keys.map(k => (
-                  <tr key={k}>
-                    <td>{data.prices[k]}</td>
-                    <td>
-                      <input
-                        aria-label={data.prices[k] + '成本'}
-                        value={rates[k] ?? ''}
-                        required
-                        inputMode="decimal"
-                        maxLength={14}
-                        onChange={e => edit({...rates, [k]: e.target.value})}
-                      />
-                    </td>
-                    <td>
-                      {rates[k] !== '' && Number.isFinite(Number(rates[k]))
-                        ? amount(Math.round(Number(rates[k]) * 1e6) * data.markup)
-                        : '—'}
-                    </td>
+        {data.publicTariff && (
+          <label>
+            计费方式
+            <select value={tariff} onChange={e => setTariff(e.target.value)}>
+              <option value={data.publicTariff}>API 公开价 × {data.markup}</option>
+              <option value="">自定义成本 × {data.markup}</option>
+            </select>
+          </label>
+        )}
+        {tariff ? (
+          <p className="muted">
+            使用 2026 年 12 月 31 日公开价表，按服务用量计费，保留历史账单。在「计费单价」中可查看来源和试算费用。
+          </p>
+        ) : (
+          <details className="pricing" open={create || keys.some(k => rates[k] === undefined)}>
+            <summary>设置单位成本与售价</summary>
+            <p className="muted">每项单价为成本 × {data.markup}，免费项填 0。新单价从下一次使用起生效。</p>
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>服务</th>
+                    <th>成本（积分）</th>
+                    <th>售价（积分）</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </details>
+                </thead>
+                <tbody>
+                  {keys.map(k => (
+                    <tr key={k}>
+                      <td>{data.prices[k]}</td>
+                      <td>
+                        <input
+                          aria-label={data.prices[k] + '成本'}
+                          value={rates[k] ?? ''}
+                          required
+                          inputMode="decimal"
+                          maxLength={14}
+                          onChange={e => edit({...rates, [k]: e.target.value})}
+                        />
+                      </td>
+                      <td>
+                        {rates[k] !== '' && Number.isFinite(Number(rates[k]))
+                          ? amount(Math.round(Number(rates[k]) * 1e6) * data.markup)
+                          : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        )}
         {!create && (
           <div className="line">
             <span className="muted">站点凭据 · 版本 {account.revision}</span>

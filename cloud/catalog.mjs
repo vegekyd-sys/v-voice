@@ -1,5 +1,6 @@
-// Prices are integer microcredits per listed unit. The operator sets the cost,
-// the service applies the same multiplier once at final settlement.
+import {apiTariff,apiRates} from './api-prices.mjs';
+// Custom rates use integer microcredits. Public prices keep the original
+// currency and block size until the final rounding step.
 export const unit=1_000_000;
 export const markup=2;
 export const models={
@@ -17,6 +18,9 @@ export const prices={
   ...Object.fromEntries(realtime.flatMap(id=>[
     [id+'In',models[id]+' 输入 / 秒'],[id+'Out',models[id]+' 输出 / 秒']])),
   images:'图片检索 / 次',
+  seedVoice:'SeedRealtime 语音 / 秒',seedVideo:'SeedRealtime 视频含语音 / 秒',
+  duplexInput:'SeedDuplex 输入音频 / token',duplexOutput:'SeedDuplex 输出音频 / token',
+  geminiVideo:'Gemini 4 Live 视频 / 秒',grokSession:'Grok 通话 / 秒',grokText:'Grok 文本事件 / 条',
 };
 export function rateKeys(id){
   if(id==='ultra')return ['asrSeconds','ttsChars','prompt','cached','completion'];
@@ -24,7 +28,8 @@ export function rateKeys(id){
   if(!realtime.includes(id)) throw Error('未知模型');
   return [id+'In',id+'Out',...(['seeduplex','seedrealtime'].includes(id)?['ttsChars']:[])];
 }
-export function priced(id,rates) {
+export function priced(id,rates,tariff) {
+  if(tariff!=null)return tariff===apiTariff&&Object.entries(apiRates([id])).every(([k,v])=>rates?.[k]===v);
   return rateKeys(id).every(k=>Number.isSafeInteger(rates?.[k])&&rates[k]>=0&&rates[k]<=1e9);
 }
 export function quantities(kind,u){
@@ -40,6 +45,10 @@ export function validateProfile(input){
   if(typeof enabled!=='boolean'||!Number.isInteger(concurrency)||concurrency<1||concurrency>100)throw Error('请检查租户状态和并发数');
   if(!Array.isArray(ids)||!ids.length||!ids.every(id=>typeof id==='string'&&Object.hasOwn(models,id))||
      !ids.some(id=>id!=='images'))throw Error('至少选择一个语音模型');
+  if(input.tariff!=null){
+    if(input.tariff!==apiTariff)throw Error('不支持的价目表版本');
+    return {tenant,name:name.trim(),enabled,models:[...new Set(ids)],tariff:apiTariff,rates:apiRates(ids),concurrency};
+  }
   if(!rates||typeof rates!=='object'||Array.isArray(rates)||Object.keys(rates).some(k=>!Object.hasOwn(prices,k))||
      Object.values(rates).some(v=>!Number.isSafeInteger(v)||v<0||v>1e9)||ids.some(id=>!priced(id,rates)))throw Error('请填写已选服务的单位成本，免费项填 0');
   return {tenant,name:name.trim(),enabled,models:[...new Set(ids)],rates,concurrency};

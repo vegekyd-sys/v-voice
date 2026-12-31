@@ -1,4 +1,13 @@
 // Only the hosted connector installs these entries into its customer feed.
+const API_RATES_UPDATE = {
+  version:'voice-cloud.20261231.3',date:'2026-12-31',status:'candidate-validation',
+  title:'按模型核对语音费用',
+  items:[
+    '使用公开价表的站点可在「服务与接入」逐项查看通话、合成和讲解搜图的积分单价。',
+    '通话详单显示接通时长与计费用量。豆包 SeedRealtime 分开记录语音与视频，视频已含语音。',
+    '切换价表只影响新服务，旧账单保留原单价与扣款。部分模型按接入点可见的音视频用量估算。',
+  ],
+};
 const FEISHU_BILLING_UPDATE = {
   version:'voice-cloud.20261231.2',date:'2026-12-31',status:'candidate-validation',
   title:'飞书电话与通话账单',
@@ -18,7 +27,7 @@ const VOICE_PORTAL_CANDIDATE_UPDATE = {
   ],
 };
 // The standalone build displays only updates relevant to installed customers.
-export const CLOUD_UPDATES = [FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
+export const CLOUD_UPDATES = [API_RATES_UPDATE,FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
   version:'voice-cloud.20261226.1', date:'2026-12-26', title:'语音服务与讲解配图',
   items:[
     '可以在设置里选择本站开通的语音模型。Ultra、豆包、Gemini Live 和 Grok Voice 由语音云提供，GPT Live 使用本站自己的登录。',

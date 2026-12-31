@@ -47,6 +47,7 @@ const title=id=>info.models[id]??names[id]??id;
 const rowTitle=row=>row.kind==='direct'?title(row.detail.model)+' · 站点直连':row.kind==='ultra'&&!row.detail.route?'Ultra · 旧版记录':title(row.kind);
 const number=n=>n.toLocaleString('zh-CN',{maximumFractionDigits:6});
 const format=n=>number(n/info.unit);
+const formatRate=n=>(n/info.unit).toLocaleString('zh-CN',{maximumFractionDigits:12});
 const change=n=>(n>0?'+':'')+format(n);
 const micros=s=>{
   if(!/^\d{1,7}(?:\.\d{1,6})?$/.test(s.trim()))throw Error('请填写有效积分，最多六位小数');
@@ -141,8 +142,9 @@ function edit(account){
     return box;
   });
   const controls={};
-  const rows=Object.entries(info.prices).map(([key,label])=>{
+  const rows=Object.entries(info.prices).filter(([key])=>!account?.tariff || account.rates[key]!==undefined).map(([key,label])=>{
     const rate=account?.rates[key]??info.defaults[key];
+    if(account?.tariff)return [label,number(rate),number(rate*info.markup)];
     const cost=controls[key]=input(key,rate===undefined?'':String(rate));
     cost.inputMode='numeric';
     cost.setAttribute('aria-label',label+' 单位成本');
@@ -163,7 +165,7 @@ function edit(account){
       rates[key]=Number(value);
     }
     const next={tenant:id.value.trim(),name:name.value.trim(),enabled:enabled.checked,revision:account?.revision,
-      concurrency:Number(limit.value),models:options.filter(box=>box.checked).map(box=>box.value),rates};
+      concurrency:Number(limit.value),models:options.filter(box=>box.checked).map(box=>box.value),rates,tariff:account?.tariff};
     const save=async()=>{
       const result=await api(fresh?'create':'save',next);
       selected=next.tenant;
@@ -179,7 +181,7 @@ function edit(account){
     }else await save();
   },fresh?null:button('轮换密钥',()=>rotate(account),'danger'));
   node.prepend(fields(field('租户名称',name),field('租户 ID',id)),fields(field('同时通话上限',limit),toggle),
-    group,el('h3','单位成本与售价'),hint('填写每个单位的成本，1 代表百万分之一积分。售价为成本的 2 倍，改价仅影响新发起的服务。'),
+    group,el('h3','单位成本与售价'),hint(account?.tariff?'API 公开价 · 百万分之一积分，费率管理请使用网站后台。':'填写每个单位的成本，1 代表百万分之一积分。售价为成本的 2 倍，改价仅影响新发起的服务。'),
     grid(['计量单位','成本','售价'],rows));
   modal(fresh?'新建租户':'租户配置',node);
 }
@@ -232,7 +234,7 @@ function renderList(){
 }
 function rateTable(rates){
   return grid(['服务单位','成本（积分）','售价（积分）'],Object.entries(info.prices).map(([k,name])=>
-    [name,rates[k]===undefined?'—':format(rates[k]),rates[k]===undefined?'—':format(rates[k]*info.markup)]));
+    [name,rates[k]===undefined?'—':formatRate(rates[k]),rates[k]===undefined?'—':formatRate(rates[k]*info.markup)]));
 }
 function renderTenant(){
   $('name').textContent=tenant.name;
@@ -259,6 +261,9 @@ function status(row){
 function usage(row){
   const d=row.detail,u=d.usage;
   if(row.kind==='direct')return number(d.durationMs/1000)+' 秒';
+  if(d.qty?.seedVoice!=null)return number(d.qty.seedVoice+d.qty.seedVideo)+' 秒 · 视频 '+number(d.qty.seedVideo)+' 秒';
+  if(d.qty?.grokSession!=null)return number(d.qty.grokSession)+' 秒 · 文本 '+number(d.qty.grokText)+' 条';
+  if(d.qty?.duplexInput!=null)return number(d.qty.duplexInput+d.qty.duplexOutput)+' 音频 tokens（估算）';
   if(!u)return d.note||'—';
   if(row.kind==='images')return u.images+' 次';
   if(row.kind==='ultra')return number(u.prompt+u.completion)+' tokens · '+u.ttsChars+' 字';
@@ -272,7 +277,7 @@ function detail(row){
     return;
   }
   const qty=d.qty??{asrSeconds:u.audioBytes16k/32000,ttsChars:u.ttsChars,prompt:u.prompt-u.cached,cached:u.cached,completion:u.completion};
-  const rows=Object.entries(qty).map(([k,n])=>[info.prices[k],number(n),d.rates[k]===undefined?'缺价':format(d.rates[k])]);
+  const rows=Object.entries(qty).map(([k,n])=>[info.prices[k],number(n),d.rates[k]===undefined?'缺价':formatRate(d.rates[k])]);
   items.push(['成本与试算',format(d.cost)+' × '+d.markup+' = '+format(d.cost*d.markup)+' 积分']);
   if(d.shortfall)items.push(['超出可用余额',format(d.shortfall)+' 积分（未扣除）']);
   if(d.started)items.push(['开始 (UTC)',time(d.started)+' · 配置版本 '+d.revision]);

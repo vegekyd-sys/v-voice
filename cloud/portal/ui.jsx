@@ -4,6 +4,7 @@ export const {base, area} = document.documentElement.dataset;
 export const staff = area === 'admin';
 export const modes = {trial: '试用积分', test: '测试支付', live: '正式积分'};
 export const amount = value => (value / 1e6).toLocaleString('en-US', {maximumFractionDigits: 6});
+export const unitAmount = value => (value / 1e6).toLocaleString('en-US', {maximumFractionDigits: 12});
 export const number = value => Number(value).toLocaleString('en-US', {maximumFractionDigits: 6});
 export const signed = value => (value > 0 ? '+' : '') + amount(value);
 export const userLabel = actor =>

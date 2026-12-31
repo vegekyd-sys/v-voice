@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {createHash, createHmac, timingSafeEqual} from 'node:crypto';
 import {models, prices, markup} from './catalog.mjs';
+import {apiTariff, usdCredits} from './api-prices.mjs';
 import {json} from './http.mjs';
 import {identities} from './identity.mjs';
 import {orders} from './orders.mjs';
@@ -37,6 +38,9 @@ const clientEntry = ({seq, id, kind, delta, created, detail: d, review, reserved
     qty: d.qty,
     revision: d.revision,
     trial: d.trial,
+    tariff: d.tariff,
+    connected: d.connected,
+    connectedMs: d.usage?.connectedMs,
     started: d.started,
     durationMs: d.durationMs,
     estimate: Number.isSafeInteger(d.cost) ? d.cost * (d.markup ?? markup) : undefined,
@@ -72,6 +76,7 @@ function view(ledger, a, services) {
     enabled: a.enabled,
     concurrency: a.concurrency,
     revision: a.revision,
+    tariff: a.tariff,
     balance: ledger.balance(a.tenant),
     held: ledger.held(a.tenant),
     reviewHold: ledger.reviewHold(a.tenant),
@@ -155,6 +160,9 @@ export function portal({
   }
   const auth = identities(ledger, {now: clock});
   const shop = orders(ledger, auth, {processor, base: publicURL, offers});
+  const publicTariff = shop.offers.every(o => o.cents * usdCredits === o.credits * 100) ? apiTariff : null;
+  if (!publicTariff && ledger.tenants().some(a => a.tariff))
+    throw Error('API prices require the published USD to credit conversion');
   const config = {
     trial: ledger.trial,
     mode: shop.mode,
@@ -174,6 +182,7 @@ export function portal({
         ...config,
         services,
         defaults,
+        publicTariff,
         markup,
         edgeTenant,
         tenants: ledger.tenants().map(a => ({...a, ...account(a)})),
@@ -187,6 +196,8 @@ export function portal({
       };
     if (route === 'orders') return shop.history(body);
     if (route === 'reviews') return ledger.reviews(body);
+    if (['create', 'save'].includes(route) && body.tariff != null && body.tariff !== publicTariff)
+      throw Error('价表与当前充值汇率不匹配');
     if (route === 'create') {
       const {token} = ledger.create(body);
       auth.log(actor, tenant, 'tenant.create');

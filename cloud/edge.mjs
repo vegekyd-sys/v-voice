@@ -7,9 +7,11 @@ import {limit, nexusModel, readAudio, write} from '../lab/realtime-direct-tools/
 import {spokenPart} from '../lab/realtime-direct-tools/typed-speech.mjs';
 import {identify, permitted, siteApi, json} from './http.mjs';
 import {realtime} from './catalog.mjs';
+import {grokTextMeter} from './api-prices.mjs';
 
 const valid = n => Number.isSafeInteger(n) && n >= 0 && n <= 1e12;
 export function deliveryMeter(model, rate, u) {
+  const textItems = model === 'grok' ? grokTextMeter(u) : null;
   const turns = new Set(),
     spoken = new Set(),
     typing = new Map();
@@ -21,7 +23,11 @@ export function deliveryMeter(model, rate, u) {
       if (model === 'ultra') u.audioBytes16k = Math.round((u.inputTicks * 2) / 3);
       return;
     }
-    if (data.op === 'picture') u.frames++;
+    textItems?.(data);
+    if (data.op === 'picture') {
+      u.frames++;
+      if (data.hold) u.heldFrames = (u.heldFrames ?? 0) + 1;
+    }
     if (data.op === 'typed' && ['seedrealtime', 'seeduplex'].includes(model) && typeof data.value === 'string') {
       if (typing.size || data.value.length > 4000) throw Error('Invalid speech request');
       typing.set(data.id, Array.from(spokenPart(data.value).text).length);
@@ -215,6 +221,7 @@ export async function edgeService({tls, ledger, tenant, request, dial}) {
             if (!meter) throw Error();
             if (frame.op === 'onReady') {
               clearTimeout(setup);
+              call.connected();
               ready = true;
             }
             if (!ready && frame.op !== 'onDiagnostic') throw Error();
@@ -236,7 +243,8 @@ export async function edgeService({tls, ledger, tenant, request, dial}) {
             model,
             a.revision,
             model === 'ultra' ? nexusModel : model,
-            'delivered'
+            'delivered',
+            a.tariff
           );
           meter = deliveryMeter(model, opening.inputSampleRate, call.usage);
           if (!write(upstream, opening)) stop('setup-failed');

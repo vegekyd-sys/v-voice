@@ -13,8 +13,11 @@ import {
   Steps,
   useRows,
   useTask,
+  unitAmount,
 } from './ui.jsx';
 import {rateKeys} from '../catalog.mjs';
+import {apiTariff} from '../api-prices.mjs';
+import {PublicRates} from './rate-card.jsx';
 
 const dateAt = days => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
 const rangeTitle = ({from, to}) => (from + '   ~   ' + to).replaceAll('-', '/');
@@ -32,7 +35,7 @@ const callTime = new Intl.DateTimeFormat('zh-CN', {
 const rowName = (data, row) => modelName(data, row.kind === 'direct' ? row.detail.model : row.kind);
 const labels = {
   asrSeconds: '语音识别',
-  prompt: '输入',
+  prompt: '非缓存输入',
   completion: '输出',
   cached: '缓存',
   ttsChars: '语音合成',
@@ -54,6 +57,15 @@ function usage(row) {
             : '管理员调整';
   if (row.kind === 'images') return number(q.images) + ' 次';
   if (row.kind === 'ultra') return number(tokens(q)) + ' tokens · ' + number(q.ttsChars) + ' 字';
+  if (q.seedVoice != null)
+    return (
+      '通话 ' +
+      number(q.seedVoice + q.seedVideo) +
+      ' 秒' +
+      (q.seedVideo ? ' · 含视频 ' + number(q.seedVideo) + ' 秒' : '')
+    );
+  if (q.grokSession != null) return '通话 ' + number(q.grokSession) + ' 秒 · 文本 ' + number(q.grokText) + ' 条';
+  if (q.duplexInput != null) return '约 ' + number(q.duplexInput + q.duplexOutput) + ' 音频 tokens';
   return '输入 ' + number(q[row.kind + 'In']) + ' 秒 · 输出 ' + number(q[row.kind + 'Out']) + ' 秒';
 }
 function status(row, data) {
@@ -78,6 +90,8 @@ function Metric({icon, name, children}) {
 export function Breakdown({row, data}) {
   const d = row.detail,
     q = d.qty,
+    start = d.connected ?? d.started,
+    duration = d.connectedMs ?? d.usage?.connectedMs ?? d.durationMs,
     price =
       d.price ??
       Object.fromEntries(
@@ -88,17 +102,22 @@ export function Breakdown({row, data}) {
       {row.kind === 'direct' && (
         <p>这通电话由本站直接处理，未使用 V Voice 云端服务，未扣积分。完整对话可在飞书通话纪要中查看。</p>
       )}
-      {Number.isFinite(d.started) &&
-        Number.isFinite(d.durationMs) &&
-        d.durationMs >= 0 &&
-        row.kind !== 'images' && (
-          <p className="muted">
-            {callTime.formatRange?.(d.started, d.started + d.durationMs) ?? callTime.format(d.started)} ·{' '}
-            {number(d.durationMs / 1000)} 秒
-          </p>
-        )}
+      {Number.isFinite(start) && Number.isFinite(duration) && duration >= 0 && row.kind !== 'images' && (
+        <p className="muted">
+          {callTime.formatRange?.(start, start + duration) ?? callTime.format(start)} · {number(duration / 1000)}{' '}
+          秒
+        </p>
+      )}
       {q && (
         <>
+          {d.tariff === apiTariff && (
+            <p className="muted">
+              {row.kind === 'seeduplex' || row.kind === 'gemini-4-live'
+                ? '按可见的音视频用量估算，未含未返回的文本和历史上下文。'
+                : '按 2026 年 12 月 31 日价表' + (data.trial ? '试算。' : '计价。')}
+            </p>
+          )}
+          {data.trial && !d.tariff && <p className="muted">按这笔服务开始时的历史费率计算，保留原金额。</p>}
           <h3>用量明细</h3>
           <div className="metrics">
             {row.kind === 'ultra' ? (
@@ -117,6 +136,43 @@ export function Breakdown({row, data}) {
               <Metric icon="search" name="图片检索">
                 {number(q.images)} 次
               </Metric>
+            ) : q.seedVoice != null ? (
+              <>
+                <Metric icon="phone" name="纯语音">
+                  {number(q.seedVoice)} 秒
+                </Metric>
+                <Metric icon="layers" name="视频含语音">
+                  {number(q.seedVideo)} 秒
+                </Metric>
+                {q.ttsChars > 0 && (
+                  <Metric icon="sound" name="额外合成">
+                    {number(q.ttsChars)} 字
+                  </Metric>
+                )}
+              </>
+            ) : q.grokSession != null ? (
+              <>
+                <Metric icon="phone" name="接通时长">
+                  {number(q.grokSession)} 秒
+                </Metric>
+                <Metric icon="layers" name="文本事件">
+                  {number(q.grokText)} 条
+                </Metric>
+              </>
+            ) : q.duplexInput != null ? (
+              <>
+                <Metric icon="mic" name="输入音频估算">
+                  {number(q.duplexInput)} tokens
+                </Metric>
+                <Metric icon="sound" name="输出音频估算">
+                  {number(q.duplexOutput)} tokens
+                </Metric>
+                {q.ttsChars > 0 && (
+                  <Metric icon="layers" name="额外合成">
+                    {number(q.ttsChars)} 字
+                  </Metric>
+                )}
+              </>
             ) : (
               <>
                 <Metric icon="mic" name="输入">
@@ -125,6 +181,11 @@ export function Breakdown({row, data}) {
                 <Metric icon="sound" name="输出">
                   {number(q[row.kind + 'Out'])} 秒
                 </Metric>
+                {q.geminiVideo > 0 && (
+                  <Metric icon="layers" name="视频">
+                    {number(q.geminiVideo)} 秒
+                  </Metric>
+                )}
                 {q.ttsChars > 0 && (
                   <Metric icon="layers" name="语音合成">
                     {number(q.ttsChars)} 字
@@ -153,7 +214,7 @@ export function Breakdown({row, data}) {
             <div key={k}>
               <dt>{labels[k] ?? data.prices[k]}</dt>
               <dd>
-                {number(v)} × {price[k] == null ? '单价待核对' : amount(price[k]) + ' 积分'}
+                {number(v)} × {price[k] == null ? '单价待核对' : unitAmount(price[k]) + ' 积分'}
               </dd>
             </div>
           ))}
@@ -260,6 +321,7 @@ async function exportRows(data, filter, tenant) {
       '用量明细',
       '成交单价 (积分)',
       '关联订单或流水',
+      '费率版本',
       ...(staff ? ['成本 (积分)', '未扣差额 (积分)', '缺少回执'] : []),
     ],
   ];
@@ -282,6 +344,7 @@ async function exportRows(data, filter, tenant) {
         JSON.stringify(d.qty ?? {}),
         JSON.stringify(prices),
         d.order ?? d.source ?? '',
+        d.tariff ?? (d.qty ? '历史费率' : ''),
         ...(staff
           ? row.kind === 'direct'
             ? ['', '', '']
@@ -560,6 +623,7 @@ export function Statement({data, account, version}) {
 }
 
 export function Rates({account, data}) {
+  if (account.tariff === apiTariff) return <PublicRates data={data} account={account} />;
   const keys = [...new Set(account.models.flatMap(rateKeys))];
   return (
     <section className="rates">

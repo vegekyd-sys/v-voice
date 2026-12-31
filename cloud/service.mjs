@@ -7,6 +7,7 @@ import {readOnly,statusProbe} from '../lab/realtime-direct-tools/conversation-to
 import {createPlaybackText} from '../lab/realtime-direct-tools/playback-echo.mjs';
 import {commands,events,limit,audioFrame,write} from '../lab/realtime-direct-tools/cloud-wire.mjs';
 import {metered} from './ledger.mjs';
+import {grokTextMeter} from './api-prices.mjs';
 
 export function voiceService({tls,accounts,providers,ledger}) {
   for(const [sha256,account] of accounts??[])ledger.bootstrap({...account,sha256});
@@ -37,7 +38,7 @@ export function voiceService({tls,accounts,providers,ledger}) {
       // before the rest of a cold TCP window arrives.
       socket.setMaxSendFragment(2048);
       active.set(tenant,(active.get(tenant)??0)+1);
-      let bridge,call,mark,alive=true,started=false,inputRate,outcome;
+      let bridge,call,mark,textItems,alive=true,started=false,inputRate,outcome;
       let pendingAction=false,opening=false;
       const stop=(status,code=1011)=>{
         if(!outcome)outcome=status;
@@ -119,14 +120,15 @@ export function voiceService({tls,accounts,providers,ledger}) {
               const [,text,final,source,metadata]=args;
               echo.observe(text,{final,source,responseId:metadata?.responseId});
             }
-            if (op==='onReady') {started=true;clearTimeout(setup);}
+            if (op==='onReady') {started=true;call.connected();clearTimeout(setup);}
             send(op,args);
             if (op==='onFloorRevision') return state.waiting;
             if (op==='previewYield'||op==='resumePlaying') return state.position?.responseId===args[0];
             // The owning session answers asynchronously with floorVerdict.
           };
         }
-        call=ledger.open(tenant,current.rates,model,current.revision,model==='ultra'?providers.ultraModel:model);
+        call=ledger.open(tenant,current.rates,model,current.revision,model==='ultra'?providers.ultraModel:model,undefined,current.tariff);
+        if(model==='grok')textItems=grokTextMeter(call.usage);
         bridge=model!=='ultra'?providers.native[model](request,m,call.usage)
           :new UltraVoiceBridge(request,{...metered(providers,call.usage),speaker:m.speaker,
           agentFloor:m.agentFloor===true,resume:m.resume});
@@ -151,6 +153,7 @@ export function voiceService({tls,accounts,providers,ledger}) {
             const jpeg=Buffer.from(m.jpeg,'base64');
             if(jpeg.length<4||jpeg[0]!==255||jpeg[1]!==216)throw Error();
             call.usage.frames++;
+            if(m.hold)call.usage.heldFrames=(call.usage.heldFrames??0)+1;
             if(m.hold)bridge.holdFrame(jpeg);else bridge.sendImage(jpeg,{still:m.still===true});
             return;
           }
@@ -175,7 +178,10 @@ export function voiceService({tls,accounts,providers,ledger}) {
             }
           } else {
             if (!commands.has(m.op)||!Array.isArray(m.args)||m.args.length>4) throw Error();
-            if(typeof bridge[m.op]==='function')Promise.resolve(bridge[m.op](...m.args)).catch(()=>stop('command-error'));
+            if(typeof bridge[m.op]==='function'){
+              Promise.resolve(bridge[m.op](...m.args)).catch(()=>stop('command-error'));
+              textItems?.(m);
+            }
           }
         } catch {ws.terminate();}
       });

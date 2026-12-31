@@ -1,6 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {markup,quantities,validateProfile,models} from './catalog.mjs';
+import {apiCost,apiQuantities,apiTariff,apiRates} from './api-prices.mjs';
 
 const units=value=>Number.isSafeInteger(value) && value>=0 && value<=1e12;
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -87,6 +88,8 @@ export function ledger(file,{trial=true}={}) {
       if(!row&&!['create','bootstrap'].includes(action))throw Error('租户不存在');
       if(row&&action==='create')throw Error('租户 ID 已存在');
       if(row&&row.revision!==input.revision)throw Error('配置已更新，请刷新后重试');
+      if(row&&action==='save'&&decode(row).tariff&&input.tariff===undefined)
+        throw Error('请刷新后明确选择计费方式');
       const cfg=validateProfile(action==='rotate'?decode(row):input);
       const token=action==='create'||action==='rotate'?randomBytes(32).toString('hex'):undefined;
       const digest=token?hash(token):row?.digest??bootstrapDigest;
@@ -129,11 +132,21 @@ export function ledger(file,{trial=true}={}) {
     db.prepare('DELETE FROM pending WHERE id=?').run(row.id);
     return final;
   }
-  function open(tenant,rates,kind='ultra',revision=0,route,meter) {
+  function open(tenant,rates,kind='ultra',revision=0,route,meter,tariff) {
     if(!Object.hasOwn(models,kind))throw Error('Unknown model');
+    if(tariff!=null&&tariff!==apiTariff)throw Error('不支持的价目表版本');
     const id=randomUUID(),usage=initialUsage(),started=Date.now();
-    const snapshot={...rates};
+    const snapshot=tariff?apiRates([kind]):{...rates};
+    let connected;
     const detail=()=>{
+      const now=Date.now();
+      if(tariff){
+        if(kind!=='images')usage.connectedMs=connected===undefined?0:Math.max(0,now-connected);
+        const qty=apiQuantities(kind,usage),cost=apiCost(qty);
+        if(!Number.isSafeInteger(cost*markup))throw Error('Invalid estimate');
+        return {tariff,route,meter,usage,qty,missing:[],unconfirmed:usage.chatRequests-usage.receipts,
+          rates:snapshot,revision,cost,markup,trial,started,durationMs:Math.max(0,now-started),connected};
+      }
       const qty=quantities(kind,usage);
       const missing=Object.keys(qty).filter(k=>qty[k]>0&&!units(snapshot[k]));
       // Integer ticks avoid rounding an exact microcredit up because of
@@ -154,6 +167,7 @@ export function ledger(file,{trial=true}={}) {
     });
     let done=false;
     return {id,usage,
+      connected(){connected??=Date.now();},
       checkpoint(){
         if(done)return false;
         return transaction(()=>{
@@ -235,7 +249,7 @@ export function ledger(file,{trial=true}={}) {
     store:{db,transaction,record},trial,decide,reviews,reviewHold,
     balance,available,held,open,profile,byHash,tenants,adjust,statement,close:()=>db.close(),
     bootstrap(account){return save({tenant:account.tenant,name:account.name||account.tenant,enabled:true,
-      concurrency:account.concurrency??1,models:account.models??['ultra'],rates:account.rates},'bootstrap',account.sha256);},
+      concurrency:account.concurrency??1,models:account.models??['ultra'],rates:account.rates,tariff:account.tariff},'bootstrap',account.sha256);},
     create:input=>save(input,'create'),update:input=>save(input),rotate:input=>save(input,'rotate'),
     audit:tenant=>db.prepare('SELECT revision,action,created,profile FROM audit WHERE tenant=? ORDER BY revision DESC LIMIT 25')
       .all(tenant).map(row=>({...row,profile:JSON.parse(row.profile)})),

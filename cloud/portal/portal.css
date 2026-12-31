@@ -215,6 +215,39 @@ dd{margin:0;overflow-wrap:anywhere;text-align:right}
 .sectionTitle{font-size:19px;margin:28px 0 15px}
 .services,.rates{display:grid;gap:18px}
 .rates .sectionTitle{margin-bottom:0}
+.quote{border:1px solid var(--outline);border-radius:12px;padding:18px 20px;display:grid;gap:17px;min-width:0}
+.quote .line select{max-width:min(66%,270px);font-size:15px}
+.quoteInputs{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(135px,1fr))}
+.quoteInputs label{font-weight:500;font-size:14px;line-height:1.5}
+.quoteInputs input{min-height:40px;padding:8px 10px;font-variant-numeric:tabular-nums}
+.quoteTotals{display:grid;gap:12px;grid-template-columns:repeat(3,1fr);border-radius:8px;background:var(--light);padding:16px;color:var(--muted);font-size:14px}
+.quoteTotals strong{display:block;color:var(--text,#182546);font-size:20px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.quoteTotals>div:last-child strong{color:var(--blue)}
+.priceNotes{display:grid;gap:6px;font-size:14px;line-height:1.6;color:var(--muted)}
+.rates .published td:not(:first-child),.rates .published th:not(:first-child){text-align:right}
+.rates .published a:hover{text-decoration:underline}
+@media(max-width:660px){
+  .quote{padding:14px;gap:14px}
+  .quoteInputs{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .quoteInputs label{font-size:13px}
+  .quote .line{gap:5px}
+  .quote .line select{font-size:14px;min-height:38px;padding:5px}
+  .quoteTotals{grid-template-columns:repeat(2,minmax(0,1fr));padding:12px}
+  .quoteTotals strong{font-size:17px}
+  .quoteTotals>div:last-child{grid-column:span 2}
+  .rates .published,.rates .published tbody{display:block}
+  .rates .published thead{display:none}
+  .rates .published tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:12px 14px;border-top:1px solid var(--rule)}
+  .rates .published tr:first-child{border:0}
+  .rates .published tr td{padding:0;white-space:normal;overflow-wrap:anywhere;border:none}
+  .rates .published tr td:first-child{font-weight:600}
+  .rates .published tr td:nth-child(2):before{content:'每'}
+  .staff .rates .published tr td:nth-child(3){text-align:left}
+  .staff .rates .published tr td:nth-child(3):before{content:'原价 '}
+  .staff .rates .published tr td:nth-child(4):before{content:'售价 '}
+  .rates .published tr td:last-child{grid-column:span 2;text-align:left}
+  .rates .published tr td:last-child:after{content:' 积分'}
+}
 .rates .muted,.services p{font-size:15px}
 .services .line{border-bottom:1px solid var(--rule);padding-bottom:18px}
 .picks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
