@@ -5,9 +5,11 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {hostedVoice,siteRequest} from '../lab/realtime-direct-tools/cloud-connector.mjs';
 import {createPhotoFinder} from '../lab/gpt-live-h5/board-photo.mjs';
 import {SEEDUPLEX_VOICES} from '../lab/seeduplex-realtime-provider.mjs';
+import {isCall} from './catalog.mjs';
 
 const [path,consent,...selected]=process.argv.slice(2);
 if(consent!=='--paid-synthetic'||!selected.length)throw Error('Pass PCM file, --paid-synthetic and explicit model IDs');
+if(!selected.every(id=>id==='images'||isCall(id)))throw Error('Select a voice model or images. Reactions only run inside calls.');
 const env=process.env;
 const {data:catalog}=await siteRequest(env)('/v1/catalog');
 console.log({catalog});

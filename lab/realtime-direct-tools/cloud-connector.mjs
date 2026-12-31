@@ -173,6 +173,18 @@ export class CloudBridge {
     });
   }
   replyOpen(){return !!this.active;}
+  // Optional and independent of typed speech, tool actions and audio. A v1
+  // server that did not advertise this extension never sees a new operation.
+  reaction(context,slots){
+    if(!this.ready||!this.supportsReactions||this.visual||this.ws.bufferedAmount>65536)return Promise.resolve(null);
+    return new Promise(resolve=>{
+      const id=++this.sequence;
+      const finish=value=>{clearTimeout(timer);this.visual=null;resolve(value);};
+      const timer=setTimeout(()=>finish(null),3000);
+      this.visual={id,finish};
+      try{if(!write(this.ws,{op:'reaction',id,context,slots}))finish(null);}catch{finish(null);}
+    });
+  }
   sync(){
     const r=this.request;
     const position=r.spokenSoFar?.();
@@ -215,7 +227,11 @@ export class CloudBridge {
             }
             return;
           }
-          const {op,args,active,responseId,id,value,error}=JSON.parse(data);
+          const {op,args,active,responseId,id,value,error,reactions}=JSON.parse(data);
+          if(op==='reactionResult'){
+            if(this.visual&&this.visual.id===id)this.visual.finish(value);
+            return;
+          }
           if(op==='result'){
             if(this.pending?.id===id)this.pending.finish(value===true,error);
             return;
@@ -223,6 +239,7 @@ export class CloudBridge {
           if (!events.has(op)||!Array.isArray(args)) throw Error();
           if (op==='onReady') {
             if (this.ready) throw Error();
+            this.supportsReactions=reactions===1;
             this.ready=true;
             clearTimeout(this.timer);
             this.ping=Date.now();
@@ -266,6 +283,7 @@ export class CloudBridge {
   close(){
     if (this.closed) return;
     this.closed=true;
+    this.visual?.finish(null);
     this.pending?.finish(false,true);
     this.ready=false;
     clearInterval(this.timer);

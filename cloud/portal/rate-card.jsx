@@ -32,6 +32,14 @@ const samples = {
     ['grokText', '文本事件（条）', 1],
   ],
   images: [['images', '成功检索（次）', 1]],
+  reactions: [
+    ['reactionInput', '普通输入 · 空闲', 318],
+    ['reactionCached', '缓存输入 · 空闲', 1664],
+    ['reactionOutput', '输出 · 空闲', 7],
+    ['reactionPeakInput', '普通输入 · 高峰', 0],
+    ['reactionPeakCached', '缓存输入 · 高峰', 0],
+    ['reactionPeakOutput', '输出 · 高峰', 0],
+  ],
 };
 const descriptions = {
   ultra:
@@ -42,6 +50,8 @@ const descriptions = {
     '按官方每分钟音视频参考价估算。当前接口未提供多轮上下文、转写、思考和其他文本 token 的完整回执。',
   grok: '按接通时长及发送的文本事件计算。开场问候可能产生一条文本事件，音频与工具结果不算文本事件。',
   images: '按成功的搜索请求计费，一次可返回多张图片。',
+  reactions:
+    '由 V Voice Cloud 调用 DeepSeek Flash。按每次判断的实际 token 回执并入通话，高峰为北京时间周一至周五 9–12 时及 14–18 时，法定节假日除外。静态头像不产生表情费用。',
 };
 const defaults = model => Object.fromEntries(samples[model].map(([id, , value]) => [id, String(value)]));
 function Estimate({ids, data}) {
@@ -169,6 +179,7 @@ export function PublicRates({data, account}) {
         {ids.includes('seeduplex') && <p>SeedDuplex · {descriptions.seeduplex}</p>}
         {ids.includes('gemini-4-live') && <p>Gemini 4 Live · {descriptions['gemini-4-live']}</p>}
         {ids.includes('grok') && <p>Grok · {descriptions.grok}</p>}
+        {ids.includes('reactions') && <p>动态表情 · {descriptions.reactions}</p>}
         {account.meter === 'delivered' && (
           <p>
             按本站接入点可见的用量试算。Ultra

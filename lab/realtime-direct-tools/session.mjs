@@ -2547,6 +2547,12 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     // A disconnected client is not proof its cleanup or final reply delivery finished.
     cloudUltra:Boolean(ultra?.bridge),
     cloudImages:()=>ultra?.supports?.('images')===true,
+    cloudReactions:()=>ultra?.supports?.('reactions')===true,
+    cloudReaction(id,context,slots){
+      const s=sessions.get(id);
+      if(!current(s)||s.ending||!hosted(s.model)||!ultra.supports?.('reactions'))return null;
+      return s.bridge?.reaction?.(context,slots)??null;
+    },
     ...(ultra?.bridge?{refreshCloud:ultra.refresh}:{}),
     ultraRecording:Boolean(ultra?.recorder),
     backgroundTaskCount:()=>Number(Boolean(ultra?.recorder?.busy))+[...new Set([...sessions.values(),...detached])].filter(s=>s.backend.snapshot() || s.replyDelivery?.pending || s.delivery?.pending || s.closePromise || s.cleanupFailed || (s.closed && s.localCleanups.size)).length,

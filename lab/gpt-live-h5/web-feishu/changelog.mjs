@@ -1,4 +1,13 @@
 // Only the hosted connector installs these entries into its customer feed.
+const ROLE_UPDATE = {
+  version:'voice-cloud.20261231.4',date:'2026-12-31',status:'candidate-validation',
+  title:'同一套电话，自选头像与表情',
+  items:[
+    '站点可以设置助手名称、默认语音和头像。安装表情素材后，可在通话中随对话切换表情。',
+    '动态表情由 V Voice Cloud 判断，按用量计入通话详单。使用静态头像不产生表情费用。',
+    '已开放体验的站点可以在「电话体验」里切换配置，预览示例不拨号、不扣积分。',
+  ],
+};
 const API_RATES_UPDATE = {
   version:'voice-cloud.20261231.3',date:'2026-12-31',status:'candidate-validation',
   title:'按模型核对语音费用',
@@ -27,7 +36,7 @@ const VOICE_PORTAL_CANDIDATE_UPDATE = {
   ],
 };
 // The standalone build displays only updates relevant to installed customers.
-export const CLOUD_UPDATES = [API_RATES_UPDATE,FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
+export const CLOUD_UPDATES = [ROLE_UPDATE,API_RATES_UPDATE,FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
   version:'voice-cloud.20261226.1', date:'2026-12-26', title:'语音服务与讲解配图',
   items:[
     '可以在设置里选择本站开通的语音模型。Ultra、豆包、Gemini Live 和 Grok Voice 由语音云提供，GPT Live 使用本站自己的登录。',

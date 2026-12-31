@@ -12,6 +12,7 @@ import {identities} from '../cloud/identity.mjs';
 import {importTrial, openingStatement, noteDirectCall} from '../cloud/trial-import.mjs';
 import {unit} from '../cloud/catalog.mjs';
 import {apiTariff} from '../cloud/api-prices.mjs';
+import {exportRole} from '../scripts/export-voice-role.mjs';
 
 const rates = {asrSeconds: 100, ttsChars: 3, prompt: 2, cached: 1, completion: 4, images: 100};
 const account = tenant => ({
@@ -25,7 +26,7 @@ const account = tenant => ({
 const origin = 'https://voice.example',
   siteKey = 'b'.repeat(64);
 const password = 'local-test-only-pass';
-async function fixture(t, {processor = null, phones} = {}) {
+async function fixture(t, {processor = null, phones, looks} = {}) {
   let time = Date.now();
   const wallet = ledger(':memory:');
   const {token} = wallet.create(account('ours'));
@@ -36,6 +37,7 @@ async function fixture(t, {processor = null, phones} = {}) {
     processor,
     services: ['ultra', 'images'],
     phones,
+    looks,
     clock: () => time,
     site: {tenant: 'ours', phone: origin + '/voice/cloud/', key: siteKey},
     edgeTenant: 'ours',
@@ -92,8 +94,54 @@ async function fixture(t, {processor = null, phones} = {}) {
     await c.api('ticket', {ticket});
     return c;
   }
-  return {client, enter, wallet, app, token, advance: ms => (time += ms)};
+  const image = (path, cookie = '') =>
+    new Promise((resolve, reject) => {
+      request(
+        {port: server.address().port, host: '127.0.0.1', path, headers: {host: 'voice.example', cookie}},
+        res => {
+          res.resume();
+          res.on('end', () => resolve({code: res.statusCode, headers: res.headers}));
+        }
+      )
+        .on('error', reject)
+        .end();
+    });
+  return {client, enter, wallet, app, token, image, advance: ms => (time += ms)};
 }
+
+test('only the trial customer can open the selected examples, never a private directory or the complete gallery', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trial-looks-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const looks = ['live', 'still'].map(id => {
+    const {env} = exportRole(join(dir, id), {name: '示例', gallery: id === 'live'});
+    return {id, label: id, file: env.VOICE_AGENT_ROLE, sha256: env.VOICE_AGENT_ROLE_SHA256};
+  });
+  const {enter, image} = await fixture(t, {looks});
+  const owner = await enter('ours'),
+    outsider = await enter('elsewhere'),
+    staff = await enter();
+  const current = await owner.submit('overview');
+  const [live, still] = current.data.looks;
+  assert.equal(still.samples, null);
+  assert.equal(live.samples.length, 3);
+  assert.equal(live.phone, '/voice/try/live/');
+  assert.ok(!JSON.stringify(current.data).includes(dir));
+  assert.ok(!JSON.stringify(current.data).includes(looks[0].sha256));
+  const path = live.samples[0];
+  for (const client of [outsider, staff]) {
+    const r = await client.submit('overview');
+    assert.equal(r.data.looks, undefined);
+    assert.equal((await image(path, r.cookie)).code, 404);
+  }
+  assert.equal((await image(path)).code, 404);
+  const face = await image(path, current.cookie);
+  assert.equal(face.code, 200);
+  assert.equal(face.headers['content-type'], 'image/webp');
+  assert.match(face.headers['cache-control'], /no-store/);
+  assert.equal((await image(path.replace('listen-0', 'listen-1'), current.cookie)).code, 404);
+  await owner.api('logout');
+  assert.equal((await image(path, current.cookie)).code, 404);
+});
 
 test('a public tariff switched by the operator locks the API rate and exposes only the sale in customer statements', async t => {
   const {enter, wallet} = await fixture(t);

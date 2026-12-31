@@ -8,7 +8,8 @@ import {buildUi} from './build-ui.mjs';
 import {buildBrowser,buildEntryBootstrap} from './build-browser.mjs';
 
 import {agentIndex,browserText,compileText} from './web-agent.mjs';
-import {omit,singlePortraitApp,singlePortraitBoard,singlePortraitServer} from './web-portrait.mjs';
+import {omit,singlePortraitApp,installedPortraitApp,singlePortraitBoard,singlePortraitServer} from './web-portrait.mjs';
+import {AVATAR_CATALOG} from '../lab/gpt-live-h5/avatar-catalog.mjs';
 
 const h5='lab/gpt-live-h5/';
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -77,11 +78,16 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
   const state=(await source(h5+'avatar-state.mjs')).split('export const ACTIVITY_LABELS =');
   if(state.length!==2) throw Error('Review task activity boundary');
   const tasks='export const ACTIVITY_LABELS ='+state[1];
+  const frames=await source(h5+'web-feishu/frames.mjs');
+  const poses=JSON.stringify(AVATAR_CATALOG.map(({id,label,scene,frame})=>({id,label,scene,frame})));
   const textPlugin={name:'standalone-identity',setup(build) {
     build.onLoad({filter:/\/lab\/gpt-live-h5\/.*\.(?:mjs|jsx)$/},async ({path})=>{
       if (/\/(?:assets|vendor)\/|bundle\.mjs$/u.test(path)) return;
       const name=relative(root,path);
-      const contents=name===h5+'avatar-state.mjs'?tasks:await browserText(name,await source(name));
+      const contents=name===h5+'avatar-state.mjs'?tasks+(connector?'\n'+frames:''):
+        connector&&name===h5+'avatar-catalog.mjs'
+          ?`const byId=new Map(${poses}.map(item=>[item.id,item]));export const avatarPicture=id=>byId.get(id)??null;`
+          :await browserText(name,await source(name));
       return {contents,resolveDir:dirname(path),loader:'js'};
     });
   }};
@@ -93,7 +99,7 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
           !jsx.includes("binding=value.kind==='binding'")) throw Error('Review native-only UI boundaries');
       const page=jsx
         .replaceAll('v-operator-home-1024.webp','agent-avatar')
-        .replace('<img id="avatarPrevious" alt="" hidden />','')
+        .replace('<img id="avatarPrevious" alt="" hidden />',connector?'$&':'')
         .replace('className="avatar-name" href=', 'className="avatar-name" title="V" href=')
         .replace("Array.from(context.accountLabel)[0]:'V'","Array.from(context.accountLabel)[0]:'访'")
         .replace(settings,connector?`{(['/console/','/voice/console/'].includes(document.body.dataset.voicePortal)||
@@ -121,7 +127,7 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
       const js=await readFile(path,'utf8');
       const nativeAction=/^    (?:open|create|copy|revoke)Binding: .*IosBinding\(.*$/gmu;
       if (js.match(nativeAction)?.length!==4) throw Error('Review native-only phone actions');
-      const contents=singlePortraitApp(browserOnly(js.replace(nativeAction,'')));
+      const contents=(connector?installedPortraitApp:singlePortraitApp)(browserOnly(js.replace(nativeAction,'')));
       return {contents:await browserText(relative(root,path),contents),resolveDir:dirname(path)};
     });
     build.onLoad({filter:/\/relay-audio\.mjs$/},({path})=>({contents:relay,resolveDir:dirname(path)}));
@@ -135,6 +141,7 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
     .replace("import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';","const ROBOT_PRESENTATION_INSTRUCTIONS='';");
   const overrides=new Map([
     [h5+'web-feishu/agent.mjs',await source(h5+'web-feishu/agent.mjs')],
+    [h5+'web-feishu/role.mjs',await source(h5+'web-feishu/role.mjs')],
     [h5+'web-feishu/agent-avatar.svg',await source(h5+'web-feishu/agent-avatar.svg')],
     [h5+'avatar-state.mjs',tasks],
     [h5+'board-assets.mjs',singlePortraitBoard(await source(h5+'board-assets.mjs'))],
@@ -156,7 +163,7 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
     [h5+'entry-startup.mjs',(await source(h5+'entry-startup.mjs')).replace('./tv-opus.mjs','./phone-codec.mjs')],
     [h5+'relay-audio.mjs',relay.replace('./tv-opus.mjs','./phone-codec.mjs')],
     [h5+'phone-codec.mjs',await source(h5+'tv-opus.mjs')],
-    [h5+'server.mjs',singlePortraitServer(await source(h5+'server.mjs')).replaceAll('tv-opus.mjs','phone-codec.mjs').replaceAll('assets/tv-aec/','assets/phone-aec/')],
+    [h5+'server.mjs',singlePortraitServer(await source(h5+'server.mjs'),connector).replaceAll('tv-opus.mjs','phone-codec.mjs').replaceAll('assets/tv-aec/','assets/phone-aec/')],
   ]);
   if (connector) {
     // No engine or local fallback in the hosted distribution.
@@ -193,7 +200,8 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
       const raw=bytes.toString('utf8');
       const safe=standaloneText(raw);
       const text=/\.m?js$/u.test(name)?compileText(name,safe):safe;
-      if(/v-operator-|v-avatar\.jpg|v-voice-icon|银白长发、齐刘海|avatarReactionRequests|\/api\/avatar-events/u.test(text))throw Error('Review legacy portrait in '+name);
+      if(/v-operator-|v-avatar\.jpg|v-voice-icon|银白长发、齐刘海|\/api\/avatar-events|VOICE_CLOUD_REACTION_KEY/u.test(text)||
+          (!connector&&text.includes('avatarReactionRequests')))throw Error('Review legacy portrait in '+name);
       if(/(?:\b(?:ou|oc|cli)_[a-z0-9]{16,}|tianyi|天懿|testflight\.apple|\/Users\/)/iu.test(text))throw Error('Review personal data in '+name);
       if (name === 'lib/feishu-card-confirmation.mjs' && /iOS App|TestFlight/u.test(text))
         throw Error('Native handoff in Feishu confirmation');

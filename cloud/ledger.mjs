@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {markup,quantities,validateProfile,models} from './catalog.mjs';
-import {apiCost,apiQuantities,apiTariff,apiRates} from './api-prices.mjs';
+import {apiCost,apiQuantities,apiTariff,apiRates,apiKeys} from './api-prices.mjs';
 
 const units=value=>Number.isSafeInteger(value) && value>=0 && value<=1e12;
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -133,21 +133,22 @@ export function ledger(file,{trial=true}={}) {
     return final;
   }
   function open(tenant,rates,kind='ultra',revision=0,route,meter,tariff) {
-    if(!Object.hasOwn(models,kind))throw Error('Unknown model');
+    if(!Object.hasOwn(models,kind)||kind==='reactions')throw Error('Unknown call or search');
     if(tariff!=null&&tariff!==apiTariff)throw Error('不支持的价目表版本');
     const id=randomUUID(),usage=initialUsage(),started=Date.now();
-    const snapshot=tariff?apiRates([kind]):{...rates};
+    const withReactions=kind!=='images'&&apiKeys(['reactions']).every(k=>rates?.[k]!=null);
+    const snapshot=tariff?apiRates(withReactions?[kind,'reactions']:[kind]):{...rates};
     let connected;
     const detail=()=>{
       const now=Date.now();
       if(tariff){
         if(kind!=='images')usage.connectedMs=connected===undefined?0:Math.max(0,now-connected);
-        const qty=apiQuantities(kind,usage),cost=apiCost(qty);
+        const qty={...apiQuantities(kind,usage),...usage.reactionUnits},cost=apiCost(qty);
         if(!Number.isSafeInteger(cost*markup))throw Error('Invalid estimate');
         return {tariff,route,meter,usage,qty,missing:[],unconfirmed:usage.chatRequests-usage.receipts,
           rates:snapshot,revision,cost,markup,trial,started,durationMs:Math.max(0,now-started),connected};
       }
-      const qty=quantities(kind,usage);
+      const qty={...quantities(kind,usage),...usage.reactionUnits};
       const missing=Object.keys(qty).filter(k=>qty[k]>0&&!units(snapshot[k]));
       // Integer ticks avoid rounding an exact microcredit up because of
       // fractional PCM seconds. 96,000 is divisible by both sample byte rates.

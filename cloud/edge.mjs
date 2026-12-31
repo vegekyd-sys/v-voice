@@ -6,7 +6,8 @@ import {WebSocketServer} from 'ws';
 import {limit, nexusModel, readAudio, write} from '../lab/realtime-direct-tools/cloud-wire.mjs';
 import {spokenPart} from '../lab/realtime-direct-tools/typed-speech.mjs';
 import {identify, permitted, siteApi, json} from './http.mjs';
-import {realtime} from './catalog.mjs';
+import {realtime, isCall} from './catalog.mjs';
+import {reactionChannel} from './reactions.mjs';
 import {grokTextMeter} from './api-prices.mjs';
 
 const valid = n => Number.isSafeInteger(n) && n >= 0 && n <= 1e12;
@@ -78,12 +79,12 @@ export function deliveryMeter(model, rate, u) {
   return {input, output, close};
 }
 
-export async function edgeService({tls, ledger, tenant, request, dial}) {
+export async function edgeService({tls, ledger, tenant, request, dial, reactions}) {
   if (!ledger.trial || !ledger.profile(tenant)) throw Error('An isolated trial account is required');
   const services = [];
   let loading,
     last = 0;
-  const providers = {native: {}, upstreamFunded: false};
+  const providers = {native: {}, upstreamFunded: false, reactions};
   async function refresh() {
     if (Date.now() - last < 5000) return;
     if (loading) return loading;
@@ -114,7 +115,8 @@ export async function edgeService({tls, ledger, tenant, request, dial}) {
         services.length,
         ...(ultra ? ['ultra'] : []),
         ...Object.keys(providers.native),
-        ...(providers.search ? ['images'] : [])
+        ...(providers.search ? ['images'] : []),
+        ...(reactions ? ['reactions'] : [])
       );
       last = Date.now();
     })()
@@ -155,7 +157,7 @@ export async function edgeService({tls, ledger, tenant, request, dial}) {
       a?.enabled &&
       providers.upstreamFunded &&
       services.includes(model) &&
-      model !== 'images' &&
+      isCall(model) &&
       permitted(a, providers).includes(model) &&
       ledger.available(tenant) > 0;
     if (!account?.enabled || (!probe && (!ok(account) || active >= account.concurrency))) return socket.destroy();
@@ -164,6 +166,7 @@ export async function edgeService({tls, ledger, tenant, request, dial}) {
       if (!probe) active++;
       let upstream,
         call,
+        channel,
         meter,
         opening,
         ready = false,
@@ -188,6 +191,7 @@ export async function edgeService({tls, ledger, tenant, request, dial}) {
         clearInterval(progress);
         clearTimeout(setup);
         if (!probe) active--;
+        channel?.close();
         if (upstream?.readyState < 2) upstream.close();
         try {
           meter?.close();
@@ -217,9 +221,14 @@ export async function edgeService({tls, ledger, tenant, request, dial}) {
         if (ws.readyState !== 1 || outcome) return;
         try {
           const frame = binary ? data : JSON.parse(data);
+          if (!binary && frame?.op === 'reactionResult') return;
           if (!probe) {
             if (!meter) throw Error();
             if (frame.op === 'onReady') {
+              // The old speech interface never receives the pose channel or
+              // its prompts. Advertise only the capability owned by this edge.
+              delete frame.reactions;
+              if (channel) frame.reactions = 1;
               clearTimeout(setup);
               call.connected();
               ready = true;
@@ -247,6 +256,16 @@ export async function edgeService({tls, ledger, tenant, request, dial}) {
             a.tariff
           );
           meter = deliveryMeter(model, opening.inputSampleRate, call.usage);
+          if (permitted(a, providers).includes('reactions'))
+            channel = reactionChannel({
+              call,
+              provider: reactions,
+              send: frame => write(ws, frame),
+              enabled: () => {
+                const a = allowed(req);
+                return !!a?.enabled && permitted(a, providers).includes('reactions');
+              },
+            });
           if (!write(upstream, opening)) stop('setup-failed');
           opening = null;
         } catch {
@@ -279,6 +298,10 @@ export async function edgeService({tls, ledger, tenant, request, dial}) {
           ) {
             opening = frame;
             return sendOpen();
+          }
+          if (!binary && frame.op === 'reaction') {
+            if (ready) void channel?.receive(frame);
+            return;
           }
           if (!ready || frame.op === 'open' || !write(upstream, frame)) throw Error();
           meter.input(frame, binary);

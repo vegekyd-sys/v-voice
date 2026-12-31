@@ -5,6 +5,7 @@ import {nexusRoute} from './nexus.mjs';
 import {nativeProviders} from './realtime.mjs';
 import {adminServer} from './admin.mjs';
 import {imageSearch,offered} from './http.mjs';
+import {reactionProvider} from './reactions.mjs';
 import {createUltraSpeech} from '../lab/realtime-direct-tools/ultra-voice-provider.mjs';
 import {VolcAsrStream} from '../lab/volc-speaker/volc-asr.mjs';
 
@@ -26,6 +27,7 @@ if (action==='credit'||action==='statement') {
   const providers={
     ultraModel:route.model,chat:route.chat,speak,createAsr:opts=>new VolcAsrStream({...opts,apiKey:env.VOLCENGINE_ASR_API_KEY}),
     native:nativeProviders(env),search:imageSearch(env.VOICE_BOARD_BRAVE_KEY),
+    reactions:reactionProvider(env.VOICE_CLOUD_REACTION_KEY),
   };
   const service=voiceService({tls:{cert:readFileSync(config.cert),key:readFileSync(config.key)},ledger:db,providers});
   service.listen(config.port,config.host??'127.0.0.1',()=>{

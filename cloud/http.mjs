@@ -24,7 +24,7 @@ export function identify(ledger,req){
 
 export function offered(providers){
   return [...(providers.chat&&providers.speak&&providers.createAsr?['ultra']:[]),
-    ...Object.keys(providers.native??{}),...(providers.search?['images']:[])];
+    ...Object.keys(providers.native??{}),...(providers.search?['images']:[]),...(providers.reactions?['reactions']:[])];
 }
 export const permitted=(account,providers)=>account.enabled
   ? account.models.filter(id=>offered(providers).includes(id)&&priced(id,account.rates,account.tariff)) : [];

@@ -73,6 +73,7 @@ async function fixture(t,options={}) {
   }};
   const directVoice={cloudUltra:options.cloud,cloudImages:()=>!!options.photos,ultraRecording:true,models:()=>options.cloud?(options.models??[{id:"ultra",available:true}]):[{id:'seeduplex',available:true},{id:'seedrealtime',available:true,directVision:true}],attach(){},
     reserve:async params=>{calls.push(params);return {voiceSessionId:'test-'+calls.length,provider:'seeduplex',relayTicket:'fixture'};},
+    cloudReaction:options.cloudReaction,cloudReactions:()=>!!options.cloudReaction,
     close:async()=>{},dispose:async()=>{}};
   const bridge=createLiveH5Server({web,basePath:'/voice',publicOrigin:web.origin,directVoice,gateway,defaultModel:'seeduplex',
     callReportsDirectory:join(dir,'reports'),board:{available:true,...options.board},boardPhotos:options.photos,enableGrok:!!options.cloud,boardAudience:'all',publicTools:true});
@@ -96,6 +97,51 @@ async function fixture(t,options={}) {
   }
   return {send,login,bridge,calls,rpc,cookies,origins,setActor:id=>actor=id,group:()=>kind='group',revoke:()=>deny=true};
 }
+
+// verify-cloud runs this against the exact same installed files twice with
+// different, separately generated private configuration. Never use a real DM.
+if(process.env.VOICE_VERIFY_ROLE)test('installed role keeps the OAuth actor, protects the gallery and only submits active cloud reactions',async t=>{
+  const dynamic=process.env.VOICE_VERIFY_ROLE==='dynamic',seen=[];
+  const f=await fixture(t,{cloud:true,models:[{id:'seeduplex',available:true}],cloudReaction:(...args)=>{
+    seen.push(args);return {picture:'listen-3',continuations:['listen-5','evil']};
+  }});
+  const tag=process.env.VOICE_AGENT_ROLE_SHA256.slice(0,24);
+  const file='/assets/poses/'+tag+'/listen-3-512.webp';
+  assert.notEqual((await f.send(file)).status,200);
+  if(dynamic)assert.notEqual((await f.send('/assets/agent-avatar')).status,200);
+  const page=await f.login();
+  assert.equal(page.status,200);
+  assert.ok(page.text.includes('data-voice-agent="'+(dynamic?'动态助手':'静态助手')+'"'));
+  assert.ok(page.text.includes('data-role-id="'+tag+'"'));
+  assert.equal(page.text.includes('data-poses=""'),!dynamic);
+  assert.doesNotMatch(page.text,/VOICE_AGENT_ROLE|VOICE_CLOUD_REACTION_KEY|\/Users\/|private-app-value|server-only/);
+  assert.equal((await f.send('/assets/agent-avatar')).headers['content-type'],dynamic?'image/webp':'image/svg+xml');
+  const response=await f.send(file);
+  assert.equal(response.status,dynamic?200:404);
+  if(dynamic)assert.equal(response.headers['cache-control'],'no-store');
+  assert.equal((await f.send(file.replace(tag,'bad'))).status,404);
+  const pose=(id,revision=1)=>f.send('/api/avatar?phone='+phone,{voiceSessionId:id,revision,turns:[{role:'user',text:'hello'}],
+    tenant:'rogue',slots:['not-a-pose'],url:'remote',apiKey:'rogue'});
+  assert.equal((await pose('stale')).status,409);
+  const call=await f.send('/api/session?phone='+phone,{model:'seeduplex'});
+  assert.equal(call.status,200,call.text);
+  const id=call.json().voiceSessionId;
+  assert.ok(id);
+  assert.equal(f.calls[0].sessionKey,'agent:makaron:feishu:direct:'+owner);
+  assert.equal(f.calls[0].toolIdentity.openId,owner);
+  assert.equal((await pose('other')).status,409);
+  const selected=await pose(id);
+  if(dynamic){
+    assert.equal(selected.status,200,selected.text);
+    assert.equal(selected.json().picture,'listen-3');
+    assert.deepEqual(selected.json().continuations,['listen-5']);
+    assert.equal(seen[0][0],id);
+    assert.equal(seen[0][2].length,51);
+    assert.doesNotMatch(JSON.stringify(seen),/rogue|not-a-pose|remote/);
+    assert.equal((await pose(id)).status,409);
+  }else assert.equal(selected.status,404);
+  assert.equal(seen.length,Number(dynamic));
+});
 
 test('installed OAuth rechecks the conversation for a previous phone report, board and picture',async t=>{
   const {dir}=await directory(t);

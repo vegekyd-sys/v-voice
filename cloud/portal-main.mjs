@@ -9,6 +9,7 @@ import {identities} from './identity.mjs';
 import {importTrial, noteDirectCall} from './trial-import.mjs';
 import {stripeProcessor} from './stripe.mjs';
 import {edgeService} from './edge.mjs';
+import {reactionProvider} from './reactions.mjs';
 import {cloudConnection, siteRequest} from '../lab/realtime-direct-tools/cloud-connector.mjs';
 import {models} from './catalog.mjs';
 
@@ -50,6 +51,7 @@ if (action === 'serve') {
       tenant: edge.tenant,
       dial: cloudConnection(env),
       request: siteRequest(env),
+      reactions: reactionProvider(env.VOICE_CLOUD_REACTION_KEY),
     });
     services = adapter.services;
     await new Promise((resolve, reject) =>
@@ -66,6 +68,7 @@ if (action === 'serve') {
     publicURL,
     site,
     phones: config.phones,
+    looks: config.trialLooks,
     processor,
     defaults,
     offers,

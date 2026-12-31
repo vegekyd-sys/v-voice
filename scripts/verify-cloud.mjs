@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os';
 import {resolve,join} from 'node:path';
 import assert from 'node:assert/strict';
 import {verifyPortal} from './verify-portal.mjs';
+import {exportRole} from './export-voice-role.mjs';
 
 const root=resolve(import.meta.dirname,'..');
 const digest=b=>createHash('sha256').update(b).digest('hex');
@@ -34,11 +35,13 @@ assert.match(connector.version,/^voice-cloud\./);
 assert.ok(!connector.files.some(f=>/^(cloud\/|lab\/realtime-direct-tools\/(ultra-|qwen-|seed3-speech))/.test(f.path)));
 const browser=await readFile(join(site,'lab/gpt-live-h5/app-bundle.mjs'),'utf8');
 assert.ok(browser.includes(connector.version));
-assert.doesNotMatch(browser,/VOICE_CLOUD_TOKEN|X-Subscription-Token|VOICE_BOARD_BRAVE_KEY|VOICE_CLOUD_NEXUS_SOCKET/i);
+assert.doesNotMatch(browser,/VOICE_CLOUD_TOKEN|X-Subscription-Token|VOICE_BOARD_BRAVE_KEY|VOICE_CLOUD_NEXUS_SOCKET|VOICE_CLOUD_REACTION_KEY|api\.deepseek\.com|v-operator-/i);
+assert.ok(browser.includes('avatarReactionRequests')&&browser.includes('assets/')&&browser.includes('dataset.poses'));
+assert.ok(!connector.files.some(f=>/v-operator-|\/poses\/|avatar-decision\.mjs|role\.json|avatar-(?:catalog|telemetry)/.test(f.path)));
 for(const name of ['main.mjs','nexus-broker.mjs','portal-main.mjs','portal/portal.js'])execFileSync(process.execPath,['--check',join(engine,name)]);
 assert.ok(browser.includes('用量与充值'));
 const js=await readFile(join(engine,'portal/portal.js'),'utf8');
-assert.doesNotMatch(js,/VOICE_STRIPE_KEY|VOICE_STRIPE_WEBHOOK|VOICE_CLOUD_TOKEN|VOICE_PORTAL_SITE_KEY|sk_live_|whsec_/);
+assert.doesNotMatch(js,/VOICE_STRIPE_KEY|VOICE_STRIPE_WEBHOOK|VOICE_CLOUD_TOKEN|VOICE_CLOUD_REACTION_KEY|VOICE_PORTAL_SITE_KEY|sk_live_|whsec_/);
 assert.ok(service.files.some(f=>f.path==='portal/wave.webp'));
 const temp=await mkdtemp(join(tmpdir(),'voice-web-'));
 try{
@@ -54,5 +57,11 @@ try{
   // session, authorization, TLS and board paths without any provider calls.
   execFileSync(process.execPath,['--test','--test-name-pattern=TLS|OAuth|hosted Ultra|installed region|unambiguous locator|verified phone|in a group|no account can be inferred|private hosted phones',...tests],
     {cwd:copy,env:{PATH:process.env.PATH,HOME:temp,TMPDIR:temp,VOICE_AGENT_NAME:'示例助手'},stdio:'inherit'});
+  for(const role of ['static','dynamic']){
+    const gallery=role==='dynamic';
+    const {env}=exportRole(join(temp,role),{name:gallery?'动态助手':'静态助手',gallery});
+    execFileSync(process.execPath,['--test','--test-name-pattern=installed role','tests/customer-web.test.mjs'],
+      {cwd:copy,env:{PATH:process.env.PATH,HOME:temp,TMPDIR:temp,VOICE_VERIFY_ROLE:role,...env},stdio:'inherit'});
+  }
 } finally {await rm(temp,{recursive:true,force:true});}
 console.log(JSON.stringify({verified:true,version:service.version,commit:service.commit}));

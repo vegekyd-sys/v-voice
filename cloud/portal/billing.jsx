@@ -119,6 +119,14 @@ export function Breakdown({row, data}) {
           )}
           {data.trial && !d.tariff && <p className="muted">按这笔服务开始时的历史费率计算，保留原金额。</p>}
           <h3>用量明细</h3>
+          {(d.reactionReceipts ?? d.usage?.reactionReceipts) > 0 && (
+            <p>动态表情判断 {number(d.reactionReceipts ?? d.usage?.reactionReceipts)} 次，费用已计入本次通话。</p>
+          )}
+          {(d.reactionUnpriced ?? d.usage?.reactionUnpriced) > 0 && (
+            <p className="muted">
+              另有 {number(d.reactionUnpriced ?? d.usage?.reactionUnpriced)} 次表情判断缺少完整用量回执，未扣积分。
+            </p>
+          )}
           <div className="metrics">
             {row.kind === 'ultra' ? (
               <>
@@ -507,7 +515,7 @@ export function Statement({data, account, version}) {
           <select aria-label="按服务筛选" value={filter.kind} onChange={e => clear({kind: e.target.value})}>
             <option value="">全部服务</option>
             {[
-              ...Object.keys(data.models),
+              ...Object.keys(data.models).filter(id => id !== 'reactions'),
               ...(data.trial ? ['direct'] : []),
               'credit',
               'adjustment',

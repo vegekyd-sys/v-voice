@@ -76,7 +76,7 @@ export function Settings({data, account, close, done}) {
     e.preventDefault();
     const form = Object.fromEntries(new FormData(e.currentTarget));
     task.run(async () => {
-      if (!ids.some(id => id !== 'images')) throw Error('至少启用一个语音模型');
+      if (!ids.some(id => !['images', 'reactions'].includes(id))) throw Error('至少启用一个语音模型');
       const next = initial.tariff ? {} : {...initial.rates};
       if (!tariff) for (const k of keys) next[k] = fromCredits(rates[k]);
       if (Object.values(next).some(v => v > 1e9)) throw Error('单位成本不能超过 1,000 积分');

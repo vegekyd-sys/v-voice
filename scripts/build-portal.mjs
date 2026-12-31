@@ -6,6 +6,7 @@ import {pathToFileURL} from 'node:url';
 const source = resolve(import.meta.dirname, '../cloud/portal');
 export async function buildPortal(target) {
   await mkdir(target, {recursive: true});
+  await copyFile(resolve(source,'../../lab/gpt-live-h5/web-feishu/agent-avatar.svg'),resolve(target,'agent-avatar.svg'));
   for (const name of ['index.html', 'wave.webp', 'brand.png', 'portal.css'])
     await copyFile(resolve(source, name), resolve(target, name));
   await build({

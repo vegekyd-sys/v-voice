@@ -2,21 +2,26 @@
 // verified local copy. No client-supplied filename or account lookup.
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {readRole} from './role.mjs';
 
-export const agentName = process.env.VOICE_AGENT_NAME?.trim() || '助手';
+export const agentRole=readRole();
+export const agentName = agentRole?.name || process.env.VOICE_AGENT_NAME?.trim() || '助手';
 export const agentHtml = agentName.replace(/[&<>"']/gu, c => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
 })[c]);
 
-export function renderAgentPage(html) {
+export function renderAgentPage(html, enabled=true) {
   const title = '和'+(/^\p{Script=Han}/u.test(agentName)?'':' ')+agentHtml+(/\p{Script=Han}$/u.test(agentName)?'':' ')+'通话';
-  return html.replace(/__VOICE_(?:TITLE|AGENT)__/gu, key=>key==='__VOICE_TITLE__'?title:agentHtml);
+  const attrs=agentRole?` data-role-id="${agentRole.tag}" data-poses="${enabled?agentRole.slots.join(','):''}"`:'';
+  return html.replace('<html ', '<html '+attrs.trimStart()+(attrs?' ':'')).replace(/__VOICE_(?:TITLE|AGENT)__/gu, key=>key==='__VOICE_TITLE__'?title:agentHtml);
 }
 
 export function readAgentAvatar(env = process.env) {
+  const role=env===process.env?agentRole:readRole(env);
+  if(role?.portrait)return role.portrait;
   const fallback = new URL('./agent-avatar.svg', import.meta.url);
   let bytes, type;
-  if (env.VOICE_AGENT_AVATAR && /^[a-f0-9]{64}$/u.test(env.VOICE_AGENT_AVATAR_SHA256 ?? '')) {
+  if (!role && env.VOICE_AGENT_AVATAR && /^[a-f0-9]{64}$/u.test(env.VOICE_AGENT_AVATAR_SHA256 ?? '')) {
     const picture = readFileSync(env.VOICE_AGENT_AVATAR);
     if (picture.length > 8 * 1024 * 1024 ||
         createHash('sha256').update(picture).digest('hex') !== env.VOICE_AGENT_AVATAR_SHA256)

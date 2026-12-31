@@ -20,7 +20,7 @@ export function noteDirectCall(ledger, tenant, input, audit) {
     !/^[a-f0-9]{64}$/.test(receipt) ||
     typeof model !== 'string' ||
     !Object.hasOwn(models, model) ||
-    model === 'images' ||
+    ['images','reactions'].includes(model) ||
     !Number.isSafeInteger(startedAt) ||
     startedAt <= 0 ||
     !Number.isSafeInteger(endedAt) ||

@@ -19,6 +19,7 @@ export const sources = Object.freeze({
   gemini: 'https://ai.google.dev/gemini-api/docs/pricing#gemini-4-live',
   grok: 'https://docs.grok.com/developers/models/speech-to-speech',
   brave: 'https://api-dashboard.search.brave.com/documentation/pricing',
+  reactions: 'https://api-docs.deepseek.com/zh-cn/quick_start/pricing/',
 });
 export const apiItems = Object.freeze({
   asrSeconds: item('Ultra · 豆包流式识别 2.0', 'CNY', 10000, 3600, '小时', 'volc'),
@@ -36,6 +37,12 @@ export const apiItems = Object.freeze({
   grokSession: item('Grok Voice 3.0 · 通话', 'USD', 800, 60, '分钟', 'grok'),
   grokText: item('Grok Voice 3.0 · 文本事件', 'USD', 40, 1, '条', 'grok'),
   images: item('Brave · 图片检索', 'USD', 50000, 1000, '千次', 'brave'),
+  reactionInput: item('表情 · 普通输入 · 空闲', 'CNY', 10000, 1000000, '百万 token', 'reactions'),
+  reactionCached: item('表情 · 缓存输入 · 空闲', 'CNY', 200, 1000000, '百万 token', 'reactions'),
+  reactionOutput: item('表情 · 输出 · 空闲', 'CNY', 40000, 1000000, '百万 token', 'reactions'),
+  reactionPeakInput: item('表情 · 普通输入 · 高峰', 'CNY', 20000, 1000000, '百万 token', 'reactions'),
+  reactionPeakCached: item('表情 · 缓存输入 · 高峰', 'CNY', 400, 1000000, '百万 token', 'reactions'),
+  reactionPeakOutput: item('表情 · 输出 · 高峰', 'CNY', 80000, 1000000, '百万 token', 'reactions'),
 });
 const groups = {
   ultra: ['asrSeconds', 'ttsChars', 'prompt', 'cached', 'completion'],
@@ -44,6 +51,7 @@ const groups = {
   'gemini-4-live': ['gemini-4-liveIn', 'gemini-4-liveOut', 'geminiVideo'],
   grok: ['grokSession', 'grokText'],
   images: ['images'],
+  reactions: Object.keys(apiItems).filter(key => apiItems[key].source === 'reactions'),
 };
 export const apiKeys = ids => [
   ...new Set(

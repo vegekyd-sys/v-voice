@@ -18,10 +18,11 @@ import {
 import {Rates, Statement} from './billing.jsx';
 import {Orders, Recharge} from './orders.jsx';
 import {Management, Reviews} from './management.jsx';
+import {Phones} from './phones.jsx';
 
 const nav = staff
   ? {tenants: '全部租户', orders: '充值订单', reviews: '异常账单'}
-  : {usage: '用量与账单', orders: '充值记录', services: '服务与接入'};
+  : {usage: '用量与账单', orders: '充值记录', services: '服务与接入', phones: '电话体验'};
 const current = () => (Object.hasOwn(nav, location.hash.slice(1)) ? location.hash.slice(1) : Object.keys(nav)[0]);
 function PasswordDialog({close, refresh, notify}) {
   const task = useTask();
@@ -78,12 +79,14 @@ function Header({active, data, who, refresh, notify}) {
           {staff && <strong>管理后台</strong>}
         </div>
         <nav aria-label="主导航">
-          {Object.entries(nav).map(([page, text]) => (
-            <a key={page} href={'#' + page} aria-current={active === page ? 'page' : undefined}>
-              {text}
-              {staff && !!data.counts[page] && <sup>{data.counts[page]}</sup>}
-            </a>
-          ))}
+          {Object.entries(nav)
+            .filter(([page]) => page !== 'phones' || data.looks?.length)
+            .map(([page, text]) => (
+              <a key={page} href={'#' + page} aria-current={active === page ? 'page' : undefined}>
+                {text}
+                {staff && !!data.counts[page] && <sup>{data.counts[page]}</sup>}
+              </a>
+            ))}
         </nav>
         <details ref={ref} className="profile">
           <summary aria-label="账号菜单">
@@ -313,9 +316,10 @@ export function Workspace({who, refresh, payment}) {
       </div>
     );
   const props = {data, version, sync, notify};
+  const currentPage = page === 'phones' && !data.looks?.length ? 'usage' : page;
   return (
     <div className={staff ? 'console staff' : 'console'}>
-      <Header active={page} data={data} who={who} refresh={refresh} notify={notify} />
+      <Header active={currentPage} data={data} who={who} refresh={refresh} notify={notify} />
       {error && (
         <div className="errorBar" role="alert">
           {error}
@@ -339,8 +343,10 @@ export function Workspace({who, refresh, payment}) {
             {page === 'orders' ? <Orders {...props} /> : <Reviews {...props} />}
           </main>
         )
+      ) : currentPage === 'phones' ? (
+        <Phones data={data} notify={notify} wave={<Wave />} />
       ) : (
-        <Customer {...props} page={page} payment={payment} />
+        <Customer {...props} page={currentPage} payment={payment} />
       )}
       {message && (
         <div className="toast" role="status">

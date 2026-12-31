@@ -8,6 +8,8 @@ import {createPlaybackText} from '../lab/realtime-direct-tools/playback-echo.mjs
 import {commands,events,limit,audioFrame,write} from '../lab/realtime-direct-tools/cloud-wire.mjs';
 import {metered} from './ledger.mjs';
 import {grokTextMeter} from './api-prices.mjs';
+import {isCall} from './catalog.mjs';
+import {reactionChannel} from './reactions.mjs';
 
 export function voiceService({tls,accounts,providers,ledger}) {
   for(const [sha256,account] of accounts??[])ledger.bootstrap({...account,sha256});
@@ -18,7 +20,7 @@ export function voiceService({tls,accounts,providers,ledger}) {
     const account=identify(ledger,req);
     const probe=req.url==='/v1/probe';
     const model=req.url==='/v1/ultra'?'ultra':/^\/v1\/call\/([a-z0-9-]+)$/.exec(req.url)?.[1];
-    if(!account?.enabled||(!probe&&(!model||model==='images'||!permitted(account,providers).includes(model))))return socket.destroy();
+    if(!account?.enabled||(!probe&&(!isCall(model)||!permitted(account,providers).includes(model))))return socket.destroy();
     const {tenant,concurrency}=account;
     if(!probe&&((active.get(tenant)??0)>=concurrency||ledger.available(tenant)<=0))return socket.destroy();
     sockets.handleUpgrade(req,socket,head,ws=>{
@@ -38,7 +40,7 @@ export function voiceService({tls,accounts,providers,ledger}) {
       // before the rest of a cold TCP window arrives.
       socket.setMaxSendFragment(2048);
       active.set(tenant,(active.get(tenant)??0)+1);
-      let bridge,call,mark,textItems,alive=true,started=false,inputRate,outcome;
+      let bridge,call,mark,textItems,reactions,alive=true,started=false,inputRate,outcome;
       let pendingAction=false,opening=false;
       const stop=(status,code=1011)=>{
         if(!outcome)outcome=status;
@@ -62,13 +64,15 @@ export function voiceService({tls,accounts,providers,ledger}) {
         clearInterval(progress);
         clearTimeout(setup);
         clearInterval(heartbeat);
+        reactions?.close();
         state.backlog?.resolve();
         try{bridge?.close();}catch{outcome??='provider-error';}
         active.set(tenant,active.get(tenant)-1);
         try {call?.settle(outcome??(!started?'setup-failed':code===1006?'interrupted':'complete'));} catch {console.error('Voice trial settlement failed',call?.id);}
       });
       const state={};
-      const send=(op,args)=>write(ws,{op,args,active:bridge?.replyOpen?.(),responseId:bridge?.audioResponseId});
+      const send=(op,args)=>write(ws,{op,args,active:bridge?.replyOpen?.(),responseId:bridge?.audioResponseId,
+        ...(op==='onReady'&&reactions?{reactions:1}:{})});
       async function start(m) {
         // Warmup may straddle a key rotation, repricing or concurrency change.
         const current=identify(ledger,req);
@@ -128,6 +132,10 @@ export function voiceService({tls,accounts,providers,ledger}) {
           };
         }
         call=ledger.open(tenant,current.rates,model,current.revision,model==='ultra'?providers.ultraModel:model,undefined,current.tariff);
+        if(permitted(current,providers).includes('reactions'))reactions=reactionChannel({
+          call,provider:providers.reactions,send:frame=>write(ws,frame),
+          enabled:()=>{const a=identify(ledger,req);return !!a?.enabled&&a.tenant===tenant&&permitted(a,providers).includes('reactions');}
+        });
         if(model==='grok')textItems=grokTextMeter(call.usage);
         bridge=model!=='ultra'?providers.native[model](request,m,call.usage)
           :new UltraVoiceBridge(request,{...metered(providers,call.usage),speaker:m.speaker,
@@ -147,6 +155,7 @@ export function voiceService({tls,accounts,providers,ledger}) {
           const m=JSON.parse(data);
           if (!opening && m.op==='open') {opening=true;void start(m).catch(()=>stop('setup-failed'));return;}
           if (!started) throw Error();
+          if(m.op==='reaction'){void reactions?.receive(m);return;}
           if (m.op==='benchmark.speechEnd') {mark=performance.now();return;}
           if(m.op==='picture'){
             if(!['seedrealtime','gemini-4-live'].includes(model)||typeof m.jpeg!=='string')throw Error();

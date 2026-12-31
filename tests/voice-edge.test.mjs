@@ -9,6 +9,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {voiceService} from '../cloud/service.mjs';
 import {edgeService, deliveryMeter} from '../cloud/edge.mjs';
 import {ledger} from '../cloud/ledger.mjs';
+import {rateKeys} from '../cloud/catalog.mjs';
 import {nexusModel, readAudio} from '../lab/realtime-direct-tools/cloud-wire.mjs';
 import {
   cloudConnection,
@@ -76,7 +77,11 @@ test(
     const upstream = ledger(':memory:'),
       db = ledger(':memory:');
     const original = upstream.create(profile('original')),
-      site = db.create(profile('site')),
+      site = db.create({
+        ...profile('site'),
+        models: [...profile('site').models, 'reactions'],
+        rates: {...rates, ...Object.fromEntries(rateKeys('reactions').map(k => [k, 3]))},
+      }),
       other = db.create(profile('other'));
     upstream.credit('original', 'original', 1e6);
     const servers = [];
@@ -151,8 +156,17 @@ test(
     };
     const upper = await start(voiceService({ledger: upstream, tls, providers}), original.token);
     const relay = {tls, tenant: 'site', ledger: db, request: siteRequest(upper), dial: cloudConnection(upper)};
-    const {server, services} = await edgeService(relay);
-    assert.deepEqual(services, ['ultra', 'grok', 'images']);
+    const reactions = [];
+    const release = Promise.withResolvers();
+    const {server, services} = await edgeService({
+      ...relay,
+      reactions: async ({context}) => {
+        reactions.push(context);
+        await release.promise;
+        return {picture: 'listen-3', units: {reactionInput: 20, reactionCached: 4, reactionOutput: 7}};
+      },
+    });
+    assert.deepEqual(services, ['ultra', 'grok', 'images', 'reactions']);
     const env = await start(server, site.token);
     const dial = cloudConnection(env),
       api = siteRequest(env);
@@ -195,9 +209,16 @@ test(
     );
     t.after(() => bridge.close());
     await bridge.connect();
+    assert.equal(hosted.supports('reactions'), true);
+    const slots = ['listen-3', 'listen-5'];
+    const visual = bridge.reaction({turns: [{role: 'user', text: 'private'}], sessionKey: 'bogus'}, slots);
     await assert.rejects(once(dial(), 'open'));
     bridge.sendAudio(Buffer.alloc(4800, 5));
     assert.deepEqual(await got.promise, Buffer.alloc(4800, 5));
+    assert.equal(reactions.length, 1);
+    assert.equal(reactions[0].sessionKey, undefined);
+    release.resolve();
+    assert.equal((await visual)?.picture, 'listen-3');
     assert.deepEqual(
       chunks.map(p => p.length),
       [1920, 1920, 960]
@@ -206,7 +227,9 @@ test(
     await once(bridge.ws, 'close');
     for (let i = 0; i < 50 && (db.pending('site').length || upstream.pending('original').length); i++)
       await wait(10);
-    assert.equal(db.balance('site'), 1e6 - 24 - 60);
+    assert.equal(db.balance('site'), 1e6 - 24 - 60 - 2 * 3 * 31);
+    assert.equal(db.statement('site').entries[0].detail.usage.reactionReceipts, 1);
+    assert.equal(upstream.statement('original').entries[0].detail.usage.reactionReceipts, undefined);
     assert.equal(db.held('site'), 0);
     const sound = [],
       receipts = [];
@@ -223,6 +246,7 @@ test(
     );
     t.after(() => second.close());
     await second.connect();
+    assert.equal((await second.reaction({turns: [{role: 'user', text: 'private'}]}, slots))?.picture, 'listen-3');
     second.sendAudio(Buffer.alloc(3200));
     second.sendUserMessage('text');
     for (let i = 0; i < 100 && (!sound.length || !receipts.length); i++) await wait(15);
@@ -236,6 +260,8 @@ test(
     assert.equal(row.detail.qty.asrSeconds, 0.1);
     assert.equal(row.detail.qty.prompt, 16);
     assert.equal(row.detail.qty.cached, 4);
+    assert.equal(row.detail.qty.reactionInput, 20);
+    assert.equal(row.detail.usage.reactionReceipts, 1);
     assert.ok(row.detail.qty.ttsChars > 0);
     assert.ok(row.delta < 0);
     assert.equal(row.detail.route, nexusModel);

@@ -5,6 +5,7 @@ import {apiTariff, usdCredits} from './api-prices.mjs';
 import {json} from './http.mjs';
 import {identities} from './identity.mjs';
 import {orders} from './orders.mjs';
+import {trialLooks} from './trial-looks.mjs';
 
 const cookie = (req, name) =>
   String(req.headers.cookie ?? '')
@@ -41,6 +42,8 @@ const clientEntry = ({seq, id, kind, delta, created, detail: d, review, reserved
     tariff: d.tariff,
     connected: d.connected,
     connectedMs: d.usage?.connectedMs,
+    reactionReceipts: d.usage?.reactionReceipts,
+    reactionUnpriced: d.usage?.reactionUnpriced,
     started: d.started,
     durationMs: d.durationMs,
     estimate: Number.isSafeInteger(d.cost) ? d.cost * (d.markup ?? markup) : undefined,
@@ -108,6 +111,7 @@ export function portal({
   defaults = {},
   site,
   phones = {},
+  looks,
   processor = null,
   offers,
   assets,
@@ -117,6 +121,7 @@ export function portal({
   const base = validateSite(publicURL);
   const ssl = base.protocol === 'https:';
   const prefix = base.pathname;
+  const previews = trialLooks(looks, {trial: ledger.trial, site, edgeTenant, prefix});
   if (
     site &&
     (!ledger.profile(site.tenant) ||
@@ -155,6 +160,7 @@ export function portal({
       ['portal.css', 'text/css; charset=utf-8'],
       ['wave.webp', 'image/webp'],
       ['brand.png', 'image/png'],
+      ...(previews ? [['agent-avatar.svg', 'image/svg+xml']] : []),
     ])
       files.set(file, [load(file), mime]);
   }
@@ -252,6 +258,7 @@ export function portal({
           ...config,
           account: account(ledger.profile(tenant)),
           ...(phoneLinks.has(tenant) ? {phone: phoneLinks.get(tenant)} : {}),
+          ...(previews && tenant === edgeTenant ? {looks: previews.list} : {}),
         };
       case 'statement':
         return customerStatement(ledger, tenant, body);
@@ -281,6 +288,17 @@ export function portal({
     try {
       if (req.headers.host !== base.host || !req.url.startsWith(prefix)) return json(res, 404, {});
       const path = req.url.slice(prefix.length).split('?')[0];
+      if (path.startsWith('preview/') && req.method === 'GET') {
+        const session = auth.session(cookie(req, (ssl ? '__Secure-' : '') + 'vv_customer'), false);
+        const asset = previews?.images.get(path);
+        if (!asset || !session || session.tenant !== edgeTenant) return json(res, 404, {});
+        res.writeHead(200, {
+          'content-type': asset.type,
+          'content-length': asset.bytes.length,
+          'cross-origin-resource-policy': 'same-origin',
+        });
+        return res.end(asset.bytes);
+      }
       if (['GET', 'HEAD'].includes(req.method) && files.has(path)) {
         const [data, type] = files.get(path);
         res.writeHead(200, {'content-type': type});

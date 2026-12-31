@@ -1,4 +1,4 @@
-import {apiTariff,apiRates} from './api-prices.mjs';
+import {apiTariff,apiRates,apiItems,apiKeys} from './api-prices.mjs';
 // Custom rates use integer microcredits. Public prices keep the original
 // currency and block size until the final rounding step.
 export const unit=1_000_000;
@@ -10,14 +10,17 @@ export const models={
   'gemini-4-live':'Gemini 4 Live',
   grok:'Grok Voice 3.0',
   images:'讲解图片搜索',
+  reactions:'动态表情判断',
 };
-export const realtime=Object.keys(models).filter(id=>!['ultra','images'].includes(id));
+export const isCall=id=>Object.hasOwn(models,id)&&!['images','reactions'].includes(id);
+export const realtime=Object.keys(models).filter(id=>id!=='ultra'&&isCall(id));
 export const prices={
   asrSeconds:'Ultra 识别 / 秒',ttsChars:'合成 / 字',
   prompt:'Ultra 输入 / token',cached:'Ultra 缓存 / token',completion:'Ultra 输出 / token',
   ...Object.fromEntries(realtime.flatMap(id=>[
     [id+'In',models[id]+' 输入 / 秒'],[id+'Out',models[id]+' 输出 / 秒']])),
   images:'图片检索 / 次',
+  ...Object.fromEntries(apiKeys(['reactions']).map(k=>[k,apiItems[k].label+' / token'])),
   seedVoice:'SeedRealtime 语音 / 秒',seedVideo:'SeedRealtime 视频含语音 / 秒',
   duplexInput:'SeedDuplex 输入音频 / token',duplexOutput:'SeedDuplex 输出音频 / token',
   geminiVideo:'Gemini 4 Live 视频 / 秒',grokSession:'Grok 通话 / 秒',grokText:'Grok 文本事件 / 条',
@@ -25,6 +28,7 @@ export const prices={
 export function rateKeys(id){
   if(id==='ultra')return ['asrSeconds','ttsChars','prompt','cached','completion'];
   if(id==='images')return ['images'];
+  if(id==='reactions')return apiKeys([id]);
   if(!realtime.includes(id)) throw Error('未知模型');
   return [id+'In',id+'Out',...(['seeduplex','seedrealtime'].includes(id)?['ttsChars']:[])];
 }
@@ -44,7 +48,7 @@ export function validateProfile(input){
   if(typeof name!=='string'||!name.trim()||name.length>60||/[\x00-\x1f]/.test(name))throw Error('请输入租户名称');
   if(typeof enabled!=='boolean'||!Number.isInteger(concurrency)||concurrency<1||concurrency>100)throw Error('请检查租户状态和并发数');
   if(!Array.isArray(ids)||!ids.length||!ids.every(id=>typeof id==='string'&&Object.hasOwn(models,id))||
-     !ids.some(id=>id!=='images'))throw Error('至少选择一个语音模型');
+     !ids.some(isCall))throw Error('至少选择一个语音模型');
   if(input.tariff!=null){
     if(input.tariff!==apiTariff)throw Error('不支持的价目表版本');
     return {tenant,name:name.trim(),enabled,models:[...new Set(ids)],tariff:apiTariff,rates:apiRates(ids),concurrency};
