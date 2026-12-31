@@ -91,8 +91,10 @@ async function fixture(t, {processor = null, phones, looks} = {}) {
   async function enter(tenant) {
     const c = client(!tenant);
     const ticket = app.auth.grant('ticket', '@local', tenant ?? null).value;
-    await c.api('ticket', {ticket});
-    return c;
+    const login = await c.submit('ticket', {ticket});
+    assert.equal(login.code, 200);
+    const cookiePath = login.headers['set-cookie'][0].match(/Path=([^;]+)/)[1];
+    return {...c, cookiePath};
   }
   const image = (path, cookie = '') =>
     new Promise((resolve, reject) => {
@@ -122,6 +124,10 @@ test('only the trial customer can open the selected examples, never a private di
     staff = await enter();
   const current = await owner.submit('overview');
   const [live, still] = current.data.looks;
+  // The HTTP fixture sets headers directly. Verify real browser cookie scope too.
+  const scope = owner.cookiePath;
+  assert.equal(scope, '/console/api/');
+  for (const url of [live.home, ...live.samples]) assert.ok(url.startsWith(scope + 'preview/'));
   assert.equal(still.samples, null);
   assert.equal(live.samples.length, 3);
   assert.equal(live.phone, '/voice/try/live/');

@@ -13,6 +13,7 @@ export function Phones({data, notify, wave}) {
   const [chosen, select] = useState(data.looks[0].id);
   const [example, show] = useState(0);
   const [copyFailed, fallback] = useState(false);
+  const [missing, setMissing] = useState(null);
   const active = data.looks.find(role => role.id === chosen) ?? data.looks[0];
   const image = active.samples?.[example] ?? active.home;
   const name = active.samples ? examples[example][2] : '静态头像';
@@ -51,7 +52,11 @@ export function Phones({data, notify, wave}) {
         </div>
         <figure className="trialPortrait">
           {wave}
-          <img key={image} src={image} alt={active.name + ' · ' + name} />
+          {missing === image ? (
+            <button onClick={() => setMissing(null)}>重新加载头像</button>
+          ) : (
+            <img key={image} src={image} alt={active.name + ' · ' + name} onError={() => setMissing(image)} />
+          )}
           <figcaption aria-live="polite">
             <strong>{active.name}</strong>
             {name}
@@ -61,7 +66,7 @@ export function Phones({data, notify, wave}) {
           <p className="trialQuote" aria-live="polite">
             “{examples[example][1]}”
           </p>
-          <div className="trialExamples" role="group" aria-label="试听前预览">
+          <div className="trialExamples" role="group" aria-label="选择示例对话">
             {examples.map(([label], index) => (
               <button key={label} aria-pressed={index === example} onClick={() => show(index)}>
                 {label}
@@ -78,7 +83,7 @@ export function Phones({data, notify, wave}) {
           <div className="trialActions">
             <a className="button primary" href={active.phone} target="_blank" rel="noreferrer">
               <Icon name="phone" />
-              打开{active.label}电话
+              打开网页电话
             </a>
             <button onClick={copy}>
               <Icon name="copy" />
@@ -86,7 +91,9 @@ export function Phones({data, notify, wave}) {
             </button>
           </div>
           {copyFailed && <input aria-label="飞书电话链接" readOnly value={url} onFocus={e => e.target.select()} />}
-          <p className="trialNote">两个入口都使用本站飞书身份和同一份积分。打开后需手动拨号。</p>
+          <p className="trialNote">
+            入口共用本站飞书身份和试用积分。打开后需手动拨号。此浏览器会记住选择 30 分钟。
+          </p>
         </section>
       </div>
     </main>

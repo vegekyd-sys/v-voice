@@ -288,7 +288,7 @@ export function portal({
     try {
       if (req.headers.host !== base.host || !req.url.startsWith(prefix)) return json(res, 404, {});
       const path = req.url.slice(prefix.length).split('?')[0];
-      if (path.startsWith('preview/') && req.method === 'GET') {
+      if (path.startsWith('api/preview/') && req.method === 'GET') {
         const session = auth.session(cookie(req, (ssl ? '__Secure-' : '') + 'vv_customer'), false);
         const asset = previews?.images.get(path);
         if (!asset || !session || session.tenant !== edgeTenant) return json(res, 404, {});

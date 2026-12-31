@@ -31,7 +31,8 @@ export function trialLooks(roles, {site, edgeTenant, trial, prefix}) {
     if (!role) throw Error('Missing trial profile');
     const image = (key, asset) => {
       if (!asset) return prefix + 'agent-avatar.svg';
-      const path = 'preview/' + role.tag + '/' + key;
+      // Customer cookies are deliberately scoped to /api/, never the portal root.
+      const path = 'api/preview/' + role.tag + '/' + key;
       images.set(path, asset);
       return prefix + path;
     };
