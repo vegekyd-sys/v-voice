@@ -108,7 +108,7 @@ test('private likeness needs a real owner cookie, the selected build and an exac
   const manifest=JSON.stringify(files);
   await writeFile(join(dir,'assets.json'),manifest);
   const portrait=await loadPortrait(dir,sum(manifest));
-  const {get,cookie}=await owner(t,'glimmer-attune-1231',portrait);
+  const {get,cookie}=await owner(t,'glimmer-cadence-1231',portrait);
   assert.equal((await get(prefix+'portrait.bin')).status,401);
   assert.equal((await get(prefix+'scene.mjs?callerId=tianyi')).status,401);
   const r=await get(prefix+'portrait.bin?v=1',cookie);
@@ -118,6 +118,9 @@ test('private likeness needs a real owner cookie, the selected build and an exac
   assert.equal(gunzipSync(r.body).toString(),'portrait.bin');
   assert.equal(JSON.parse((await get('/voice/api/status',cookie)).body).glimmer,true);
   for (const path of ['assets.json','raw.dna','child/scene.mjs','other.webp',''])assert.equal((await get(prefix+path,cookie)).status,404);
+  const prior=await owner(t,'glimmer-attune-1231',portrait);
+  assert.equal((await prior.get(prefix+'portrait.bin',prior.cookie)).status,404);
+  assert.equal(JSON.parse((await prior.get('/voice/api/status',prior.cookie)).body).glimmer,undefined);
   const other=await owner(t,'different-build',portrait);
   assert.equal((await other.get(prefix+'portrait.bin',other.cookie)).status,404);
   assert.equal(JSON.parse((await other.get('/voice/api/status',other.cookie)).body).glimmer,undefined);
