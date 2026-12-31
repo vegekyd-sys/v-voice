@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-duplex-20261230",
-  "version": "voice-ultra-duplex.20261230.3",
-  "entryCommit": "033f64b3634e664d5b3a253e07bbb2ec547b18c1",
-  "deviceEntryCommit": "033f64b3634e664d5b3a253e07bbb2ec547b18c1",
-  "filesSha256": "c7aca71b2db13e3449e75120769e28f40ad219faff5ce0d3efff89234cb3a348",
-  "registration": "voice-ultra-duplex-20261230/release.json",
-  "previousEntryCommit": "888957ee0397277648692b38cb6a9d8f4599406e",
+  "release": "voice-minutes-chat-20261231",
+  "version": "voice-minutes-chat.20261231.1",
+  "entryCommit": "10381d5272b052633889149e2fd9d83ab15073a6",
+  "deviceEntryCommit": "10381d5272b052633889149e2fd9d83ab15073a6",
+  "filesSha256": "8e9d1b46316d8277d4afe9242d11b3fec946b677db74afec34a7953041da044b",
+  "registration": "voice-minutes-chat-20261231/release.json",
+  "previousEntryCommit": "033f64b3634e664d5b3a253e07bbb2ec547b18c1",
   "gatewayRestartRequired": false,
-  "validatedAt": "2026-12-30T10:55:17+08:00",
-  "runtimeDifference": "Ultra 网页电话在插话时可以先暂停，再由模型判断继续听、回答或续讲。修正 16 kHz 收音时长，部分外放设备收音变弱时会暂时调低网页播放音量。"
+  "validatedAt": "2027-01-01T00:02:13+08:00",
+  "runtimeDifference": "飞书电话纪要使用蓝色电话图标和行内话题标题，底部整行可打开完整对话。保留原有会话绑定和历史纪要。"
 }
