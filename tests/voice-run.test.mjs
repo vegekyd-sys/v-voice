@@ -313,6 +313,11 @@ test('the TLS phone can hang up after a renewal without the synchronous worker c
   await until(() => audio === 2 && !bridge.replyOpen());
   bridge.close();
   await until(() => !db.pending(tenant).length);
+  await until(() => a.traces.some((e) => e.event === 'voice.stream'));
+  assert.deepEqual(
+    a.traces.filter((e) => e.event === 'voice.stream').map((e) => e.status),
+    ['complete']
+  );
   const entries = db.statement(tenant).entries.filter((r) => r.kind === 'ultra');
   assert.equal(entries.length, 1);
   const [{detail, delta}] = entries;

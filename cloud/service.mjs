@@ -45,8 +45,9 @@ export function voiceService({tls,accounts,providers,ledger,run}) {
       socket.setMaxSendFragment?.(2048);
       active.set(tenant,(active.get(tenant)??0)+1);
       let bridge,call,mark,textItems,reactions,alive=true,started=false,inputRate,outcome;
-      let pendingAction=false,opening=false;
+      let pendingAction=false,opening=false,closing=false;
       const stop=(status,code=1011)=>{
+        if(closing)return;
         if(!outcome)outcome=status;
         if(ws.readyState===1)ws.close(code,status);
       };
@@ -65,6 +66,9 @@ export function voiceService({tls,accounts,providers,ledger,run}) {
       ws.on('pong',()=>alive=true);
       const setup=setTimeout(()=>ws.terminate(),15000);
       ws.once('close',code=>{
+        // Ultra calls onClose synchronously during teardown. Only a
+        // provider close that preceded this event can change its outcome.
+        closing=true;
         clearInterval(progress);
         clearTimeout(setup);
         clearInterval(heartbeat);
