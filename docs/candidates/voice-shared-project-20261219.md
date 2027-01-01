@@ -1,5 +1,7 @@
 # X · 电话与 VLab 共用项目（原 Candidate D）
 
+本文记录 VLab 试验阶段。生产个人入口见[发布与验收](../acceptance/voice-x-owner.md)。
+
 从 Candidate C 的 `11ff7f13` 演进，已合并主线至 #515。保留 Ultra、TanStack、语音链路和整套 3D 讲解。实验只接 VLab 的 `makaron`，不部署 Gateway，不绑定生产 V 或真实飞书会话。
 
 ## 独立试用版本 voice-x.20270101.1
