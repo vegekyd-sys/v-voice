@@ -887,7 +887,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     // a cut. Keep the ordinary policy on every other model and transport.
     // A hosted Ultra bridge already answers floor questions on its own
     // authenticated model stream. Its site does not own a second model key.
-    const hostedFloor=model==='ultra' && ultra?.bridge && ultra?.agentYield===true;
+    const hostedFloor=isUltra(model) && ultra?.bridge && ultra?.agentYield===true;
     s.agentFloor=Boolean(ultra?.agentFloor && providerTurns && traits.floorOverSpeech && surface==='phone' &&
       !s.unidentified && nativePlaybackPolicy==='assisted' && (floorJudge || hostedFloor) && speechYield);
     const duck=speechYield && !s.agentFloor;
