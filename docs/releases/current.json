@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-turns-20270101",
-  "version": "voice-ultra-turns.20270101.1",
-  "entryCommit": "9c06622efa58257e4fdd005fbdad28fee96a955c",
-  "deviceEntryCommit": "9c06622efa58257e4fdd005fbdad28fee96a955c",
-  "filesSha256": "0e2d350b594055e9cee8eb79914319774799d4c59a6dc94412e708610fdee469",
-  "registration": "voice-ultra-turns-20270101/release.json",
-  "previousEntryCommit": "10381d5272b052633889149e2fd9d83ab15073a6",
+  "release": "voice-ultra-speakers-20270101",
+  "version": "voice-ultra-speakers.20270101.1",
+  "entryCommit": "36ec9997fa88f5c61865c01bf0f35e9e46276e82",
+  "deviceEntryCommit": "36ec9997fa88f5c61865c01bf0f35e9e46276e82",
+  "filesSha256": "4b0d793c5c0bd86aa8343b2f4dbc1ea23dfbd331760f08daec9406a1fb204e42",
+  "registration": "voice-ultra-speakers-20270101/release.json",
+  "previousEntryCommit": "9c06622efa58257e4fdd005fbdad28fee96a955c",
   "gatewayRestartRequired": false,
-  "validatedAt": "2027-01-01T10:11:35+08:00",
-  "runtimeDifference": "Ultra 改用单路火山 2.5 中档，携带本通最近对话并参考播放位置、间隔和说话人线索决定接话。首页移除打断回看入口。设备节点沿用原模型。"
+  "validatedAt": "2027-01-01T14:12:53+08:00",
+  "runtimeDifference": "网页和 iOS 共用的 Ultra 用本通已有声线复核说话人。归属不清时给出不确定性，纠正分段时间取整漏标。保留单路火山 2.5 中档、原有叫停策略和设备端模型。"
 }
