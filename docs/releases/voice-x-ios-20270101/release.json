@@ -2,12 +2,43 @@
   "version": "voice-x.20270101.3",
   "date": "2027-01-01",
   "title": "iPhone 上也能选 X",
-  "status": "pending",
+  "status": "released",
   "previousRunningCommit": "6fd1c09c6ca4c07966fec4ede1f1f20c3f92993a",
   "validationGuide": "docs/acceptance/voice-x-owner.md",
   "gatewayRestartRequired": false,
-  "scope": ["web", "devices"],
+  "scope": [
+    "web",
+    "devices"
+  ],
   "enablement": "Existing personal owner on web and iOS only. Ultra stays the default.",
   "nativeInstall": false,
-  "physicalDevice": "Owner to verify after release"
+  "physicalDevice": "Owner to verify after release",
+  "candidate": "a18886261c0e2f80cce1fd268056e272fa466301",
+  "sourceCommit": "950dc3b88759b10b5267f441995f2ccc796e84fe",
+  "mergePRs": [
+    519
+  ],
+  "filesSha256": "a6d163a84ec12b0787b1cca1169ab3fbe506a15509ee36e7c5728614e8f1104b",
+  "iosShellRevision": "22919605715a34b8e2b650c904b3e585ed93a435364daedf478f2ba7c42bbaa1",
+  "verifiedAt": "2027-01-01T16:39:54+08:00",
+  "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/53113702133",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2027-01-01 16:39:09 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2027-01-01 16:39:14 CST"
+    }
+  },
+  "validation": [
+    "本地 Voice 服务以模拟登录验证个人链接及设备绑定的常规拨号和快速拨号。脚本模型收到 X 的工具及屏幕回执。未登录、已撤销设备与非本人入口均无法使用 X。",
+    "iPhone 17 Pro 模拟器使用个人版 73 对应的原生通话源码和旧页面，加载本次完整页面，保留原绑定。首页从 Ultra 手动切换到 X，打开倒计时并点击，屏幕回执从 10 变为 9。挂断恢复 Ultra。另用原生播放器验证测试音轨解码。",
+    "双节点同一份产物，身份、私有配置与 Gateway 保持不变。通过正式页面分发地址逐项核实 115 个文件与版本。正式服务核实个人模型目录、默认 Ultra 和非本人入口不开放 X。",
+    "此次未换安装包。真机的通话、麦克风、外放和中断体验由本人在已安装的 App 验收。"
+  ]
 }
