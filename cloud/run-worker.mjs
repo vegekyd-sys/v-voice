@@ -9,7 +9,7 @@ import {isCall} from './catalog.mjs';
 // The worker authenticates exactly one trusted relay in addition to Cloud Run
 // IAM. Only the relay can reserve or settle credits. Local counters are for
 // cost reconciliation, never a second wallet or a persisted call history.
-export function worker({digest, providers, record = () => {}, concurrency = 8}) {
+export function worker({digest, providers, record = () => {}, concurrency = 8, validation}) {
   if (!/^[a-f0-9]{64}$/.test(digest) || !Number.isInteger(concurrency) || concurrency < 1 || concurrency > 32)
     throw Error('Invalid relay configuration');
   const models = offered(providers);
@@ -51,5 +51,5 @@ export function worker({digest, providers, record = () => {}, concurrency = 8}) 
       };
     },
   };
-  return voiceService({ledger, providers, run: runTransport()});
+  return voiceService({ledger, providers, run: {...runTransport(), validation}});
 }

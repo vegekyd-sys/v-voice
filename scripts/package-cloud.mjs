@@ -16,9 +16,11 @@ if(git('status','--porcelain'))throw Error('Commit and test the exact source bef
 const commit=git('rev-parse','HEAD'),target=resolve(process.argv[2]);
 await mkdir(target,{recursive:false});
 const dependencies=['ws','pinyin-pro','opencc-js','stripe'];
+const compare=process.argv[3]==='--guarded-comparison';
+if(process.argv[3]&&!compare)throw Error('Unknown service build profile');
 const output=await build({
   absWorkingDir:root,entryPoints:['cloud/main.mjs','cloud/nexus-broker.mjs','cloud/portal-main.mjs','cloud/run.mjs'],
-  define:{VOICE_CLOUD_BUILD:'true'},minifySyntax:true,
+  define:{VOICE_CLOUD_BUILD:'true',VOICE_GUARDED_COMPARISON:String(compare)},minifySyntax:true,
   platform:'node',target:'node22',format:'esm',charset:'utf8',bundle:true,packages:'external',
   // The personal service's unused lazy loader is tree-shaken. No operator
   // adapter, private configuration or local path is bundled into either entry.
@@ -44,6 +46,7 @@ for(const meta of Object.values(output.metafile.outputs)){
 }
 for(const name of ['main.mjs','nexus-broker.mjs','portal-main.mjs','run.mjs']){
   const text=await readFile(join(target,name),'utf8');
+  if((text.includes('/qa/guarded-nexus'))!==(compare&&name==='run.mjs'))throw Error('Review comparison build profile');
   // Fireworks returns account resource names containing lowercase "/users/".
   if(/openrouter\.ai\/api|\/opt\/openclaw-voice|天懿|prepareSecretsRuntimeSnapshot/iu.test(text)||text.includes('/Users/'))
     throw Error('Review service-only build boundary in '+name);
@@ -73,5 +76,6 @@ async function inspect(dir){
 }
 await inspect('');
 const manifest={schema:'v-voice-cloud-v1',version:CLOUD_UPDATES[0].version,commit,files,filesSha256:digest(JSON.stringify(files))};
+if(compare)manifest.comparisonOnly=true;
 await writeFile(join(target,'manifest.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
 console.log(JSON.stringify({artifact:target,commit,files:files.length,filesSha256:manifest.filesSha256}));

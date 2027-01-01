@@ -9,6 +9,8 @@ import {randomBytes, createHash, generateKeyPairSync, verify} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises';
 import {WebSocket} from 'ws';
 import {worker} from '../cloud/run-worker.mjs';
+import {guardedComparison} from '../scripts/candidate/run-comparison.mjs';
+import {connectOperator} from '../scripts/candidate/run-operator.mjs';
 import {RunCall, runRelay} from '../cloud/run-relay.mjs';
 import {runNexus} from '../cloud/run-provider.mjs';
 import {federation} from '../cloud/run-identity.mjs';
@@ -367,4 +369,61 @@ test('Seoul identity refresh uses a pinned issuer and one short-lived service au
   assert.equal(issued, 2);
   identity.close();
   assert.throws(() => identity.current());
+});
+
+test('comparison requires separate invoker credentials, exact 1214 receipts and a live operator', async (t) => {
+  const token = randomBytes(32).toString('hex');
+  const proxy = guardedComparison(sha(token), () => {});
+  const site = randomBytes(32).toString('hex');
+  const server = worker({
+    digest: sha(site),
+    providers: {native: {seeduplex: () => {}}},
+    validation: proxy.validation,
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const url = 'ws://127.0.0.1:' + server.address().port + '/qa/guarded-nexus';
+  await assert.rejects(once(new WebSocket(url, {headers: {authorization: 'Bearer ' + site}}), 'open'));
+  await assert.rejects(proxy.chat({messages: []}).next(), /Comparison unavailable/);
+  const origin = 'https://trial.run.app',
+    events = [];
+  const jwt =
+    't.' +
+    Buffer.from(JSON.stringify({aud: origin, exp: Date.now() / 1000 + 3600})).toString('base64url') +
+    '.test';
+  class Socket extends WebSocket {
+    constructor(_url, options) {
+      super(url, options);
+    }
+  }
+  let wrong = false;
+  const adapter = {
+    endpoint: 'https://api.fireworks.ai/inference/v1/chat/completions',
+    modelId: nexusModel,
+    async nexusFetch(dest, init) {
+      assert.equal(dest, this.endpoint);
+      assert.equal(JSON.parse(init.body).model, nexusModel);
+      const e = {
+        model: wrong ? 'other' : nexusModel.split('/').at(-1),
+        choices: [{delta: {content: '七'}}],
+        usage: {prompt_tokens: 23, completion_tokens: 1},
+      };
+      return new Response('data: ' + JSON.stringify(e) + '\n\ndata: [DONE]\n\n');
+    },
+  };
+  const agent = connectOperator({origin, token, jwt, adapter, Socket, observe: (e) => events.push(e)});
+  t.after(() => agent.stop());
+  await until(() => events.length > 0);
+  const ask = () => proxy.chat({messages: [{role: 'user', content: '3+4'}]});
+  const parts = await Array.fromAsync(ask());
+  assert.deepEqual(
+    parts.map((p) => p.type),
+    ['usage', 'text']
+  );
+  assert.equal(parts[1].text, '七');
+  assert.equal(events.at(-1).prompt, 23);
+  wrong = true;
+  await assert.rejects(Array.fromAsync(ask()), /interrupted/);
+  assert.doesNotMatch(JSON.stringify(events), /七|3\+4/);
 });

@@ -18,6 +18,7 @@ export function voiceService({tls,accounts,providers,ledger,run}) {
   const sockets=new WebSocketServer({noServer:true,maxPayload:limit,perMessageDeflate:false});
   const active=new Map();
   server.on('upgrade',(req,socket,head)=>{
+    if(run?.validation?.(req,socket,head))return;
     const account=identify(ledger,req);
     const probe=req.url==='/v1/probe';
     const model=req.url==='/v1/ultra'?'ultra':/^\/v1\/call\/([a-z0-9-]+)$/.exec(req.url)?.[1];
