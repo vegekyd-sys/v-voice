@@ -2,7 +2,7 @@
   "version": "voice-ultra-speakers.20270101.1",
   "date": "2027-01-01",
   "title": "Ultra 多人聊天时更容易认出同一个人",
-  "status": "pending",
+  "status": "released",
   "candidate": "468dadd06554a40266f6cd2430210029803d2265",
   "previousRunningCommit": "9c06622efa58257e4fdd005fbdad28fee96a955c",
   "gatewayRestartRequired": false,
@@ -20,5 +20,41 @@
     "devicePolicy": "unchanged",
     "switch": "VOICE_ULTRA_SPEAKER_REVIEW",
     "windowTurns": 24
-  }
+  },
+  "verifiedAt": "2027-01-01T14:12:53+08:00",
+  "sourceCommit": "36ec9997fa88f5c61865c01bf0f35e9e46276e82",
+  "mergePRs": [
+    516
+  ],
+  "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/53097213414",
+  "filesSha256": "4b0d793c5c0bd86aa8343b2f4dbc1ea23dfbd331760f08daec9406a1fb204e42",
+  "iosShellRevision": "0820ecc97a0e82f918c7d2bd359dfa9773762e2935d63e8414d078d24587e170",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2027-01-01 14:06:27 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2027-01-01 14:06:34 CST"
+    }
+  },
+  "validation": [
+    "Voice 3400 项、原生声线 96 项、H5 探针 4 项、发布保护 15 项和 iOS 页面资源校验通过。主分支 Voice 与 Android TV 检查通过。",
+    "12 通授权录音与 6 组重排按相同识别事件复算，逐段与候选一致。8 通多人录音在双方都有编号的片段中，同人误拆从 51/774 降至 17/774，异人误并从 74/595 到 72/595，未定从 1/205 增至 48/205。",
+    "两端空闲时切换至同一产物，核对运行提交、私有配置、iOS 页面版本、接入状态和 Gateway 身份。网页进程确认单路火山 2.5 中档、原有上下文选项与声线复核开关。上海设备节点保留原有配置。",
+    "正式 HTTPS 主页、脚本、更新日志、电视入口及 iOS 页面版本与产物相符。内置浏览器打开正式首页更新日志，首条显示多人聊天更新。",
+    "正式网页本人入口两次接通 Ultra，均有实际播放，正常挂断，复查两端进程持续就绪。浏览器虚拟麦克风输入授权录音或合成测试语音，按渲染后的音频帧计时。",
+    "44.1 kHz 双人交替，9 段与隔离对照同源同序。15 个识别分段中的 7 段具有明确编号，核对客户端收到的编号均与标注一致。其余 8 段归属未定，未触发跨编号沿用。",
+    "48 kHz 电视人声与合成短促叫停叠加，背景先出现时没有暂停。叫停开始后 2.026 秒停稳，2.970 秒收到撤销旧回答指令，未自行恢复。要求接着讲后，从说完到新声 2.376 秒，复听确认续讲。",
+    "回归期间模型主动查询一次记忆，讲解白板自动生成一张配图，超出预期的纯对话测试范围。两通审计均未发现图片转发或后台任务事件。",
+    "仅改 Ultra 说话人归属和相关观测，GPT Live 1.2 不走此识别链路，本次未为其拨号。"
+  ],
+  "notVerified": [
+    "未实测原生 App、实体电视、音箱或物理收音。只做网页通话回归，不涉及原生安装。",
+    "本次双人实拨未覆盖主动合并新旧编号。未定比例较高，远处旁人、广播、重叠人声仍可能误并。两通不足以推断整体延迟，连续叫停策略未变。"
+  ]
 }
