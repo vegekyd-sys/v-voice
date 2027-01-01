@@ -68,3 +68,25 @@ node scripts/candidate/run-trial-call.mjs "$PACK_ROOT" "$TLS_DIR" "$PCM" --paid-
 ```
 
 可单独指定 `seeduplex` 或 `ultra`。这个短测的首音是首个有效 PCM。完整播放器的首音、打断后实际停声、连续 75 分钟和资源成本均需另测。
+
+### 在安装包上复测首音、插话和长通话
+
+同样需要付费合成测试授权。`scripts/candidate/run-phone-probe.mjs` 只接回环测试站和选定的 Cloud Run 服务。用空白内存账本、固定的合成人员身份和拒绝真实任务的 Gateway。它运行安装包的接听逻辑、播放队列和实际 AudioWorklet 代码。用 48 kHz 模拟音频设备时钟，每 20 毫秒送一帧 24 kHz 麦克风输入。此测试不验证手机权限、扬声器回声、飞书真实登录或任务执行。
+
+从运行本次验收的干净源码目录执行。先验证安装包的摘要和来源。传入的素材目录只包含获准的合成语音，格式为单声道 24 kHz、16 位小端 PCM，每条最多 15 秒。`first`、`interrupt`、`long` 是三通独立测试，不自动重试。
+
+```sh
+node scripts/candidate/run-phone-probe.mjs "$PACK_ROOT" "$TLS_DIR" "$PCM_DIR" --paid-synthetic seedrealtime first
+node scripts/candidate/run-phone-probe.mjs "$PACK_ROOT" "$TLS_DIR" "$PCM_DIR" --paid-synthetic ultra interrupt
+node scripts/candidate/run-phone-probe.mjs "$PACK_ROOT" "$TLS_DIR" "$PCM_DIR" --paid-synthetic ultra long
+```
+
+| 场景 | 需要的 .pcm 文件 | 验收内容 |
+| --- | --- | --- |
+| first | sky | 问白天天空为什么是蓝色的。分别计时到接通和到播放器首次出声。可选三个模型中任意一个 |
+| interrupt | long、aside、cut、more | Ultra 讲一个较长的狐狸故事。第二人请身边的人拿水杯。第一人要求停下、改答 3 + 4、只说答案，随后要求续讲。检查旁话未暂停、确实停声、回答 7 和重新出声。故事衔接仍需听录音 |
+| long | mark、recall、sky、math、sun、ice、china、cat、check | 约定暗号「白云765」并询问，穿插天空、1 + 8、太阳升起方向、融冰、中国首都、猫叫和简短应答。第 45、60 分钟附近及结束前复述并再问暗号，测试本通对话内衔接。共 62 个问题，运行 75 分 4 秒 |
+
+可以在命令末尾追加一个未占用的输出路径，左声道为合成输入，右声道为播放器输出，双声道 24 kHz、16 位小端 PCM。长测只写入 0–38、2660–2744、3560–3640、4460–4504 秒四段，按顺序拼接。默认不录音。控制台只输出时序、匹配结果和汇总账目，不输出对话文字。
+
+`long` 会检查一次连接续接、每帧输入、回答次数、语音播放异常和单笔结算。第 61 分钟在音频循环外重新请求一次模型目录，检查初始身份令牌过期后能否发出新请求。通过需要进程成功退出且末条 `result.ok` 为真。录音断言、计费回执和供应商套餐核对分别报告。
