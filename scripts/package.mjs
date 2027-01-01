@@ -35,10 +35,11 @@ names.push('lab/pstn-bridge/phone-goal.mjs','lab/pstn-bridge/goal-voice.mjs','la
 // Whether a heard turn carried a voice at all (pitch), checked against the recognizer's words.
 names.push('lab/realtime-direct-tools/speech-evidence.mjs','lab/realtime-direct-tools/pcm-input.mjs');
 names.push(...['seed3-expression.mjs','seed3-ogg.mjs','seed3-speech.mjs'].map(n=>'lab/realtime-direct-tools/'+n));
-names.push('lab/realtime-direct-tools/ultra-room.mjs','lab/realtime-direct-tools/ultra-replay.mjs','lab/realtime-direct-tools/qwen-asr.mjs','lab/realtime-direct-tools/qwen-live-transcript.mjs','lab/realtime-direct-tools/qwen-live-session.mjs','lab/realtime-direct-tools/ultra-timing82.mjs');
+names.push('lab/realtime-direct-tools/ultra-room.mjs','lab/realtime-direct-tools/ultra-replay.mjs','lab/realtime-direct-tools/qwen-asr.mjs','lab/realtime-direct-tools/seed-asr.mjs','lab/realtime-direct-tools/qwen-live-transcript.mjs','lab/realtime-direct-tools/qwen-live-session.mjs','lab/realtime-direct-tools/ultra-timing82.mjs');
 names.push('lab/realtime-direct-tools/turn-ear.mjs','lab/realtime-direct-tools/turn-ear.py');
+names.push('lab/realtime-direct-tools/seed-conversation.mjs');
 names.push('lab/realtime-direct-tools/speaker-activity.mjs','lab/realtime-direct-tools/speaker-activity.py');
-names.push('lab/gpt-live-h5/mic-resampler.mjs','lab/gpt-live-h5/residual-echo.mjs','lab/gpt-live-h5/voice-probe.mjs','lab/gpt-live-h5/turn-review.mjs','lab/gpt-live-h5/speech-evidence.mjs','lab/realtime-direct-tools/ultra-overlap.mjs');
+names.push('lab/gpt-live-h5/mic-resampler.mjs','lab/gpt-live-h5/residual-echo.mjs','lab/gpt-live-h5/voice-probe.mjs','lab/gpt-live-h5/turn-review.mjs','lab/gpt-live-h5/speech-evidence.mjs','lab/realtime-direct-tools/ultra-overlap.mjs','lab/realtime-direct-tools/ultra-turn-context.mjs');
 names.push('lab/realtime-direct-tools/speaker-ends.mjs','lab/realtime-direct-tools/speaker-ends.py');
 // While the camera is shared, a voice that sees has Ultra's call (camera-handover.mjs).
 names.push('lab/realtime-direct-tools/camera-handover.mjs');

@@ -2981,7 +2981,7 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
     // One user turn per packet. Keep the recognizer's protocol out of
     // the natural-language channel, including for a streaming preview.
     // Labels come only from this call. No user text becomes a new role.
-    content(message,draft=false){
+    content(message,draft=false,annotatePart){
       const t=draft ? active : messages.get(message);
       // A missing label on an empty second pass is not a new person.
       if (t?.streaming && !multiple()) return message.content;
@@ -3023,10 +3023,15 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
       const uncertain=(cue,id)=>(cue==='other' || cue==='weak') && conflicts(id);
       if (!parts) return line(uncertain(cue,person(t)) ? '未区分' :
         single??'未区分',message.content,t?.streaming,cue,t?.filteredFor);
-      return parts.map(({text,person,mixed,streaming,activity,filteredFor,foregroundDb})=>
-        line(mixed ? mixed.map(label).join('、') : uncertain(activity,person) ?
-          '未区分' : person ? label(person) : '未区分',text,streaming,activity,filteredFor,foregroundDb)
-      ).join('\n');
+      let offset=0;
+      return parts.map(({text,person,mixed,streaming,activity,filteredFor,foregroundDb})=>{
+        // A language observation belongs to the confirmed words of a
+        // single speaker. Never copy a whole-item label across speakers.
+        const original=offset;offset+=text.length;
+        const labelled=annotatePart && !mixed && !streaming ? annotatePart(text,original) : text;
+        return line(mixed ? mixed.map(label).join('、') : uncertain(activity,person) ?
+          '未区分' : person ? label(person) : '未区分',labelled,streaming,activity,filteredFor,foregroundDb);
+      }).join('\n');
     },
     speaker(message,draft=false,observation){
       const id=person(draft?active:observation??messages.get(message));

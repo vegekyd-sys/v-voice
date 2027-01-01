@@ -2397,6 +2397,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       else if(e.type==='playback.state'&&typeof e.speaking==='boolean'){try{onSessionEvent(s.id,{type:'playback.state',speaking:e.speaking});}catch{}if(s.playing!==e.speaking)s.listening?.capture?.write(e.speaking?'playing':'quiet');floor.playbackState(s,e.speaking);audit({type:'client.playback-state',voiceSessionId:s.id,speaking:e.speaking});}
       else if(e.type==='playback.cursor'&&s.bridge?.agentFloor&&client===s.client&&!s.nativeRuntime){
         if(s.playback.cursor(e.responseId,e.playedMs,e.paused)){
+          s.bridge.observePlayout?.(e.responseId,e.paused,e.playedMs);
           if(s.agentYield){
             s.playback.paused(e.paused);
             s.downlink?.devicePause(e.responseId,e.paused);

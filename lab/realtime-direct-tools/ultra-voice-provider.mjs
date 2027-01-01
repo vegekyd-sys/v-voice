@@ -1,5 +1,6 @@
 import {EXPRESSION, createExpressionReader} from './seed3-expression.mjs';
 import {acousticPreview, previewWorker} from './turn-ear.mjs';
+import {TurnContext} from './ultra-turn-context.mjs';
 import {measuredCharacters} from './playback-position.mjs';
 import {LISTENING, createOverlap, readInterruption, interruptedContinuation, overlapContext} from './ultra-overlap.mjs';
 import {observeRoom,roomUtterances,recognitionClock,tentativeSpeech,riseAcrossPause,sustainedFade,sustainedRise,foregroundContinues} from './ultra-room.mjs';
@@ -43,6 +44,8 @@ const OUTPUT_RATE = 24000;
 const SINGLE_CALLER = '- '+LISTENING+' 拿不准是不是对你说的，倾向接住正在与你进行的交流。明确的旁话只输出「-」，不调用工具。';
 const ROOM_CALLERS = `# 多人通话
 ${LISTENING} 说话人标签只标明声音来自谁。对你说完就自然回应；对你还没说完只输出「…」等待；仅有环境声或没人在跟你说话只输出「-」，不解释、不追问。不替旁人执行他们之间的请求。`;
+const ROOM_ESTIMATES = ROOM_CALLERS.replace('说话人标签只标明声音来自谁。',
+  '说话人标签是设备估计，可能换标或混同，不代表在对谁说话。');
 const ROOM_TURN = '【免提现场，联系前后半句和你刚说的话。对你说的按意思回应，半句用 … 等待；非对你说的内容只输出 - 。】';
 const ROOM_OVERLAP = '【免提现场，你还在讲，旁聊或只是附和用 - 续播；对方要接话还没说完用 … 静听；说完需要你回应就接住。】';
 
@@ -380,13 +383,34 @@ export function createUltraChat({model = ULTRA_MODEL, effort = 'low', fetchImpl,
   };
 }
 
+const spokenNames=new Map([['shanghai','上海话（吴语）'],['ja','日语'],['ko','韩语'],
+  ['fr','法语'],['zh','普通话'],['en','英语'],['yue','粤语']]);
+
+// Seed 2 defaults to its Chinese/English reader. Translate only supported
+// pronunciation controls from the current Seed 3 piece, never the caller's
+// language or a previous reply. The two APIs use different dialect codes.
+const fallbackLanguages=new Set(['fr','ja','ko']);
+const fallbackDialects=new Map([
+  ['yue','yue'],['zh-CN-x-shanghai','shanghai'],['zh-CN-x-sichuan','sichuan'],
+  ['zh-CN-x-beijing','beijing'],['zh-CN-x-dongbei','dongbei'],['zh-CN-x-henan','henan'],
+  ['zh-CN-x-shaanxi','shaanxi'],['zh-CN-x-tianjin','tianjin'],
+]);
+function fallbackPronunciation(language) {
+  if (fallbackLanguages.has(language)) return {explicit_language:language};
+  const dialect=fallbackDialects.get(language);
+  if (dialect) return {explicit_dialect:dialect};
+}
+
 /** Says a piece of text in a V voice: calls `onPcm` with 24 kHz mono PCM16 as it arrives. */
-export function createUltraSpeech({apiKey, fetchImpl = fetch, timeoutMs = 15000} = {}) {
+export function createUltraSpeech({apiKey, fetchImpl = fetch, timeoutMs = 15000, multilingual = false} = {}) {
   if (!apiKey) return null;
-  return async function speak(text, {speaker, signal, onPcm, speechRate = 0, dispatcher}) {
+  return async function speak(text, {speaker, signal, onPcm, speechRate = 0, dispatcher, language}) {
+    const pronunciation=multilingual && fallbackPronunciation(language);
     const response = await fetchImpl(TTS_ENDPOINT, {method: 'POST', ...(dispatcher && {dispatcher}), signal: AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(timeoutMs)]),
       headers: {'Content-Type': 'application/json', 'X-Api-Key': apiKey, 'X-Api-Resource-Id': TTS_RESOURCE, 'X-Api-Request-Id': randomUUID()},
-      body: JSON.stringify({user: {uid: 'v-voice-ultra'}, req_params: {text, speaker, audio_params: {format: 'pcm', sample_rate: OUTPUT_RATE, ...(speechRate ? {speech_rate: speechRate} : {})}}})});
+      body: JSON.stringify({user: {uid: 'v-voice-ultra'}, req_params: {text, speaker,
+        ...(pronunciation && {additions:JSON.stringify(pronunciation)}),
+        audio_params: {format: 'pcm', sample_rate: OUTPUT_RATE, ...(speechRate ? {speech_rate: speechRate} : {})}}})});
     if (!response.ok || !response.body) throw Error(`TTS HTTP ${response.status}`);
     const decoder = new TextDecoder();
     let pending = '', carry = Buffer.alloc(0);
@@ -686,12 +710,13 @@ export class UltraVoiceBridge {
    * recognizer's partial must stay the same before the answer is started on it (0: only once the utterance ends).
    * `bargeInChars`: how much the caller must have said over V before V stops (a short "嗯" does not stop V).
    */
-  constructor(request, {chat, speak, speech3, room, turnEar, agentFloor = false, nativeDisposition = false, resume, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, roomSpeculateMs, bargeInChars = 3, historyChars, contextTokens = ULTRA_CONTEXT_TOKENS, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
+  constructor(request, {chat, speak, speech3, room, turnEar, agentFloor = false, turnContext = false, nativeDisposition = false, resume, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, roomSpeculateMs, bargeInChars = 3, historyChars, contextTokens = ULTRA_CONTEXT_TOKENS, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
     this.stoppedAt = -Infinity; this.playbackWaiters = new Set(); this.responses = new Set(); this.lastFinalAt = -Infinity; this.resumes = []; this.pendingTurn = null;
     Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, roomSpeculateMs, bargeInChars, historyChars, contextTokens, toolWaitMs, now});
     // Words over V's speech are weighed by V's own reply to them (conversation-floor.mjs): side talk gets "-", nothing said.
     this.answersFloor = typeof request.onFloorAnswer === 'function';
     this.enableAgentFloor = agentFloor && this.answersFloor;
+    if (this.enableAgentFloor && turnContext) this.turnContext = new TurnContext(now);
     this.nativeDisposition = nativeDisposition && this.enableAgentFloor;
     this.earConfig = turnEar;
     this.createAsr = createAsr ?? (options => new VolcAsrStream({apiKey: asrKey, ...options}));
@@ -708,6 +733,8 @@ export class UltraVoiceBridge {
     this.openSpeech=speech3?.forVoice(speaker,speak,event=>request.onDiagnostic?.(event));
     this.spokenLanguage = 'auto';
     this.voiceLanguages = new WeakMap();
+    this.acousticLanguages = new WeakMap();
+    this.spokenSpans = new WeakMap();
     this.resumeLanguages = new WeakMap();
     this.voiceQuestions = new WeakMap();
     this.overheardDuring = new WeakMap();
@@ -900,6 +927,8 @@ export class UltraVoiceBridge {
     return createOverlap({chat:this.chat, position, ...overlapContext(this.history,position,this.room,this.overheardDuring),
       normalize:words, now:this.now,agentYield:this.request.agentYield===true,
       nativeDisposition:this.nativeDisposition,
+      turnObservation:this.turnContext && this.agentFloor ? reading=>
+        this.turnContext.observation(this.voiceQuestion(),this.currentPosition(position),reading) : undefined,
       previewHeld:()=>this.previewHeld(position.responseId),
       previewYield:id=>{
         if(!this.previewHeld(id) && this.agentFloor && this.input?.position===position &&
@@ -1167,8 +1196,13 @@ export class UltraVoiceBridge {
       const start = Number.isFinite(utterance.start_time) ? utterance.start_time : 0;
       this.room?.hear({utterance,start,end,text,final:utterance.definite===true,wordEnd:utterance.words?.at(-1)?.end_time,
         playing:this.clientPlaying || (this.response?.live && this.response.firstAudioAt!=null)});
-      if (utterance.definite === true) { this.finalEnd = Math.max(this.finalEnd,end); this.utteranceEnded(text, {start, end}); }
-      else this.partial(text, {start, end});
+      if (utterance.definite === true) {
+        this.finalEnd = Math.max(this.finalEnd,end);
+        const confirmedSeed=utterance.additions?.source==='seed-realtime' && !utterance.parts &&
+          !utterance.streaming && text===clean(utterance.text);
+        const acousticLanguage=confirmedSeed && utterance.additions.acousticLanguage;
+        this.utteranceEnded(text, {start, end, acousticLanguage,confirmedSeed});
+      } else this.partial(text, {start, end});
     }
   }
 
@@ -1454,7 +1488,7 @@ export class UltraVoiceBridge {
       if (position) void this.input?.overlap?.observe(this.overlapWords(text,true),true);
       // The caller continued before the first answer. Prepare the same
       // combined message the final would use, without changing history.
-      const messages=this.messagesWith({role:'user',content:text},undefined,true,position);
+      const messages=this.messagesWith({role:'user',content:text},undefined,true,position,undefined,false,!revising);
       if (position) messages.splice(-1,0,{role:'system',content:answerNote(position)});
       if (revising) {
         const previous=messages.at(-2);
@@ -1462,7 +1496,17 @@ export class UltraVoiceBridge {
         if (!prefix || previous?.role!=='user' || previous.content!==prefix ||
             messages.at(-1).content!==text) return;
         messages.splice(-2,2,{role:'user',content:joinedText(prefix,text)});
-        speculation.context=messages;
+        // Keep the unannotated version for exact adoption checks. The
+        // same preview sees both the earlier wait and this new onset.
+        speculation.context=messages.slice();
+        if (this.turnContext && this.agentFloor) {
+          const merged=messages.at(-1);
+          messages[messages.length-1]={...merged,content:this.turnContext.render(merged.content,
+            {draft:this.input,prior:this.voiceQuestion(),position})};
+          if (this.yieldedMessage && this.history.at(-1)===this.yieldedMessage &&
+              this.mergeNext===this.yieldedMessage.content && !position)
+            messages.splice(-1,0,{role:'system',content:YIELDED});
+        }
       }
       speculation.controller = new AbortController();
       speculation.startedAt = this.now();
@@ -1591,7 +1635,7 @@ export class UltraVoiceBridge {
     this.flushQueue();
   }
 
-  utteranceEnded(text, {start = null, end = null} = {}) {
+  utteranceEnded(text, {start = null, end = null, acousticLanguage, confirmedSeed=false} = {}) {
     this.response?.nextWords?.();
     const input = this.input ?? {id: randomUUID()};
     this.cancelRead();
@@ -1773,7 +1817,7 @@ export class UltraVoiceBridge {
     const previous=timing.overlap && this.voiceQuestion();
     const continuous=previous && this.overheardDuring.get(previous)===timing.overlap.position.responseId &&
       this.room?.adjoining?.(previous,observation,Boolean(revision));
-    let merged = text;
+    let merged = text, joinedFrom;
     // Pass the fact that we yielded along with *this* unfinished user
     // message. A later correction, other speaker, or unrelated request
     // must not inherit a general instruction to be silent.
@@ -1781,6 +1825,8 @@ export class UltraVoiceBridge {
     const continuing=prior && this.agentFloor && !timing.overlap && !revision &&
       this.mergeNext===prior.content && this.history.at(-1)===prior;
     if (this.mergeNext) {
+      const priorQuestion=this.voiceQuestion();
+      if (priorQuestion?.content===this.mergeNext) joinedFrom=priorQuestion;
       merged=this.room?.joined(input.id,this.roomTurn,this.mergeNext,joinedText) ?? joinedText(this.mergeNext,text);
       this.dropLastUser();
     }
@@ -1813,14 +1859,32 @@ export class UltraVoiceBridge {
     if (timing.overlap) this.overheardDuring.set(message,timing.overlap.position.responseId);
     this.roomTurn=observation;
     this.room?.remember(message,observation);
+    if (this.agentFloor) this.turnContext?.remember(message,joinedFrom,text,{start:from,end});
+    const currentLanguage=this.rememberSpokenLanguage(message,joinedFrom,text,acousticLanguage,observation);
     this.history.push(message);
     this.trimHistory();
+    if (this.asr?.conversation) {
+      this.contextCaller=undefined;
+      // The microphone text alone, even when Ultra merged an earlier turn.
+      // Echo and wordless input already returned above.
+      if (confirmedSeed && !this.goal && !observation?.parts && !observation?.mixed && !observation?.streaming &&
+          !observation?.filteredFor && !this.room?.sections(message)) {
+        this.contextCaller=message;
+        this.asr.conversation.caller(text);
+      }
+    }
     const aligned=handoff && speculation.current && observation?.handoff;
     // Do not let pre-synthesized audio beat a continuation already on
     // the microphone but not yet in the next recognizer packet.
     const resumed=speculation?.stream && this.room && this.evidence && !handoff && !input.competing &&
       this.voiced(end,this.evidence.at(),true)?.voice;
-    const adopt = speculation?.stream && speculation.roomPrompt===this.roomPrompt() && !resumed && !observation?.streaming && !observation?.contrast && !observation?.island && !observation?.clockSequence && !observation?.focusGap && !observation?.filteredFor && (aligned || !observation?.parts && !observation?.mixed &&
+    // A final can reveal the original spoken language despite unchanged
+    // words. Reuse a preview if its textual observation already agreed.
+    const observed=currentLanguage;
+    const prepared=observed && speculation?.stream && this.asr?.estimateLanguage?.(speculation.text);
+    const adopt = speculation?.stream && (!observed || prepared===observed ||
+      (!prepared && observed==='zh' && ['zh','auto'].includes(this.spokenLanguage))) &&
+      speculation.roomPrompt===this.roomPrompt() && !resumed && !observation?.streaming && !observation?.contrast && !observation?.island && !observation?.clockSequence && !observation?.focusGap && !observation?.filteredFor && (aligned || !observation?.parts && !observation?.mixed &&
       (!this.room || speculation.person===this.room.speaker(null,false,observation) &&
         speculation.cue===this.room.activityCue?.(false,observation))) &&
       words(speculation.text) === words(text) && !this.calls.size &&
@@ -1903,7 +1967,7 @@ export class UltraVoiceBridge {
   }
 
   sameContinuation(prepared,merged) {
-    const actual=this.messagesWith();
+    const actual=this.messagesWith(null,undefined,true,null,undefined,false,false);
     const last=actual.at(-1), draft=prepared.at(-1);
     return last?.role==='user' && last.content===merged && words(draft.content)===words(merged) &&
       JSON.stringify(actual.slice(0,-1))===JSON.stringify(prepared.slice(0,-1));
@@ -1980,9 +2044,72 @@ export class UltraVoiceBridge {
     return this.voiceQuestions.get(owner);
   }
 
+  // Two final items may be joined while Ultra is waiting or revising.
+  // Keep the evidence on its original piece, even if the next piece is
+  // normalized to another script. Never label an entire mixed turn.
+  rememberSpokenLanguage(message,prior,text,code,observation) {
+    if (!this.openSpeech) return;
+    const merged=message.content, start=merged.length-text.length;
+    const spans=prior && start>=prior.content.length && merged.startsWith(prior.content) ?
+      [...(this.spokenSpans.get(prior) ?? [])] : [];
+    // A broad 'other' observation is not evidence for a particular
+    // language. Keep the original text estimate separate from it.
+    const current=(code==='other' || spokenNames.has(code)) &&
+      !observation?.parts && !observation?.mixed && !observation?.streaming && merged.endsWith(text);
+    if (current) {
+      spans.push({start,end:merged.length,code});
+      const head=merged.slice(0,start);
+      if (code!=='other' && !this.room?.sections(message) && (!head || (this.asr?.multilingual &&
+          spans.every(s=>s.code===code) && this.asr?.estimateLanguage?.(head)===code)))
+        this.acousticLanguages.set(message,code);
+    }
+    if (spans.length) this.spokenSpans.set(message,spans.slice(-24));
+    return current && code!=='other' ? code : undefined;
+  }
+
+  // Return only a copy for the model. Speaker partitions, captions, logs,
+  // tool arguments and the recognizer's next context keep their raw text.
+  annotatedSpeech(message,text,offset=0) {
+    const spans=this.spokenSpans.get(message);
+    if (!spans) return;
+    const end=offset+text.length;
+    if (message.content.slice(offset,end)!==text) return;
+    let value=text,found=false;
+    for (let i=spans.length-1;i>=0;--i) {
+      const span=spans[i];
+      if (span.start<offset || span.end>end) continue;
+      const at=span.start-offset;
+      const language=span.code==='other' ?
+        this.asr?.estimateLanguage?.(message.content.slice(span.start,span.end)) : span.code;
+      const tag=language ? '[lang:'+language+']' : '【原声语种检测：其他语种，未细分】';
+      const source=this.asr?.conversation && spokenNames.get(span.code);
+      const note=source ? '【原声语种估计为'+source+'，以下为转写】' : '';
+      value=value.slice(0,at)+note+tag+value.slice(at);
+      found=true;
+    }
+    return found ? value : undefined;
+  }
+
+  currentPosition(position) {
+    const fresh=this.clientPlaying && this.request.spokenSoFar?.();
+    return fresh?.responseId && (!position || fresh.responseId===position.responseId) ? fresh : position;
+  }
+
+  // A foreground decision may need the same spoken-language clue as
+  // the reply. Only decorate a confirmed, aligned copy. Preserve the
+  // unmodified words used to reuse a pending interruption decision.
+  overlapReading(content) {
+    const message=this.voiceQuestion();
+    if (!message || !this.asr?.conversation || !this.spokenSpans.has(message) ||
+        this.room?.sections(message) || !content?.endsWith(message.content)) return content;
+    const marked=this.annotatedSpeech(message,message.content);
+    return marked ? content.slice(0,content.length-message.content.length)+marked : content;
+  }
+
   observedCode(message) {
-    if (!this.openSpeech || !this.asr?.estimateLanguage || !message || this.room?.sections(message)) return '';
-    const code=this.asr.estimateLanguage(message.content);
+    if (!this.openSpeech || !message || this.room?.sections(message)) return '';
+    const code=this.acousticLanguages.get(message) ||
+      (!this.spokenSpans.has(message) && this.asr?.estimateLanguage?.(message.content));
     return code ? '[lang:'+code+']' : '';
   }
 
@@ -1995,7 +2122,9 @@ export class UltraVoiceBridge {
     if (!pair) return '';
     try {
       const hints=pair.map((text,i)=>{
-        const code=this.asr.estimateLanguage(text);
+        const pos=i===0 ? 0 : question.content.length-text.length;
+        const original=this.spokenSpans.get(question)?.find(s=>s.start===pos && s.end===pos+text.length)?.code;
+        const code=original && original!=='other' ? original : this.asr.estimateLanguage(text);
         return code && '第'+(i+1)+'段语种估计 '+code;
       }).filter(Boolean);
       if (!hints.length) return '';
@@ -2015,30 +2144,39 @@ export class UltraVoiceBridge {
 
   // Pair every tool call with the corresponding result or pending state.
   // If the call was trimmed away, omit its result as well.
-  messagesWith(extra, receiptId, includeGoal = true, position = null, origin, presentation = false) {
+  messagesWith(extra, receiptId, includeGoal = true, position = null, origin, presentation = false, withTiming = true) {
     const results = new Map(this.history.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content]));
     const incoming = extra?.role === 'user';
     const dialogue = includeGoal && this.goal?.preparedSlides && !this.goal.isolated && this.goal.dialogue?.(incoming);
     const instructions = dialogue ? [this.callInstructions, this.goal.dialogueRules, this.goal.visuals].filter(Boolean).join('\n\n') : this.instructions;
     const roomPrompt = this.roomPrompt(incoming);
+    const roomRules = this.agentFloor && this.turnContext ? ROOM_ESTIMATES : ROOM_CALLERS;
     const messages = [{role: 'system', content: roomPrompt
-      ? instructions.replace(SINGLE_CALLER, '') + '\n\n' + ROOM_CALLERS
+      ? instructions.replace(SINGLE_CALLER, '') + '\n\n' + roomRules
       : instructions}];
     const question=incoming ? extra : this.voiceQuestion(receiptId);
-    const observation=this.observedCode(question);
+    const partLabel=message=>this.openSpeech && this.asr?.multilingual &&
+      (message===question || this.spokenSpans.has(message)) ?
+      (text,at)=>this.annotatedSpeech(message,text,at) ??
+        ((message===question ? this.observedCode({content:text}) : '')+text) : undefined;
     const label=(message,content)=>{
-      if (!observation || question!==message || !content?.endsWith(message.content)) return content;
+      if (message.role!=='user' || typeof content!=='string' || !content.endsWith(message.content)) return content;
+      // Only acoustic evidence can recover a spoken language that was
+      // normalized out of the text. Keep it with the original exchange
+      // so follow-ups can refer to it, including after a tool call.
+      if (message!==question && !this.spokenSpans.has(message)) return content;
+      if (this.room?.sections(message)) return content;
       const at=content.length-message.content.length;
-      return content.slice(0,at)+observation+message.content;
+      const tagged=this.annotatedSpeech(message,message.content);
+      return content.slice(0,at)+(tagged ?? this.observedCode(message)+message.content);
     };
     if (this.agentFloor) messages[0].content += '\n\n' + TURN_LENGTH;
     // Give the speculative and final read the same context. No extra
     // call, artificial end-of-speech delay, or synthesized acknowledgement.
     const yielded=this.yieldedMessage;
-    if (yielded && this.agentFloor && !position && !receiptId && !presentation && !this.calls.size &&
-        this.history.at(-1)===yielded &&
-        (incoming ? this.mergeNext===yielded.content : question===yielded))
-      messages[0].content+='\n\n'+YIELDED;
+    const waiting=yielded && this.agentFloor && !position && !receiptId && !presentation && !this.calls.size &&
+      this.history.at(-1)===yielded && (incoming ? this.mergeNext===yielded.content : question===yielded);
+    if (waiting && !this.turnContext) messages[0].content+='\n\n'+YIELDED;
     // A deliberate "-" is a completed turn. Without it, consecutive
     // voices look like one unanswered request. Keep that decision only
     // between user messages, never as assistant prefill or spoken history.
@@ -2076,7 +2214,7 @@ export class UltraVoiceBridge {
       // The unsent draft is context for continuation only. Keep the spoken
       // transcript separate and never turn the draft into a tool result.
       let content = playing.get(message) ?? label(message,
-        role==='user' && this.room ? this.room.content(message) : message.content);
+        role==='user' && this.room ? this.room.content(message,false,partLabel(message)) : message.content);
       if (this.agentFloor && message.unspoken) content += '（未播草稿，仅在需要时接续：'+message.unspoken+'）';
       if (!content && !tool_calls && (playing.has(message) || message.tool_calls)) continue;
       if (boardReminder && this.goal?.preparedSlides) continue;
@@ -2123,19 +2261,30 @@ export class UltraVoiceBridge {
     // The slide is background, not a new instruction after the caller's words.
     if (goal) messages.splice(prepared ? 1 : messages.length, 0, {role: 'system', content: goal});
     if (incoming) append({...extra,content:label(extra,this.room?.content(extra,true) ?? extra.content)});
-    // Annotate the current microphone turn only on the outgoing copy. Historical
-    // utterances, playback positions, tool receipts and the transcript stay intact.
+    // Annotate only the outgoing copy. Stored utterances, playback positions,
+    // tool receipts and the transcript stay intact.
     const current = messages.at(-1);
+    let lead='';
     if (this.agentFloor && roomPrompt==='overlap' && !incoming && !receiptId && current?.role==='user') {
       const pair=this.pairContext(question);
-      if (pair) messages[messages.length-1]={...current,content:pair+'\n'+current.content};
+      if (pair) lead=pair+'\n';
     }
     if (roomPrompt && current?.role==='user' && !receiptId && !(this.agentFloor && roomPrompt==='overlap')) {
       const scene=roomPrompt==='turn' && this.room.scene?.(incoming ? extra : this.history.at(-1),incoming);
       const turn=scene ? '【免提拾音：'+scene+'。识别分段不表示在等你回答。现场可能有视频、旁白或别人之间的问答。先分清哪部分是跟你说的，没人在跟你对话就只输出 - ，不查资料、不调用工具。接住穿插其中对你的回答、分享、请求或纠正；还没说完用 … 等待，无需点名，换人也一样。】' : ROOM_TURN;
       const pair=!incoming && roomPrompt==='turn' ? this.pairContext(question) : '';
-      messages[messages.length-1] = {...current, content: (roomPrompt==='overlap' ? ROOM_OVERLAP : turn)+pair+'\n'+current.content};
+      lead=(roomPrompt==='overlap' ? ROOM_OVERLAP : turn)+pair+'\n';
     }
+    if (withTiming && this.turnContext && this.agentFloor && !receiptId && !presentation &&
+        current?.role==='user' && (incoming || question===this.history.at(-1))) {
+      const content=this.turnContext.render(current.content,{message:question,lead,
+        draft:incoming ? this.input : null, parts:!incoming && this.room?.sections?.(question),
+        position:this.currentPosition(position),progressIncluded:Boolean(position?.said || position?.ahead)});
+      messages[messages.length-1]={...current,content};
+      // The wait is a change of state right here, not a change in the
+      // call's instructions. Leave the reusable prefix intact.
+      if (waiting) messages.splice(-1,0,{role:'system',content:YIELDED});
+    } else if (lead) messages[messages.length-1]={...current,content:lead+current.content};
     if (extra && !incoming) {
       if (this.agentFloor && position && current?.role === 'user') {
         messages.splice(messages.length-1, 0, extra);
@@ -2166,6 +2315,7 @@ export class UltraVoiceBridge {
     if (goal?.isolated && (this.goal || this.history.length || this.tools.length || this.boardNotes))
       throw Error('Isolated goals require a fresh, tool-free bridge');
     this.clearGoalNotes();
+    this.turnContext?.reset();
     if (this.speculation) {clearTimeout(this.speculation.timer); this.speculation.controller?.abort(); this.speculation = null;}
     const saved = this.goal?.saved ?? {tools: this.tools, instructions: this.instructions, boardNotes: this.boardNotes};
     if (!goal) {
@@ -2349,6 +2499,7 @@ export class UltraVoiceBridge {
         }
         response.firstAudioAt ??= this.now();
         this.lastSpokenId=response.id;
+        if (this.agentFloor) this.turnContext?.sent(response.id);
         const caption=piece.space ? ' '+piece.text : piece.text;
         response.said.push(caption);
         response.parts?.push({text:caption,language:piece.language,bytes:0,done:false});
@@ -2487,7 +2638,10 @@ export class UltraVoiceBridge {
     // Words said over V: Ultra is told so, or it takes its whole reply for said and a listener's 「嗯」 for a turn to answer
     // (synthetic call 12-12: a 「嗯」 over V's explanation cut it and was answered).
     const joined = floor && !this.deferredResult?.report && this.deferredResult;
-    const overlapOwner=overlap && this.voiceQuestion();
+    // The first playout frame may have arrived *after* the caller's
+    // final (reviewFollowing). A real yield on that frame must reach the
+    // next joined request just like a yield during established playback.
+    const overlapOwner=(overlap || this.turnContext && this.agentFloor && floor && !receipt) && this.voiceQuestion();
     if (overlap && !note) note = answerNote(overlap.position);
     if (floor && !note) {
       note = this.agentFloor ? (ultraFloorNote(this.floorPosition,true) ?? '') + LIVE_TURN :
@@ -2599,7 +2753,7 @@ export class UltraVoiceBridge {
         const {signal} = response.controller;
         signal.addEventListener('abort', () => draft.controller.abort(), {once:true});
         const final = this.overlapWords(this.lastUserText());
-        const action = overlap.decide(final,signal);
+        const action = overlap.decide(final,signal,this.overlapReading(final));
         const answer = speculation ? stream : this.buffered(stream, draft, prepareOpening(draft,this.speak,this.speaker,openSpeech,initialLanguage));
         // A final may be the first time the caller names the older topic.
         // Prepare at most its opening while Ultra decides, even if no
@@ -2840,6 +2994,7 @@ export class UltraVoiceBridge {
       if (this.agentFloor && overlapOwner && this.history.at(-1)===overlapOwner)
         this.yieldedMessage=overlapOwner;
       spoken = '';
+      if (this.agentFloor) this.turnContext?.waiting(this.history.at(-1));
       this.room?.waiting(response.observation);
       waitRest = true;
     }
@@ -3357,13 +3512,35 @@ export class UltraVoiceBridge {
     this.request.playbackProbe?.(id,playedMs,foreground,sustained);
   }
 
+  observePlayout(id, paused, playedMs) {
+    if (this.agentFloor) this.turnContext?.cursor(id,paused,playedMs);
+  }
+
   playbackState(speaking) {
     if (speaking && !this.clientPlaying) {
       this.playingSince=this.evidence?.at();
       this.room?.playbackStarted(this.lastSpokenId);
+      if (this.agentFloor) this.turnContext?.playback(this.lastSpokenId,true);
     }
     if (!speaking) {this.cancelRead();this.earlyHold=null;this.resetPreview();}
-    if (this.clientPlaying && speaking !== true) this.stoppedAt = this.now();
+    if (this.clientPlaying && speaking !== true) {
+      this.stoppedAt = this.now();
+      // A normal reply becomes eligible only on a matching device drain.
+      // Queued speech, drafts, cuts, stale answers and tool results cannot
+      // supply a reply. No assistant context on clients without a clock.
+      const reply=this.completedReply;
+      if (this.turnContext && this.agentFloor) {
+        const drained=reply?.id===this.lastSpokenId && reply?.id===this.request.completedPlayout?.();
+        this.turnContext.playback(this.lastSpokenId,false,drained && reply?.sent);
+      }
+      if (this.asr?.conversation && !this.closed && !this.held && this.contextCaller &&
+          reply?.sent && reply.id===this.lastSpokenId && this.history.at(-1)===reply.message &&
+          this.history.at(-2)===this.contextCaller && !reply.message.unspoken &&
+          reply.id===this.request.completedPlayout?.()) {
+        this.asr.conversation.played(reply.sent);
+        this.contextCaller=undefined;
+      }
+    }
     this.clientPlaying = speaking === true;
     if (!this.clientPlaying) {
       this.pauseCursor=this.courtesy=null;
@@ -3433,7 +3610,7 @@ export class UltraVoiceBridge {
       this.input?.overlap?.close();
       const remaining=this.room?.drain?.();
       if (remaining?.length) this.asr.append(remaining);
-      this.room?.reset(); this.roomTurn=null; this.openSpeech?.release();
+      this.room?.reset(); this.turnContext?.reset(); this.roomTurn=null; this.openSpeech?.release();
     }
     if (!this.held) return;
     // A fast camera close can resume Ultra before a previous playback
@@ -3499,7 +3676,7 @@ export class UltraVoiceBridge {
    * The floor judge's word on what was said over a script ('cut', 'dropped', 'none'). Cut: the script stops and the
    * answer to the words goes on. Dropped: the words were not for V; the answer to them is stopped and the script plays on.
    */
-  floorVerdict(outcome, {clearedResponseId, playedText} = {}) {
+  floorVerdict(outcome, {clearedResponseId, playedText, observedId} = {}) {
     // Keep the reference to the playing line even if the newer draft expires.
     const answer = this.response?.live && this.response.floor ? this.response : null;
     if (this.input?.draft?.floor) this.input.expireDraft?.();
@@ -3507,16 +3684,20 @@ export class UltraVoiceBridge {
     if (outcome === 'dropped' && this.floor && !this.input) { this.floor.dismissed = true; return; }
     const script = this.scriptBehind(answer);
     if (outcome === 'cut') {
-      const active = this.agentFloor && [...this.responses].find(r => r.id === clearedResponseId);
-      const sent=this.agentFloor && clearedResponseId!=null &&
-        this.completedReply?.id===clearedResponseId && this.completedReply.sent;
+      // A local cut can know the cursor without the relay having sent
+      // a clear yet. Only the relay's clearedResponseId suppresses it.
+      const id=clearedResponseId ?? observedId;
+      if (this.agentFloor) this.turnContext?.cut(id,playedText);
+      const active = this.agentFloor && [...this.responses].find(r => r.id === id);
+      const sent=this.agentFloor && id!=null &&
+        this.completedReply?.id===id && this.completedReply.sent;
       const plan = this.agentFloor && (sent || active?.message?.content || active?.said.join('') ||
-        this.history.findLast(m => m.playoutId === clearedResponseId)?.content);
+        this.history.findLast(m => m.playoutId === id)?.content);
       if (script || answer) this.stopAll('addressed', answer, clearedResponseId);
       // TTS may already have finished and left responses while the browser
       // is still playing. Commit the same prefix used by the slide bookmark.
-      if ((this.goal?.preparedSlides || this.agentFloor) && clearedResponseId && typeof playedText === 'string') {
-        const at = this.history.findLastIndex(m => m.playoutId === clearedResponseId);
+      if ((this.goal?.preparedSlides || this.agentFloor) && id && typeof playedText === 'string') {
+        const at = this.history.findLastIndex(m => m.playoutId === id);
         if (at >= 0) {
           const message = this.history[at];
           if (plan && plan.startsWith(playedText)) {
@@ -3574,7 +3755,14 @@ export class UltraVoiceBridge {
       this.response=response.behind;
       this.audioResponseId=response.behind.id;
     }
-    if (weighing === false && toV && response.live && response.floor && this.response === response) this.floorVerdict('cut');
+    if (weighing === false && toV && response.live && response.floor && this.response === response) {
+      // A final may precede the first frame of the previous answer. By
+      // the time Ultra yields, the browser may already be playing it.
+      const id=this.turnContext && this.agentFloor && response.behind?.id;
+      const live=id && id===this.lastSpokenId && this.request.spokenSoFar?.();
+      this.floorVerdict('cut',live?.responseId===id && id ?
+        {observedId:id,playedText:live.playedText} : undefined);
+    }
   }
 
   fail(error) {

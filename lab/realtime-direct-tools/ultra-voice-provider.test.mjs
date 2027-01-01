@@ -1818,6 +1818,34 @@ test('goal notes wait for pending tools and cancellation preserves other work an
   b.close();
 });
 
+test('Ultra fallback carries only the current piece pronunciation, including after a dialect switch', async () => {
+  const requests=[];
+  const fetchImpl=async (_,request)=>{
+    requests.push(JSON.parse(request.body).req_params);
+    return new Response(JSON.stringify({data:'AQI='})+'\n');
+  };
+  const pcm=[];
+  const options={speaker:'test',speechRate:-8,onPcm:p=>pcm.push(p)};
+  const speak=createUltraSpeech({apiKey:'fixture',multilingual:true,fetchImpl});
+  for (const [language,expected] of [
+    ['fr',{explicit_language:'fr'}],['zh',null],['ja',{explicit_language:'ja'}],
+    ['zh-CN-x-shanghai',{explicit_dialect:'shanghai'}],['en',null],
+    ['yue',{explicit_dialect:'yue'}],['zh-CN-x-sichuan',{explicit_dialect:'sichuan'}],
+    ['ko',{explicit_language:'ko'}],['auto',null],['zh-CN-x-unknown',null],
+    ['fr][lang:ja',null],['constructor',null],[undefined,null],
+  ]) {
+    await speak('same [lang:fr] text',{...options,language});
+    assert.deepEqual(requests.at(-1),{text:'same [lang:fr] text',speaker:'test',
+      ...(expected && {additions:JSON.stringify(expected)}),
+      audio_params:{format:'pcm',sample_rate:24000,speech_rate:-8}});
+  }
+  const original=createUltraSpeech({apiKey:'fixture',fetchImpl});
+  await original('Bonjour.',{...options,language:'fr'});
+  assert.equal(Object.hasOwn(requests.at(-1),'additions'),false);
+  assert.equal(pcm.length,requests.length);
+  assert.ok(pcm.every(p=>p.equals(Buffer.from([1,2]))));
+});
+
 test('Ultra sends the relative rate only for a paced utterance', async () => {
   const audio = [];
   const speak = createUltraSpeech({apiKey:'fixture', fetchImpl:async (_, request) => {
@@ -2829,4 +2857,50 @@ test('two final prefix votes can pause continuous speech after the third draft, 
     assert.equal(reads.length,3);
     assert.deepEqual(b.history,[]);
   }
+});
+
+test('turn observations follow real microphone finals, stay out of ASR and never schedule speech', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:10000});
+  const h=harness({options:{floorAnswer:()=>false,agentFloor:true,turnContext:true,now:Date.now},
+    replies:[[{type:'text',text:'…'}],[{type:'text',text:'从岸边开始。'}]]});
+  t.after(()=>h.bridge.close());await h.bridge.connect();
+  const asr=[], say=(text,start_time,end_time)=>h.bridge.heard({body:{result:{utterances:[
+    {text,start_time,end_time,definite:true,additions:{source:'seed-realtime'}}]}}});
+  h.bridge.asr.conversation={caller:text=>asr.push(text)};
+  say('让我想想。',100,1100);await advance(t);await advance(t,30000);
+  assert.equal(h.requests.length,1);assert.equal(h.audio.length,0);
+  say('你来开个头。',29100,30100);await advance(t);await advance(t,1);
+  assert.equal(h.requests.length,2);
+  const current=h.requests[1].messages.at(-1);
+  assert.match(current.content,/静听[\s\S]+间隔 28\.00 秒/u);
+  assert.equal(h.bridge.history.find(m=>m.role==='user').content,'让我想想。你来开个头。');
+  assert.deepEqual(asr,['让我想想。','你来开个头。']);
+  assert.deepEqual(h.transcripts.filter(m=>m.role==='user').map(m=>m.text),asr);
+  assert.deepEqual(wordsOf(h),['从岸边开始。']);
+});
+
+test('a delayed floor review passes its wait to the same joined caller, including with different source estimates',async t=>{
+  const h=harness({options:{floorAnswer:()=>false,agentFloor:true,turnContext:true},
+    replies:[[{type:'text',text:'…'}]]});
+  const b=h.bridge;
+  t.after(()=>b.close());await b.connect();
+  const msg={role:'user',content:'慢点。'};
+  b.history.push(msg);
+  b.turnContext.remember(msg,null,msg.content,{start:700,end:1400});
+  await b.runTurn({floor:true});
+  assert.equal(b.yieldedMessage,msg);
+  const last={role:'user',content:'慢点。好了。'};
+  b.turnContext.remember(last,msg,'好了。',{start:6500,end:7200});
+  b.history=[last];b.yieldedMessage=last;
+  b.room={multiple:()=>true,microphoneTurn:()=>'turn',listened:()=>false,
+    content:()=> '说话人 C：慢点。\n说话人 A：好了。',
+    sections:()=>[{text:'慢点。'},{text:'好了。'}],close(){}};
+  const request=b.messagesWith();
+  assert.doesNotMatch(request[0].content,/已经停下，把话让给对方/u);
+  assert.equal(request.at(-2).role,'system');
+  assert.match(request.at(-2).content,/已经停下，把话让给对方/u);
+  assert.match(request[0].content,/设备估计.*不代表在对谁说话/u);
+  assert.match(request.at(-1).content,/静听.*说话人 C：慢点。[\s\S]*新收到[\s\S]*间隔 5\.10 秒.*说话人 A：好了。/u);
+  assert.equal(b.history[0].content,'慢点。好了。');
+  assert.equal(h.audio.length,0);
 });
