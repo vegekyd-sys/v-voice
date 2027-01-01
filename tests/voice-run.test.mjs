@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {once} from 'node:events';
+import {EventEmitter, once} from 'node:events';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
@@ -36,6 +36,30 @@ test('hosted Ultra pins one ASR transport per deployment with isolated transcrip
   assert.equal(a.multilingual, true);
   assert.ok(a.conversation);
   assert.notEqual(a.conversation, b.conversation);
+});
+test('only the Cloud Run deployment can opt Seed 2.5 into the lower ASR delay', async () => {
+  const key = {VOLCENGINE_REALTIME_API_KEY: 'fixture'};
+  const model = 'seed-asr-realtime-2.5-261225';
+  assert.throws(() => runAsr({...key, VOICE_RUN_ASR_DELAY: 'low'}));
+  assert.throws(() => runAsr({...key, VOICE_ULTRA_ASR: model, VOICE_RUN_ASR_DELAY: 'unknown'}));
+  for (const option of [undefined, 'medium', 'low']) {
+    const {createAsr} = runAsr({...key, VOICE_ULTRA_ASR: model, VOICE_RUN_ASR_DELAY: option});
+    const wire = new EventEmitter();
+    let session;
+    wire.send = (data) => { session = JSON.parse(data).session; };
+    wire.close = () => { wire.readyState = 3; };
+    const asr = createAsr({
+      transcriptionDelay: option === 'low' ? 'medium' : 'low',
+      createWebSocket: () => wire,
+    });
+    const connected = asr.connect();
+    wire.readyState = 1;
+    wire.emit('open');
+    wire.emit('message', Buffer.from('{"type":"session.created"}'));
+    await connected;
+    assert.deepEqual(session.audio.input.transcription, {model, delay: option || 'medium'});
+    asr.close();
+  }
 });
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const until = async (fn) => {

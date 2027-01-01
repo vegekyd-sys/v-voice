@@ -55,6 +55,7 @@ test "${actual##*@}" = "$IMAGE_DIGEST"
 云端按已配置的供应商开放模型。上线前逐项核对目录和路由。
 
 - `VOLCENGINE_REALTIME_API_KEY` 供 SeedRealtime、SeedDuplex 和语音合成使用。Ultra 可配置单独的 `VOLCENGINE_ASR_API_KEY`。`VOICE_ULTRA_ASR=seed-asr-realtime-2.5-261225` 使用单路 medium 和本通话已确认的短上下文，省略该项时使用已有的 2.0 路径。两者采用[同一流式识别商品](https://docs.volcengine.com/docs/doubao-voice/billing-instructions?lang=zh)。
+- 仅对 Seed 2.5 可选 `VOICE_RUN_ASR_DELAY=low`，默认 `medium`。这是[火山转写档位](https://docs.volcengine.com/docs/doubao-voice/real-time-speech-recognition-best-practice?lang=zh)，与 Fireworks 推理强度相互独立。切换前比较相同双人样本的旁话误停、停声时间、改题和续讲。
 - Ultra 直连需要 `VOICE_RUN_NEXUS_KEY` 和从已知订阅账号独立核对的 `VOICE_RUN_NEXUS_ACCOUNT_SHA256`。摘要的输入是去掉 `accounts/` 前缀的账号 ID，不带换行。启动、接听和推理都会校验，成功结果最多缓存 60 秒。确认月度和 5 小时窗口有效且均未用尽。回答固定走 Fireworks 1214 UltraFast、Low。只判断让话的请求使用同一模型关闭推理。拒绝其他模型的流式回执和 OpenRouter 配置。[Nexus 用量](https://docs.fireworks.ai/nexus/plans)可能延后几分钟更新，单次回执的公开价不能证明订阅实际扣款。
 - 按需配置 `GOOGLE_API_KEY` 或 `XAI_API_KEY`。缺少密钥的模型不进入目录。试用适配器可单独提供 V Voice Cloud 的表情判断。此引擎没有搜图端点。切换完整站点前需要保留既有的搜图能力并逐项验证。
 - `--guarded-comparison` 构建仅供获准的合成样本对照。它需要独立身份、受限的既有推理接口和单独的测试进程。常规包不含该入口，对照包不带部署配方。`comparison: true` 与 `planVerified: false` 表示只能验证旧接口返回的模型，不能证明引擎离开旧接口后可用。
