@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-minutes-chat-20261231",
-  "version": "voice-minutes-chat.20261231.1",
-  "entryCommit": "10381d5272b052633889149e2fd9d83ab15073a6",
-  "deviceEntryCommit": "10381d5272b052633889149e2fd9d83ab15073a6",
-  "filesSha256": "8e9d1b46316d8277d4afe9242d11b3fec946b677db74afec34a7953041da044b",
-  "registration": "voice-minutes-chat-20261231/release.json",
-  "previousEntryCommit": "033f64b3634e664d5b3a253e07bbb2ec547b18c1",
+  "release": "voice-ultra-turns-20270101",
+  "version": "voice-ultra-turns.20270101.1",
+  "entryCommit": "9c06622efa58257e4fdd005fbdad28fee96a955c",
+  "deviceEntryCommit": "9c06622efa58257e4fdd005fbdad28fee96a955c",
+  "filesSha256": "0e2d350b594055e9cee8eb79914319774799d4c59a6dc94412e708610fdee469",
+  "registration": "voice-ultra-turns-20270101/release.json",
+  "previousEntryCommit": "10381d5272b052633889149e2fd9d83ab15073a6",
   "gatewayRestartRequired": false,
-  "validatedAt": "2027-01-01T00:02:13+08:00",
-  "runtimeDifference": "飞书电话纪要使用蓝色电话图标和行内话题标题，底部整行可打开完整对话。保留原有会话绑定和历史纪要。"
+  "validatedAt": "2027-01-01T10:11:35+08:00",
+  "runtimeDifference": "Ultra 改用单路火山 2.5 中档，携带本通最近对话并参考播放位置、间隔和说话人线索决定接话。首页移除打断回看入口。设备节点沿用原模型。"
 }
