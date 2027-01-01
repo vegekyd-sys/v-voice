@@ -11,9 +11,10 @@ import {grokTextMeter} from './api-prices.mjs';
 import {isCall} from './catalog.mjs';
 import {reactionChannel} from './reactions.mjs';
 
-export function voiceService({tls,accounts,providers,ledger}) {
+export function voiceService({tls,accounts,providers,ledger,run}) {
   for(const [sha256,account] of accounts??[])ledger.bootstrap({...account,sha256});
-  const server=createServer(tls,siteApi(ledger,providers));
+  const api=siteApi(ledger,providers);
+  const server=run?run.createServer(api):createServer(tls,api);
   const sockets=new WebSocketServer({noServer:true,maxPayload:limit,perMessageDeflate:false});
   const active=new Map();
   server.on('upgrade',(req,socket,head)=>{
@@ -22,9 +23,11 @@ export function voiceService({tls,accounts,providers,ledger}) {
     const model=req.url==='/v1/ultra'?'ultra':/^\/v1\/call\/([a-z0-9-]+)$/.exec(req.url)?.[1];
     if(!account?.enabled||(!probe&&(!isCall(model)||!permitted(account,providers).includes(model))))return socket.destroy();
     const {tenant,concurrency}=account;
+    if(!probe&&run?.join({tenant,model,req,socket,head,sockets}))return;
     if(!probe&&((active.get(tenant)??0)>=concurrency||ledger.available(tenant)<=0))return socket.destroy();
-    sockets.handleUpgrade(req,socket,head,ws=>{
-      ws.on('error',()=>ws.terminate());
+    sockets.handleUpgrade(req,socket,head,raw=>{
+      raw.on('error',()=>raw.terminate());
+      const ws=run&&!probe?run.wrap(raw,tenant,model):raw;
       if (probe) {
         // Same authenticated PCM framing, no model, tool dispatch or ledger entry.
         const stop=setTimeout(()=>ws.terminate(),30000);
@@ -38,7 +41,7 @@ export function voiceService({tls,accounts,providers,ledger}) {
       // ws writes in a burst may coalesce into a 16 KiB TLS record. Keep
       // records small too, so the first PCM message can actually be read
       // before the rest of a cold TCP window arrives.
-      socket.setMaxSendFragment(2048);
+      socket.setMaxSendFragment?.(2048);
       active.set(tenant,(active.get(tenant)??0)+1);
       let bridge,call,mark,textItems,reactions,alive=true,started=false,inputRate,outcome;
       let pendingAction=false,opening=false;
@@ -140,6 +143,7 @@ export function voiceService({tls,accounts,providers,ledger}) {
         bridge=model!=='ultra'?providers.native[model](request,m,call.usage)
           :new UltraVoiceBridge(request,{...metered(providers,call.usage),speaker:m.speaker,
           agentFloor:m.agentFloor===true,resume:m.resume});
+        if(run&&m.continuation)run.restore(bridge,model,m.continuation);
         await bridge.connect();
         if(!started&&ws.readyState===1)request.onReady();
       }
@@ -155,6 +159,10 @@ export function voiceService({tls,accounts,providers,ledger}) {
           const m=JSON.parse(data);
           if (!opening && m.op==='open') {opening=true;void start(m).catch(()=>stop('setup-failed'));return;}
           if (!started) throw Error();
+          if(run&&m.op==='run.checkpoint'){
+            run.checkpoint(ws,model,bridge,state,pendingAction);
+            return;
+          }
           if(m.op==='reaction'){void reactions?.receive(m);return;}
           if (m.op==='benchmark.speechEnd') {mark=performance.now();return;}
           if(m.op==='picture'){

@@ -1,0 +1,71 @@
+import {createHash} from 'node:crypto';
+import {nexusModel} from '../lab/realtime-direct-tools/cloud-wire.mjs';
+import {
+  createUltraChat,
+  ULTRA_MODEL,
+  ULTRA_ENDPOINT,
+} from '../lab/realtime-direct-tools/ultra-voice-provider.mjs';
+import {planWindows} from '../scripts/relay-usage/nexus.mjs';
+
+// A successful inference response alone cannot distinguish Nexus from a
+// platform API key. Pin the operator's subscription account and check the
+// user-specific plan windows through Fireworks, without logging identity.
+export function runNexus({apiKey, accountHash, fetchImpl = fetch, now = Date.now}) {
+  if (ULTRA_MODEL !== nexusModel || !apiKey || !/^[a-f0-9]{64}$/.test(accountHash))
+    throw Error('Nexus subscription identity required');
+  const headers = {authorization: 'Bearer ' + apiKey};
+  let validUntil = 0,
+    loading;
+  async function verify() {
+    const windows = await planWindows(async (path) => {
+      const response = await fetchImpl('https://api.fireworks.ai' + path, {
+        method: 'GET',
+        headers,
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw Error('Nexus plan unavailable');
+      if (path === '/verifyApiKey') {
+        const account = response.headers.get('x-fireworks-account-id')?.replace(/^accounts\//, '');
+        if (!account || createHash('sha256').update(account).digest('hex') !== accountHash)
+          throw Error('Unexpected Nexus account');
+      }
+      return response;
+    }, now());
+    if (windows.length !== 2 || windows.some((w) => w.used >= 100))
+      throw Error('Nexus allowance unavailable');
+    validUntil = Math.min(now() + 60000, ...windows.map((w) => w.reset * 1000));
+    return windows;
+  }
+  const check = () => (loading ??= verify().finally(() => (loading = null)));
+  const chat = createUltraChat({
+    model: nexusModel,
+    effort: 'low',
+    fetchImpl: async (url, options) => {
+      const body = JSON.parse(options.body);
+      if (
+        url !== ULTRA_ENDPOINT ||
+        options.method !== 'POST' ||
+        body.model !== nexusModel ||
+        !body.stream ||
+        !['low', 'none'].includes(body.reasoning_effort)
+      )
+        throw Error('Invalid inference route');
+      if (!(validUntil > now())) await check();
+      const response = await fetchImpl(ULTRA_ENDPOINT, {
+        method: 'POST',
+        headers: {...headers, 'content-type': 'application/json'},
+        body: options.body,
+        signal: options.signal,
+        redirect: 'error',
+      });
+      if (!response.ok) {
+        validUntil = 0;
+        await response.body?.cancel();
+        throw Error('Nexus request failed');
+      }
+      return response;
+    },
+  });
+  return {model: nexusModel, chat, check};
+}

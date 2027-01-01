@@ -7,7 +7,7 @@ const units=value=>Number.isSafeInteger(value) && value>=0 && value<=1e12;
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const decode=row=>row&&({...JSON.parse(row.profile),revision:row.revision});
 const validId=id=>typeof id==='string' && /^[a-z0-9_-]{1,80}$/i.test(id);
-const initialUsage=()=>({audioBytes16k:0,ttsChars:0,ttsFailed:0,prompt:0,cached:0,completion:0,
+export const initialUsage=()=>({audioBytes16k:0,ttsChars:0,ttsFailed:0,prompt:0,cached:0,completion:0,
   chatRequests:0,receipts:0,reportedUsdMicros:0,inputTicks:0,outputBytes:0,images:0,frames:0});
 
 export function ledger(file,{trial=true}={}) {

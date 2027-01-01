@@ -17,7 +17,8 @@ const commit=git('rev-parse','HEAD'),target=resolve(process.argv[2]);
 await mkdir(target,{recursive:false});
 const dependencies=['ws','pinyin-pro','opencc-js','stripe'];
 const output=await build({
-  absWorkingDir:root,entryPoints:['cloud/main.mjs','cloud/nexus-broker.mjs','cloud/portal-main.mjs'],
+  absWorkingDir:root,entryPoints:['cloud/main.mjs','cloud/nexus-broker.mjs','cloud/portal-main.mjs','cloud/run.mjs'],
+  define:{VOICE_CLOUD_BUILD:'true'},
   platform:'node',target:'node22',format:'esm',charset:'utf8',bundle:true,packages:'external',
   // The personal service's unused lazy loader is tree-shaken. No operator
   // adapter, private configuration or local path is bundled into either entry.
@@ -41,9 +42,9 @@ for(const meta of Object.values(output.metafile.outputs)){
       throw Error('Review external service import '+dependency.path);
   }
 }
-for(const name of ['main.mjs','nexus-broker.mjs','portal-main.mjs']){
+for(const name of ['main.mjs','nexus-broker.mjs','portal-main.mjs','run.mjs']){
   const text=await readFile(join(target,name),'utf8');
-  if(/openrouter\.ai\/api|\/opt\/openclaw-voice|天懿|\/Users\//iu.test(text))
+  if(/openrouter\.ai\/api|\/opt\/openclaw-voice|天懿|\/Users\/|prepareSecretsRuntimeSnapshot/iu.test(text))
     throw Error('Review service-only build boundary in '+name);
 }
 for(const file of ['admin.css','index.html','admin.mjs'])await cp(join(root,'cloud/admin',file),join(target,'admin',file));

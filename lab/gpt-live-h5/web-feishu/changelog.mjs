@@ -1,4 +1,12 @@
 // Only the hosted connector installs these entries into its customer feed.
+const RUN_UPDATE = {
+  version:'voice-cloud.20270101.1',date:'2027-01-01',status:'candidate-validation',
+  title:'长通话自动续接',
+  items:[
+    '使用新版云端引擎时，电话会在连接到期前尝试续接。成功续接后可以继续交谈，不用重新拨号。',
+    '续接前后的通话用量合并为一笔账单。连接失败时可以在通话详单核对结算状态。',
+  ],
+};
 const ROLE_UPDATE = {
   version:'voice-cloud.20261231.4',date:'2026-12-31',status:'candidate-validation',
   title:'同一套电话，自选头像与表情',
@@ -36,7 +44,7 @@ const VOICE_PORTAL_CANDIDATE_UPDATE = {
   ],
 };
 // The standalone build displays only updates relevant to installed customers.
-export const CLOUD_UPDATES = [ROLE_UPDATE,API_RATES_UPDATE,FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
+export const CLOUD_UPDATES = [RUN_UPDATE,ROLE_UPDATE,API_RATES_UPDATE,FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
   version:'voice-cloud.20261226.1', date:'2026-12-26', title:'语音服务与讲解配图',
   items:[
     '可以在设置里选择本站开通的语音模型。Ultra、豆包、Gemini Live 和 Grok Voice 由语音云提供，GPT Live 使用本站自己的登录。',

@@ -1,0 +1,213 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {randomBytes, createHash} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
+import {WebSocket} from 'ws';
+import {worker} from '../cloud/run-worker.mjs';
+import {RunCall, runRelay} from '../cloud/run-relay.mjs';
+import {runNexus} from '../cloud/run-provider.mjs';
+import {nexusModel, write} from '../lab/realtime-direct-tools/cloud-wire.mjs';
+import {SEEDUPLEX_VOICES} from '../lab/seeduplex-realtime-provider.mjs';
+import {CloudBridge} from '../lab/realtime-direct-tools/cloud-connector.mjs';
+import {deliveryMeter} from '../cloud/edge.mjs';
+import {ledger} from '../cloud/ledger.mjs';
+import {apiRates, apiTariff} from '../cloud/api-prices.mjs';
+const sha = (s) => createHash('sha256').update(s).digest('hex');
+const until = async (fn) => {
+  for (let i = 0; i < 600; i++) {
+    if (fn()) return;
+    await delay(5);
+  }
+  assert.fail('operation did not complete');
+};
+async function setup(t) {
+  const token = randomBytes(32).toString('hex');
+  const traces = [],
+    prompts = [],
+    events = [],
+    input = [],
+    audio = [];
+  let opens = 0,
+    slot = 0;
+  const providers = {
+    ultraModel: nexusModel,
+    createAsr: () => ({
+      async connect() {
+        opens++;
+      },
+      append(pcm) {
+        input.push(...pcm);
+      },
+      close() {},
+    }),
+    async *chat({messages}) {
+      prompts.push(JSON.stringify(messages));
+      yield {
+        type: 'usage',
+        usage: {prompt_tokens: 10, completion_tokens: 5, prompt_tokens_details: {cached_tokens: 2}},
+      };
+      yield {type: 'text', text: '知道了。'};
+    },
+    async speak(_text, {onPcm}) {
+      onPcm(Buffer.alloc(960, 1));
+    },
+  };
+  const workers = await Promise.all(
+    [0, 1].map(async () => {
+      const server = worker({digest: sha(token), providers, record: (t) => traces.push(t), concurrency: 1});
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      t.after(() => server.close());
+      return 'http://127.0.0.1:' + server.address().port;
+    })
+  );
+  const connect = (id) =>
+    new WebSocket(workers[slot] + '/v1/ultra', {
+      headers: {authorization: 'Bearer ' + token, ...(id && {'x-voice-renew': id})},
+    });
+  const dial = () => new RunCall({connect, model: 'ultra', observe: (e) => events.push(e)});
+  const bridge = new CloudBridge(
+    {instructions: '测试', inputSampleRate: 16000, tools: [], onAudio: (b) => audio.push(b)},
+    {speaker: SEEDUPLEX_VOICES.xiaohe},
+    dial
+  );
+  t.after(() => bridge.close());
+  return {
+    workers,
+    token,
+    bridge,
+    traces,
+    events,
+    input,
+    audio,
+    prompts,
+    opens: () => opens,
+    move: () => (slot = 1),
+  };
+}
+
+test('Cloud Run rejects an untrusted relay before upgrade and never exposes a wallet', async (t) => {
+  const {workers, token} = await setup(t);
+  const url = workers[0];
+  assert.equal((await fetch(url + '/v1/catalog')).status, 401);
+  const headers = {authorization: 'Bearer ' + token};
+  assert.equal(
+    (await fetch(url + '/v1/catalog', {headers: {...headers, origin: 'https://untrusted.invalid'}})).status,
+    401
+  );
+  assert.equal((await fetch(url + '/v1/admin', {headers})).status, 404);
+  assert.deepEqual((await (await fetch(url + '/v1/catalog', {headers})).json()).models, ['ultra']);
+  await assert.rejects(once(new WebSocket(url + '/v1/ultra'), 'open'));
+  assert.throws(() =>
+    runRelay({VOICE_RUN_ORIGIN: 'https://bad.example/', VOICE_RUN_TOKEN: token, VOICE_RUN_ID_FILE: '/id'})
+  );
+});
+
+test('live switch preserves the in-flight worker, PCM order, and exactly one logical receipt', async (t) => {
+  const a = await setup(t);
+  await a.bridge.connect();
+  const call = a.bridge.ws;
+  const db = ledger(':memory:');
+  t.after(() => db.close());
+  db.credit('trial', 'init', 10000000);
+  const bill = db.open('trial', apiRates(['ultra']), 'ultra', 1, nexusModel, 'delivered', apiTariff);
+  const meter = deliveryMeter('ultra', 16000, bill.usage);
+  bill.connected();
+  const expected = [];
+  for (let step = 0; step < 3; step++) {
+    call.renew();
+    for (let i = 0; i < 25; i++) {
+      const pcm = Buffer.alloc(640, step * 25 + i);
+      a.bridge.sendAudio(pcm);
+      expected.push(...pcm);
+      meter.input(pcm, true);
+      if (i === 5) await delay(2);
+    }
+    await until(() => a.events.length === step + 1);
+  }
+  await until(() => a.input.length >= expected.length);
+  assert.deepEqual(a.input, expected);
+  assert.deepEqual(
+    a.events.map((e) => e.mode),
+    ['live', 'live', 'live']
+  );
+  assert.equal(a.opens(), 1);
+  assert.equal(a.traces.length, 0);
+  a.bridge.close();
+  await until(() => a.traces.length === 1);
+  meter.close();
+  bill.settle('complete');
+  assert.equal(db.recent('trial').length, 2);
+  assert.equal(db.held('trial'), 0);
+  assert.equal(a.traces[0].usage.inputTicks, expected.length * 1.5);
+  assert.equal(bill.usage.inputTicks, expected.length * 1.5);
+});
+
+test('a new instance waits for quiet, restores the last question, and never repeats greeting or tools', async (t) => {
+  const a = await setup(t);
+  await a.bridge.connect();
+  const call = a.bridge.ws;
+  a.bridge.sendUserMessage('蓝鲸暗号');
+  await until(() => a.audio.length && !a.bridge.replyOpen());
+  a.move();
+  write(call, {op: 'state', paused: true});
+  call.renew();
+  await until(() => a.events.length);
+  assert.equal(a.events[0].event, 'retry');
+  assert.equal(a.opens(), 1);
+  write(call, {op: 'state', paused: false});
+  call.renew();
+  await until(() => a.events.length === 2);
+  assert.equal(a.events[1].mode, 'recall');
+  assert.equal(a.opens(), 2);
+  assert.equal(a.prompts.length, 1);
+  a.bridge.sendUserMessage('刚才的暗号是什么？');
+  await until(() => a.audio.length === 2);
+  assert.match(a.prompts[1], /蓝鲸暗号/);
+  assert.doesNotMatch(JSON.stringify(a.traces), /蓝鲸|暗号/);
+});
+
+test('a customer cannot inject internal renewal messages or a checkpoint', async (t) => {
+  for (const frame of [{op: 'run.checkpoint'}, {op: 'open', continuation: []}]) {
+    const a = await setup(t);
+    await a.bridge.connect();
+    const closed = once(a.bridge.ws, 'close');
+    write(a.bridge.ws, frame);
+    assert.equal((await closed)[0], 1006);
+  }
+});
+
+test('Nexus preflight rejects mismatched accounts and exhausted plans without an inference call', async () => {
+  let calls = 0,
+    usedPercent = 100;
+  const account = 'account-1',
+    endTime = new Date(Date.now() + 3600000).toISOString();
+  const fetchImpl = async (url, init) => {
+    assert.equal(init.redirect, 'error');
+    assert.equal(new URL(url).hostname, 'api.fireworks.ai');
+    if (url.endsWith('/verifyApiKey'))
+      return new Response(null, {
+        headers: {
+          'x-fireworks-account-id': 'accounts/' + account,
+          'x-fireworks-developer-email': 'test@example.org',
+        },
+      });
+    if (url.includes('/users?'))
+      return Response.json({users: [{name: 'accounts/' + account + '/users/example'}]});
+    if (url.endsWith('/nexusPlanUsage'))
+      return Response.json({monthly: {usedPercent, endTime}, rollingWindow: {usedPercent, endTime}});
+    calls++;
+    assert.equal(JSON.parse(init.body).model, nexusModel);
+    assert.equal(JSON.parse(init.body).reasoning_effort, 'low');
+    return new Response('data: [DONE]\n\n');
+  };
+  const route = (accountHash) => runNexus({apiKey: 'example', accountHash, fetchImpl});
+  await assert.rejects(route(sha('other')).check(), /account/);
+  const run = route(sha(account));
+  await assert.rejects(run.chat({messages: []}).next(), /allowance/);
+  assert.equal(calls, 0);
+  usedPercent = 8;
+  await run.chat({messages: []}).next();
+  assert.equal(calls, 1);
+});

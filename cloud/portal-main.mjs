@@ -9,6 +9,7 @@ import {identities} from './identity.mjs';
 import {importTrial, noteDirectCall} from './trial-import.mjs';
 import {stripeProcessor} from './stripe.mjs';
 import {edgeService} from './edge.mjs';
+import {runRelay} from './run-relay.mjs';
 import {reactionProvider} from './reactions.mjs';
 import {cloudConnection, siteRequest} from '../lab/realtime-direct-tools/cloud-connector.mjs';
 import {models} from './catalog.mjs';
@@ -42,15 +43,15 @@ if (action === 'serve') {
       edge.port > 65535 ||
       edge.port === port ||
       !site ||
-      edge.tenant !== site.tenant
+      edge.tenant !== site.tenant ||
+      (edge.worker !== undefined && edge.worker !== 'cloud-run')
     )
       throw Error('Invalid trial adapter');
     const adapter = await edgeService({
       tls: {cert: readFileSync(edge.cert), key: readFileSync(edge.key)},
       ledger: wallet,
       tenant: edge.tenant,
-      dial: cloudConnection(env),
-      request: siteRequest(env),
+      ...(edge.worker==='cloud-run' ? runRelay(env) : {dial: cloudConnection(env),request: siteRequest(env)}),
       reactions: reactionProvider(env.VOICE_CLOUD_REACTION_KEY),
     });
     services = adapter.services;
