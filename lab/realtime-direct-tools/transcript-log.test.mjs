@@ -500,8 +500,8 @@ test('ASR opening diagnostics accept a status or a fixed label without server er
  assert.deepEqual(rows.slice(1).map(r=>r.category),['http-429','http-503','transport',undefined,undefined,undefined]);
 });
 
-test('context receipts contain only status and latency, never dialogue',async t=>{
- const f=await fixture(t); f.created('v1','ultra');
+for (const provider of ['ultra','x']) test(provider+' context receipts contain only status and latency, never dialogue',async t=>{
+ const f=await fixture(t); f.created('v1',provider);
  const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-asr-seed-context',
    text:'SECRET',alternative:'SECRET',raw:'SECRET',language:'SECRET'};
  for(const kind of ['sent','applied','disabled']) assert(f.log.audit({...row,kind,ms:510}));
