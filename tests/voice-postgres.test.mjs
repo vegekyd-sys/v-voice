@@ -17,7 +17,7 @@ import {ledger} from '../cloud/ledger.mjs';
 import {orders} from '../cloud/orders.mjs';
 import {apiTariff} from '../cloud/api-prices.mjs';
 import {nexusModel} from '../lab/realtime-direct-tools/cloud-wire.mjs';
-import {sessionCookies} from '../cloud/hosted/link.mjs';
+import {sessionCookies, signature} from '../cloud/hosted/link.mjs';
 
 const bin = process.env.VOICE_PG_BIN;
 const origin = 'https://install.example',
@@ -120,10 +120,11 @@ test(
     const {token} = await doAdmin('create', profile);
     await doAdmin('create', {...profile, tenant: 'other'});
     await rootDb`insert into voice_trial.sites values('voice_meter','trial')`;
+    const proxy = randomBytes(32).toString('hex');
     const serve = preview({
       env: {VERCEL_ENV: 'preview', VERCEL_URL: host},
       db: sql,
-      config: {tenant: 'trial', origin, services: profile.models, proxy: randomBytes(32).toString('hex')},
+      config: {tenant: 'trial', origin, services: profile.models, proxy},
     });
     server = createServer(serve);
     server.listen(0, '127.0.0.1');
@@ -207,8 +208,29 @@ test(
       const actor = claims.find((c) => c.cookie).cookie;
       const result = await api('/control/overview', {}, actor);
       assert.equal(result.data.tenants.length, 2);
+      assert.equal(result.data.tenants[0].tenant, 'trial', 'open on the installed tenant after a reload');
       assert.doesNotMatch(JSON.stringify(result), /digest|verifier|password/);
       assert.equal((await api('/api/overview', {}, actor)).status, 401);
+    });
+    await t.test('both website entries return only the installed Cloud Run phones', async () => {
+      const path = 'api/overview', time = String(Date.now()), ip = '192.0.2.20';
+      const headers = {
+        origin,
+        'x-voice-time': time,
+        'x-voice-address': ip,
+        'x-voice-install': signature(proxy, time, 'POST', path, ip, {cookie: customer}, Buffer.from('{}')),
+      };
+      for (const extra of [{}, headers]) {
+        const {status, data} = await api('/' + path, {}, customer, extra);
+        assert.equal(status, 200);
+        assert.equal(data.phone, undefined);
+        assert.equal(data.feishu, extra === headers);
+        assert.deepEqual(data.installations, [
+          {label: '个人 V', href: origin + '/voice/run/'},
+          {label: 'Mirror V', href: origin + '/voice/run-mirror/'},
+        ]);
+      }
+      assert.equal((await api('/' + path, {tenant: 'other'}, customer, headers)).status, 403);
     });
     await t.test('concurrent simulation, approval, manual adjustment and idempotency', async () => {
       const payload = {

@@ -158,7 +158,8 @@ export function billing(sql, installations) {
     switch (route) {
       case 'overview': {
         const [rows, [counts]] = await Promise.all([
-          sql`select * from voice_trial.wallets order by tenant`,
+          sql`select * from voice_trial.wallets
+            order by case when tenant=${metadata.edgeTenant ?? null} then 0 else 1 end, tenant`,
           sql`select (select count(*) from voice_trial.reviews where decision is null) reviews,
             (select count(*) from voice_trial.topups where status='pending') orders`,
         ]);

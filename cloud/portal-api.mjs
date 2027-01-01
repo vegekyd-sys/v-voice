@@ -127,11 +127,10 @@ export function portal({
   const previews = trialLooks(looks, {trial: ledger.trial, site, edgeTenant, prefix});
   if (
     site &&
-    (!(hosted ? site.tenant === edgeTenant : ledger.profile(site.tenant)) ||
-      !/^https:\/\//.test(site.phone) ||
-      new URL(site.phone).origin !== base.origin ||
-      new URL(site.phone).pathname !== '/voice/cloud/' ||
-      site.phone !== base.origin + '/voice/cloud/' ||
+    (!ssl ||
+      (hosted
+        ? site.tenant !== edgeTenant || !hosted.installations?.length
+        : !ledger.profile(site.tenant) || site.phone !== base.origin + '/voice/cloud/') ||
       (site.key && !/^[0-9a-f]{64}$/.test(site.key)))
   )
     throw Error('Invalid site');
@@ -151,7 +150,7 @@ export function portal({
     )
       throw Error('Invalid phone link');
   }
-  if (site) phoneLinks.set(site.tenant, site.phone);
+  if (site && !hosted) phoneLinks.set(site.tenant, site.phone);
   const files = new Map();
   if (assets) {
     const load = name => assets instanceof Map ? assets.get(name) : readFileSync(new URL(name, assets));

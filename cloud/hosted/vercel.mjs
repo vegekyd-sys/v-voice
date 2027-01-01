@@ -29,7 +29,7 @@ export function preview({env, db, assets, config}) {
   const linked = portal({
     ...options,
     publicURL: origin + '/console/',
-    site: {tenant, phone: origin + '/voice/cloud/', key: proxy},
+    site: {tenant, key: proxy},
   });
   return async (req, res) => {
     res.setHeader('x-voice-portal', 'hosted');
