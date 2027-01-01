@@ -13,9 +13,10 @@ import {resolve, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
 
-const [artifacts, tls, pcmPath, consent, modelId] = process.argv.slice(2);
+const [artifacts, tls, pcmPath, consent, modelId, replay] = process.argv.slice(2);
+const statusLine = modelId === 'ultra' && replay === '--fixed-status';
 if (
-  process.argv.length !== 7 ||
+  process.argv.length !== (statusLine ? 8 : 7) ||
   consent !== '--paid-synthetic' ||
   !['seedrealtime', 'seeduplex', 'ultra'].includes(modelId)
 )
@@ -137,6 +138,7 @@ async function login(customer = false) {
   return post;
 }
 async function talk(customer) {
+  const fixed = statusLine ? (await load('realtime-direct-tools/task-progress')).TASK_FAILED_LINE : null;
   const voice = await hostedVoice({
     VOICE_CLOUD_URL: 'wss://127.0.0.1:' + edgePort + '/v1/ultra',
     VOICE_CLOUD_CA: cert,
@@ -146,6 +148,9 @@ async function talk(customer) {
   let first,
     heard = '',
     said = '',
+    synthesized = '',
+    speechChars = 0,
+    fixedSound = false,
     done = false,
     failed = false;
   const bridge = voice.bridge(
@@ -155,14 +160,21 @@ async function talk(customer) {
       wordless: 'drop',
       tools: [],
       nativeDuplex: modelId !== 'ultra',
-      onTranscript(role, line, final) {
+      onTranscript(role, line, final, source, meta) {
+        if (role === 'assistant' && final === false) {
+          speechChars += Array.from(line).length;
+          if (meta?.synthesisOnly) synthesized += line;
+        }
         if (final) {
           if (role === 'user') heard += line;
           else if (role === 'assistant') said += line;
         }
       },
       onAudio(bytes) {
-        if (voiced(bytes)) first ??= performance.now();
+        if (voiced(bytes)) {
+          first ??= performance.now();
+          if (synthesized) fixedSound = true;
+        }
       },
       onError() {
         failed = true;
@@ -187,7 +199,17 @@ async function talk(customer) {
     await wait(200);
     assert.equal((await live)?.account.active, 1);
     assert.ok(done && !failed && first && /天空|蓝色/.test(heard) && /散射|蓝光|蓝色光/.test(said));
-    return {connectedMs: Math.round(connected - start), firstPcmMs: Math.round(first - zero)};
+    if (statusLine) {
+      assert.ok(fixed && !synthesized);
+      done = false;
+      bridge.speakProgress(fixed, {source: 'task-progress'});
+      const deadline = performance.now() + 10000;
+      while (!done && !failed && performance.now() < deadline) await wait(20);
+      assert.ok(done && !failed && fixedSound);
+      assert.equal(synthesized, fixed);
+    }
+    return {connectedMs: Math.round(connected - start), firstPcmMs: Math.round(first - zero),
+      ...(statusLine && {fixedChars: Array.from(synthesized).length, speechChars})};
   } finally {
     bridge.close();
   }
@@ -257,6 +279,11 @@ try {
     modelId === 'ultra' ? (await load('realtime-direct-tools/cloud-wire')).nexusModel : modelId
   );
   assert.equal(row.detail.unconfirmed, 0);
+  if (statusLine) {
+    assert.equal(row.detail.usage.receipts, 1);
+    assert.equal(row.detail.usage.chatRequests, 1);
+    assert.equal(row.detail.qty.ttsChars, times.speechChars);
+  }
   assert.ok(row.delta < 0 && -row.delta === 2 * row.detail.cost);
   assert.equal(visible[0].delta, row.delta);
   assert.equal(visible[0].detail.cost, undefined);

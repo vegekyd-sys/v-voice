@@ -2561,7 +2561,7 @@ export class UltraVoiceBridge {
    * A new reply. A caller's new turn replaces what V is saying (`replace`); a tool round or a host line follows it
    * instead; one over a script the floor judge is weighing (`floor`) runs beside it until the judge has spoken.
    */
-  beginResponse({source, opening, openSpeech, receiptId, leadIn = false, audioGate = null, replace = false, floor = false, holdMs = 0, waitForTail = false} = {}) {
+  beginResponse({source, opening, openSpeech, receiptId, leadIn = false, audioGate = null, replace = false, floor = false, holdMs = 0, waitForTail = false, synthesisOnly = false} = {}) {
     const previous = this.response?.live ? this.response : null;
     if (replace && !floor && !waitForTail && (previous || this.clientPlaying)) this.clearResponse('response-replaced');
     const response = {id: randomUUID(), controller: new AbortController(), said: [], source, live: true, floor, streamingVoice:Boolean(openSpeech)};
@@ -2665,7 +2665,10 @@ export class UltraVoiceBridge {
         // first audible piece. Now we know which sentence is being said.
         if (response.said.length === 1 && this.deferredResult) this.flushResult();
         if (response.following) queueMicrotask(()=>this.reviewFollowing(response));
-        this.request.onTranscript?.('assistant', caption, false, source, {responseId: response.id});
+        // Only the worker's fixed-line paths can omit a chat receipt.
+        // The source label and utterance text can both come from the site.
+        this.request.onTranscript?.('assistant', caption, false, source, {responseId: response.id,
+          ...(synthesisOnly && this.request.meterDelivery && {synthesisOnly:true})});
       },
       emit: pcm => {
         if (!response.live) return;
@@ -3683,7 +3686,7 @@ export class UltraVoiceBridge {
   }
 
   sayLine(item,receipt) {
-    const response = this.beginResponse({source:item.source});
+    const response = this.beginResponse({source:item.source,synthesisOnly:true});
     if (receipt) this.traceResult(receipt,response);
     response.origin=receipt?.origin;
     response.message = {role: 'assistant', content: item.text, ...(this.agentFloor && {playoutId:response.id})};
@@ -3721,7 +3724,7 @@ export class UltraVoiceBridge {
     if (!clean(text) || this.closed || !this.idle()) throw Error('Invalid opening');
     let release;
     const audioGate = new Promise(resolve => { release = resolve; });
-    const response = this.beginResponse({audioGate});
+    const response = this.beginResponse({audioGate,synthesisOnly:true});
     response.speech.add(text);
     const finished = this.finishResponse(response);
     return () => {

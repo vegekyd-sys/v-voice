@@ -18,6 +18,7 @@ import {
   CloudBridge,
 } from '../lab/realtime-direct-tools/cloud-connector.mjs';
 import {SEEDUPLEX_VOICES} from '../lab/seeduplex-realtime-provider.mjs';
+import {TASK_FAILED_LINE} from '../lab/realtime-direct-tools/task-progress.mjs';
 
 const rates = {
   asrSeconds: 100,
@@ -50,6 +51,38 @@ test('a discarded answer cannot freeze a bill for a playback vote, or hide missi
     m.close();
     assert.equal(call.settle().unconfirmed,unconfirmed);
     assert.equal(db.held('site')>0,Boolean(unconfirmed));
+    db.close();
+  }
+});
+test('fixed Ultra lines pay for delivered TTS only, never exempt answer IDs with missing or conflicting receipts', () => {
+  for (const mode of ['fixed', 'text-only', 'mixed', 'collision', 'control', 'unknown', 'tts-failed']) {
+    const db = ledger(':memory:');
+    db.credit('site', 'trial', 1e6);
+    const call = db.open('site', rates);
+    const meter = deliveryMeter('ultra', 24000, call.usage);
+    const id = 'status';
+    const caption = meta => meter.output({
+      op: 'onTranscript', args: ['assistant', TASK_FAILED_LINE, false, 'task-progress', meta],
+    });
+    const report = data => meter.output({op: 'onDiagnostic', args: [data]});
+    caption({responseId: mode === 'unknown' ? '' : id, synthesisOnly: mode !== 'text-only'});
+    if (mode === 'fixed') caption({responseId: id, synthesisOnly: true});
+    if (mode === 'mixed') caption({responseId: id});
+    if (mode === 'collision') report({
+      stage: 'ultra-turn', responseId: id, usage: {prompt: 10, completion: 6},
+    });
+    if (mode === 'control') report({
+      stage: 'ultra-turn', responseId: id, playbackOnly: true, usage: null, chars: 0, tools: [],
+    });
+    if (mode === 'tts-failed') report({stage: 'ultra-tts-failed'});
+    meter.close();
+    const detail = call.settle();
+    assert.equal(db.held('site') > 0, mode !== 'fixed', mode);
+    if (mode === 'fixed') {
+      assert.equal(detail.usage.chatRequests, 0);
+      assert.equal(detail.qty.ttsChars, 2 * Array.from(TASK_FAILED_LINE).length);
+      assert.equal(db.balance('site'), 1e6 - 2 * rates.ttsChars * detail.qty.ttsChars);
+    }
     db.close();
   }
 });
@@ -248,12 +281,16 @@ test(
     assert.equal(upstream.statement('original').entries[0].detail.usage.reactionReceipts, undefined);
     assert.equal(db.held('site'), 0);
     const sound = [],
-      receipts = [];
+      receipts = [],
+      fixed = [];
     const second = hosted.bridge(
       {
         inputSampleRate: 16000,
         instructions: 'private',
         onAudio: pcm => sound.push(pcm),
+        onTranscript: (role, text, final, source, meta) => {
+          if (role === 'assistant' && !final && meta?.synthesisOnly) fixed.push(text);
+        },
         onDiagnostic: e => {
           if (e.stage === 'ultra-turn') receipts.push(e);
         },
@@ -268,6 +305,9 @@ test(
     for (let i = 0; i < 100 && (!sound.length || !receipts.length); i++) await wait(15);
     assert.ok(sound.length);
     assert.equal(receipts.length, 1);
+    second.speakProgress(TASK_FAILED_LINE, {source: 'task-progress'});
+    for (let i = 0; i < 100 && fixed.join('') !== TASK_FAILED_LINE; i++) await wait(15);
+    assert.equal(fixed.join(''), TASK_FAILED_LINE);
     second.close();
     await once(second.ws, 'close');
     for (let i = 0; i < 50 && db.pending('site').length; i++) await wait(10);
@@ -278,7 +318,10 @@ test(
     assert.equal(row.detail.qty.cached, 4);
     assert.equal(row.detail.qty.reactionInput, 20);
     assert.equal(row.detail.usage.reactionReceipts, 1);
-    assert.ok(row.detail.qty.ttsChars > 0);
+    assert.ok(row.detail.qty.ttsChars > Array.from(TASK_FAILED_LINE).length);
+    assert.equal(row.detail.usage.chatRequests, 1);
+    assert.equal(row.detail.usage.receipts, 1);
+    assert.equal(db.held('site'), 0);
     assert.ok(row.delta < 0);
     assert.equal(row.detail.route, nexusModel);
     assert.doesNotMatch(JSON.stringify(db.statement('site')), /private|你好/);

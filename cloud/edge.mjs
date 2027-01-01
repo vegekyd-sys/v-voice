@@ -15,6 +15,7 @@ export function deliveryMeter(model, rate, u) {
   const textItems = model === 'grok' ? grokTextMeter(u) : null;
   const turns = new Set(),
     controls = new Set(),
+    synthesized = new Set(),
     spoken = new Set(),
     typing = new Map();
   let missing = false;
@@ -51,7 +52,10 @@ export function deliveryMeter(model, rate, u) {
       if (role === 'assistant' && final === false && typeof caption === 'string') {
         // Count each released caption once. Final transcripts overlap them.
         u.ttsChars += Array.from(caption).length;
-        if (meta?.responseId) spoken.add(meta.responseId);
+        const id = meta?.responseId;
+        if (typeof id !== 'string' || !id) missing = true;
+        else if (meta.synthesisOnly === true) synthesized.add(id);
+        else spoken.add(id);
       }
     }
     if (data.op !== 'onDiagnostic') return;
@@ -81,7 +85,11 @@ export function deliveryMeter(model, rate, u) {
   }
   function close() {
     if (typing.size) u.ttsFailed++;
-    if (model === 'ultra' && (missing || (u.outputBytes && !u.ttsChars) || [...spoken].some(id => !turns.has(id))))
+    // A fixed greeting or site-supplied task status only incurred TTS.
+    // A missing, mixed or contradictory classification still needs review.
+    if (model === 'ultra' && (missing || (u.outputBytes && !u.ttsChars) ||
+        [...spoken].some(id => !turns.has(id)) ||
+        [...synthesized].some(id => turns.has(id) || controls.has(id) || spoken.has(id))))
       u.chatRequests++;
   }
   return {input, output, close};

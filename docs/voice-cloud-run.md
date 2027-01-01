@@ -94,6 +94,8 @@ node scripts/candidate/run-trial-call.mjs "$PACK_ROOT" "$TLS_DIR" "$PCM" --paid-
 
 可单独指定 `seeduplex` 或 `ultra`。这个短测的首音是首个有效 PCM。完整播放器的首音、打断后实际停声、连续 75 分钟和资源成本均需另测。
 
+为 `ultra` 追加 `--fixed-status` 可以在回复后播报一条固定的任务失败提示。它不调用 Gateway。测试校验两段语音都有声音、总合成字符数吻合、仅一张回答回执、挂断后预留归零。固定提示由引擎标记，仅凭文案或站点传入的来源不能免除回执检查。新引擎和计量端需配套使用。
+
 ### 在安装包上复测首音、插话和长通话
 
 同样需要付费合成测试授权。`scripts/candidate/run-phone-probe.mjs` 只接回环测试站和选定的 Cloud Run 服务。用空白内存账本、固定的合成人员身份和拒绝真实任务的 Gateway。它运行安装包的接听逻辑、播放队列和实际 AudioWorklet 代码。用 48 kHz 模拟音频设备时钟，每 20 毫秒送一帧 24 kHz 麦克风输入。此测试不验证手机权限、扬声器回声、飞书真实登录或任务执行。

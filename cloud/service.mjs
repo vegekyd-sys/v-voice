@@ -101,6 +101,7 @@ export function voiceService({tls,accounts,providers,ledger,run}) {
           instructions:m.instructions,inputSampleRate:m.inputSampleRate,tools,wordless:m.wordless,
           boardHintRules:m.boardHintRules,agentYield:m.agentYield===true,
           streamingPreviews:Boolean(run && model==='ultra' && m.floorSync===true),
+          meterDelivery:model==='ultra',
           pausedOnDevice:()=>state.paused,spokenSoFar:()=>state.position,scriptedPlaying:()=>state.scripted,
           awaitingFloorAnswer:()=>state.waiting,isPlaybackEcho:(text,opts)=>echo.echo(text,opts),
           ...(m.floorSync===true&&{
