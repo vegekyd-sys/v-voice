@@ -2741,6 +2741,7 @@ export class UltraVoiceBridge {
       else this.request.onBoardNotes(board);
     };
     let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
+    let playbackOnly = false;
     try {
       // A time-aligned streaming fragment can help the spoken conversation,
       // but is not a confirmed instruction to perform an action.
@@ -2811,6 +2812,9 @@ export class UltraVoiceBridge {
           restart?.controller.abort();
           if (decision === 'keep' || decision === 'listen') {
             draft.controller.abort();
+            // A disposable, tool-free playback vote replaces the unused answer.
+            // Its control character is never a delivered model completion.
+            playbackOnly = true;
             stream = [{type:'text', text:decision === 'keep' ? '-' : '…'}];
           } else stream = answer;
         }
@@ -3041,6 +3045,7 @@ export class UltraVoiceBridge {
     const report = {stage: 'ultra-turn', responseId: response.id, speculated: Boolean(speculation), ...(speculation && speechEnd ? {speculatedBeforeEndMs: Math.round(speechEnd - speculation.startedAt)} : {}),
       firstReasoningMs: firstReasoning === null ? null : Math.round(firstReasoning - base), firstTextMs: firstText === null ? null : Math.round(firstText - base),
       tools: calls?.map(call => call.name) ?? [], chars: Array.from(spoken).length,
+      ...(playbackOnly && !spoken && !calls?.length && !failure && !usage && {playbackOnly:true}),
       usage: usage ? {prompt: usage.prompt_tokens ?? null, completion: usage.completion_tokens ?? null, cached: usage.prompt_tokens_details?.cached_tokens ?? null} : null};
     // A fallback line can still play after an upstream failure. Keep
     // these turns identifiable without logging any provider response.

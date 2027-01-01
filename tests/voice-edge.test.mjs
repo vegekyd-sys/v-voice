@@ -37,6 +37,22 @@ const profile = tenant => ({
   enabled: true,
   concurrency: 1,
 });
+test('a discarded answer cannot freeze a bill for a playback vote, or hide missing delivered usage', () => {
+  const vote = {stage:'ultra-turn',responseId:'bg',playbackOnly:true,usage:null,chars:0,tools:[]};
+  for (const [extra,caption,unconfirmed] of [[{},false,0],[{failed:true},false,1],[{chars:2},false,1],
+    [{tools:['call']},false,1],[{playbackOnly:false},false,1],[{},true,1]]) {
+    const db=ledger(':memory:');
+    db.credit('site','trial',1e6);
+    const call=db.open('site',rates),m=deliveryMeter('ultra',24000,call.usage);
+    m.input(Buffer.alloc(48000),true);
+    m.output({op:'onDiagnostic',args:[{...vote,...extra}]});
+    if(caption)m.output({op:'onTranscript',args:['assistant','你好',false,null,{responseId:'bg'}]});
+    m.close();
+    assert.equal(call.settle().unconfirmed,unconfirmed);
+    assert.equal(db.held('site')>0,Boolean(unconfirmed));
+    db.close();
+  }
+});
 test('trial delivery meter counts PCM, successful captions and distinct verified usage, never final transcripts twice', () => {
   const db = ledger(':memory:');
   db.credit('site', 'trial', 1e6);

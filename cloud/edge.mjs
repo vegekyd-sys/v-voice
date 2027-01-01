@@ -14,6 +14,7 @@ const valid = n => Number.isSafeInteger(n) && n >= 0 && n <= 1e12;
 export function deliveryMeter(model, rate, u) {
   const textItems = model === 'grok' ? grokTextMeter(u) : null;
   const turns = new Set(),
+    controls = new Set(),
     spoken = new Set(),
     typing = new Map();
   let missing = false;
@@ -58,8 +59,15 @@ export function deliveryMeter(model, rate, u) {
     if (event.stage === 'ultra-tts-failed') u.ttsFailed++;
     if (event.stage === 'ultra-failed') missing = true;
     if (event.stage !== 'ultra-turn') return;
-    if (!event.responseId || turns.has(event.responseId)) {
+    if (!event.responseId || turns.has(event.responseId) || controls.has(event.responseId)) {
       missing = true;
+      return;
+    }
+    // Only a confirmed internal instruction to keep playing or listen can
+    // omit an answer receipt. A caption with this ID still fails close().
+    if (event.playbackOnly === true && event.usage === null && !event.failed &&
+        event.chars === 0 && Array.isArray(event.tools) && !event.tools.length) {
+      controls.add(event.responseId);
       return;
     }
     turns.add(event.responseId);
