@@ -129,6 +129,32 @@ test('Cloud Run rejects an untrusted relay before upgrade and never exposes a wa
   );
 });
 
+test('relay keeps only the current call’s Cloud Run affinity value across upgrades', async (t) => {
+  const a = await setup(t),
+    b = await setup(t);
+  await Promise.all([a.bridge.connect(), b.bridge.connect()]);
+  const call = a.bridge.ws,
+    hints = [];
+  const connect = call.connect;
+  call.connect = (id, cookie) => {
+    hints.push(cookie);
+    return connect(id);
+  };
+  const upgrade = (...cookies) => call.current.ws.emit('upgrade', {headers: {'set-cookie': cookies}});
+  upgrade('other=private; Secure', 'GAESA=invalid text', 'GAESA=sample_-1==; Path=/; Secure');
+  call.renew();
+  await until(() => a.events.length === 1);
+  upgrade('GAESA=invalid,other=value', 'session=private');
+  call.renew();
+  await until(() => a.events.length === 2);
+  upgrade('GAESA=updated; HttpOnly');
+  call.renew();
+  await until(() => a.events.length === 3);
+  assert.deepEqual(hints, ['GAESA=sample_-1==', 'GAESA=sample_-1==', 'GAESA=updated']);
+  assert.equal(b.bridge.ws.current.cookie, undefined);
+  assert.doesNotMatch(JSON.stringify(a.events), /GAESA|sample_|private/);
+});
+
 test('live switch preserves the in-flight worker, PCM order, and exactly one logical receipt', async (t) => {
   const a = await setup(t);
   await a.bridge.connect();

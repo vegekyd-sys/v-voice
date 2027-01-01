@@ -118,9 +118,11 @@ export class RunCall extends EventEmitter {
     const ws = this.connect(renew, cookie);
     const link = {ws};
     ws.on('upgrade', (res) => {
+      // Google sends GAESA on the WebSocket upgrade. Keep only that
+      // affinity hint for this call, never the complete Set-Cookie header.
       const item = res.headers['set-cookie']
         ?.map((v) => v.split(';')[0])
-        .find((s) => /^GOOGAPPUID=[a-zA-Z0-9+/_=.-]+$/.test(s));
+        .find((s) => /^(?:GAESA|GOOGAPPUID)=[a-zA-Z0-9+/_=.-]{1,4096}$/.test(s));
       link.cookie = item ?? cookie;
     });
     ws.on('ping', () => {
