@@ -23,12 +23,16 @@ test('web, bundled fallback and source manifest are all current',async()=>{
  await promisify(execFile)(process.execPath,['ios/scripts/sync-h5-shell.mjs','--check'],{cwd:new URL('../',import.meta.url)});
 });
 
-test('the App shell lets Amap\'s map load and nothing more: Amap scripts and data, eval and blob workers; no inline scripts, no frames',async()=>{
+test('the App shell pins its program bootstrap and allows only its own local frame',async()=>{
  const html=await readFile(new URL('../ios/VVoice/Resources/H5Shell/index.html',import.meta.url),'utf8');
  const csp=html.match(/Content-Security-Policy" content="([^"]+)"/u)[1];
  const rule=name=>csp.split(';').map(part=>part.trim().split(/\s+/u)).find(([key])=>key===name)?.slice(1)??[];
- assert.deepEqual(rule('script-src'),["'self'",'https://*.amap.com',"'unsafe-eval'"]);
+ const {startProgramFrame}=await import('../ios/H5/program-frame.mjs');
+ const {createHash}=await import('node:crypto');
+ const boot='('+startProgramFrame.toString()+')()';
+ assert.ok(html.includes('<script>'+boot+'</script>'));
+ assert.deepEqual(rule('script-src'),["'self'","'sha256-"+createHash('sha256').update(boot).digest('base64')+"'",'https://*.amap.com',"'unsafe-eval'"]);
  assert.deepEqual(rule('worker-src'),['blob:']);
  assert.ok(rule('connect-src').includes('https://*.amap.com')&&rule('connect-src').includes('https://*.autonavi.com'));
- assert.deepEqual(rule('frame-src'),["'none'"]);assert.deepEqual(rule('default-src'),["'none'"]);
+ assert.deepEqual(rule('frame-src'),['vvoice-h5://app/index.html']);assert.deepEqual(rule('default-src'),["'none'"]);
 });

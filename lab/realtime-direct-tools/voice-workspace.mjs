@@ -44,7 +44,7 @@ export const PROJECT_RULES = [
 
 // A workspace app travels only over the owning call's relay. It never
 // becomes part of a Markdown document, a shared lesson or a report.
-export function workspaceDisplay(send, timeoutMs = 4500) {
+export function workspaceDisplay(send, timeoutMs = 4500, settled = () => {}) {
   const pending = new Map();
   let closed = false, draft;
   return {
@@ -63,7 +63,7 @@ export function workspaceDisplay(send, timeoutMs = 4500) {
       if (closed) return {shown:false, error:'closed'};
       return new Promise(resolve => {
         const id = randomUUID();
-        const finish = value => { clearTimeout(timer); pending.delete(id); resolve(value); };
+        const finish = value => { clearTimeout(timer); pending.delete(id); resolve(value); settled(id); };
         const timer = setTimeout(() => finish({shown:false, error:'no-screen-receipt'}), timeoutMs);
         pending.set(id, finish);
         try {
@@ -86,6 +86,35 @@ export function workspaceDisplay(send, timeoutMs = 4500) {
     },
     close() { closed = true; for (const finish of pending.values()) finish({shown:false,error:'closed'}); },
   };
+}
+
+// Only the owner of the active native call can retrieve this data. A
+// screen command lives exactly as long as its original receipt waiter.
+export function nativeWorkspaceDisplay(signal,timeoutMs) {
+  const pending = new Map();
+  let draft;
+  const clear = id => {
+    if (pending.delete(id) || draft === id) {
+      if (draft === id) draft = null;
+      signal(id,'end');
+    }
+  };
+  const screen = workspaceDisplay(event => {
+    const {id,action,reading} = event;
+    if (action === 'discard') return clear(id);
+    if (draft && ['preparing','open','close'].includes(action)) clear(draft);
+    if (action === 'preparing') draft = id;
+    else pending.set(id,event);
+    signal(id,reading ? 'reading' : action);
+  },timeoutMs,clear);
+  return {...screen, page({id,receipt}) {
+    const event = pending.get(id);
+    if (!event) return null;
+    if (receipt === undefined) return {event};
+    if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return null;
+    screen.receive({...receipt,id});
+    return {ok:true};
+  }, close(){if(draft)clear(draft);screen.close();}};
 }
 
 // A run can span many tools and model continuations. Its presence on the

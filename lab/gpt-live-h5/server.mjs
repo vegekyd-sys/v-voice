@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {feishuDesktopContainer} from './feishu-desktop.mjs';
 import {once} from 'node:events';
+import {programSound} from './program-sound.mjs';
 import {phoneAssets} from './phone-assets.mjs';
 import {createImprovShow,directorCommand} from '../realtime-direct-tools/improv-live.mjs';
 import {modelTraits,RELAY_MODELS,traitsWith,traitsWithTrials} from '../realtime-direct-tools/capabilities.mjs';
@@ -90,6 +91,8 @@ let servedPageBuild;
 const PAGE_FEATURES = Object.freeze({
   board: params => ({pathname: '/api/board', params: {...params, collect: true}}),
   'board-image': params => ({pathname: '/api/board-image', params: {...params, inline: true}}),
+  'board-app': params => ({pathname:'/api/native-board-app',params}),
+  'board-media': params => ({pathname:'/api/native-board-media',params}),
   'board-assets': params => ({pathname: '/api/board-assets', params}),
   // V speaking up on its own about what the camera shows (a model with the proactiveSpeech trait).
   proactive: params => ({pathname: '/api/proactive', params}),
@@ -338,13 +341,16 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     return traits.directVision===true;
   };
   const visionAllowed = binding => ['personal-tianyi','feishu-current'].includes(binding.permissionProfile) && phoneModels().some(m => m.directVision && m.available);
-  // Server binding, not a model string in a URL, owns the project. Native,
-  // lesson-only and non-owner entries never inherit the web trial.
+  // The App may have a device grant or an older personal link. Both use
+  // readVisitor, including revocation. Transport flags never establish identity.
   const project=gateway?.ownerWorkspace ?? (gateway?.labSession ? gateway : null);
-  const workspaceEntry=(binding,req)=>Boolean(hosted && req &&
-    (candidateRelease || (gateway?.ownerWorkspace?.ready && project.projectSession===binding.sessionKey)) &&
-    binding.permissionProfile==='personal-tianyi' && binding.id==='tianyi' && !binding.gateway &&
-    !iosBindings?.read(req,binding) && !readVisitor(req,binding)?.lessonOnly);
+  const workspaceEntry=(binding,req)=>{
+    if(!hosted || !req || binding.permissionProfile!=='personal-tianyi' ||
+       binding.id!=='tianyi' || binding.gateway) return false;
+    if(!candidateRelease && !(gateway?.ownerWorkspace?.ready && project.projectSession===binding.sessionKey)) return false;
+    const visitor=readVisitor(req,binding);
+    return Boolean(visitor && !visitor.lessonOnly);
+  };
   const entryModels = (binding,req) => phoneModels().flatMap(m => {
     if (modelTraits(m.id).workspace && !workspaceEntry(binding,req)) return [];
     if (!m.directVision || visionAllowed(binding)) return [m];
@@ -503,7 +509,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if(!directVoice||!directVoice.models().some(m=>m.id===params.model&&m.available))return reply(400,{error:enableGrok?'当前访客电话请选择小何或 Grok。':'当前访客电话请选择小何。'});
     }
     if (modelTraits(params.model).workspace &&
-        (params.nativeRuntimeVersion || unidentified || !entryModels(binding,req).some(m=>m.id===params.model && m.available)))
+        (unidentified || !entryModels(binding,req).some(m=>m.id===params.model && m.available)))
       return reply(403,{error:'这个入口未开放 X'});
     if (releaseGate.blocked()) return reply(503,{error:"V 正在更新，请稍后重新拨号。"});
     if (!backendReady()) return reply(503,{error:"V 后端正在重新连接，请稍后重拨。"});
@@ -785,6 +791,26 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           res.destroy();
         }
         return;
+      }
+      // FilmSound downloads over HTTPS, outside the WebView cookie jar.
+      // An active native call may lend its currently displayed track once.
+      // Recheck the original binding and the project's live exposure on GET.
+      if (req.method==='GET' && /^\/board-shared\/[a-f0-9]{48}\.mp4$/u.test(pathname)) {
+        const key=pathname.slice('/board-shared/'.length,-4);
+        const context=[...contexts.values()].find(c=>c.active?.programSound?.key===key);
+        const owner=context?.active, ticket=owner?.programSound;
+        if(!ticket)return json(res,404,{});
+        delete owner.programSound;
+        const valid=()=>context.active===owner && workspaceEntry(ticket.binding,{headers:{cookie:owner.cookie}});
+        if(ticket.until<Date.now() || !valid())return json(res,404,{});
+        const abort=new AbortController();
+        res.once('close',()=>abort.abort());
+        const file=await Promise.resolve().then(()=>project.readProjectAsset(owner.reservation.voiceSessionId,ticket.id)).catch(()=>null);
+        const bytes=file && valid() && await programSound(file,abort.signal);
+        if(!bytes || !valid())return json(res,404,{});
+        res.writeHead(200,{'content-type':'video/mp4','content-length':bytes.length,'cache-control':'private, no-store',
+          'x-content-type-options':'nosniff','referrer-policy':'no-referrer'});
+        return res.end(bytes);
       }
       if ((req.method === 'GET' || req.method === 'HEAD') && pathname.startsWith('/board-shared/')) {
         const lent = lentPictures.get(/^\/board-shared\/([a-f0-9]{32})\.(?:jpg|png|webp)$/u.exec(pathname)?.[1]);
@@ -1412,11 +1438,31 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       }
       if (!context.active || params.voiceSessionId !== context.active.reservation.voiceSessionId) return json(res, 409, { error: "通话已结束，请重新开始" });
       context.active.touchedAt = Date.now();
-      if (pathname==='/api/project-asset' && project) {
+      if (pathname==='/api/native-board-app' || pathname==='/api/native-board-media') {
+        if (!context.active.direct || !context.active.reservation.nativeRuntime || !modelTraits(context.active.reservation.provider).workspace ||
+            !workspaceEntry(binding,req)) return json(res,404,{});
+        if (pathname==='/api/native-board-app') {
+          const result=directVoice.workspacePage(params.voiceSessionId,params);
+          return json(res,result?200:404,result??{});
+        }
+      }
+      if ((pathname==='/api/project-asset' || pathname==='/api/native-board-media') && project) {
         const owner=context.active;
         if (!owner?.direct || owner.sessionKey!==(project.projectSession??project.labSession) || typeof params.id!=='string') return json(res,404,{});
         const file=await Promise.resolve().then(()=>project.readProjectAsset?.(params.voiceSessionId,params.id)).catch(()=>null);
         if (!file || context.active!==owner) return json(res,404,{});
+        if (pathname==='/api/native-board-media') {
+          if (params.sound===true && /^(audio|video)\//u.test(file.mime)) {
+            const key=randomBytes(24).toString('hex');
+            owner.programSound={key,binding,id:params.id,until:Date.now()+30000};
+            return json(res,200,{url:publicOrigin+basePath+'/board-shared/'+key+'.mp4'});
+          }
+          // The installed App's JSON bridge accepts at most 2 MiB per reply.
+          const offset=params.offset;
+          if (!Number.isSafeInteger(offset) || offset<0 || offset>=file.bytes.length) return json(res,400,{});
+          const bytes=file.bytes.subarray(offset,offset+1024*1024);
+          return json(res,200,{mime:file.mime,total:file.bytes.length,bytes:bytes.toString('base64')});
+        }
         res.writeHead(200,{'Content-Type':file.mime,'Content-Length':file.bytes.length,'Cache-Control':'private, no-store',
           'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});
         return res.end(file.bytes);

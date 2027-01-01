@@ -229,6 +229,61 @@ import VVoiceCore
         try await until { try await web.evaluateJavaScript("document.querySelector('#readerBody img') !== null") as? Bool == true }
         XCTAssertTrue(call.active)
     }
+    func testOwnerXScreenReceipts() async throws {
+        let call = try await client()
+        try await until { !call.modelOptions.isEmpty }
+        try await command("x-mode")
+        await call.refreshOptions()
+        let host = H5WebHost(call: call, onError: { XCTFail($0) })
+        host.latest = H5Snapshot.make(call, visible: true)
+        let web = host.makeWebView()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        window.rootViewController!.view.addSubview(web)
+        web.frame = window.rootViewController!.view.bounds
+        defer {
+            window.isHidden = true
+            previous?.makeKeyAndVisible()
+            host.dispose()
+            web.configuration.userContentController.removeScriptMessageHandler(forName: "voice", contentWorld: .page)
+        }
+        try await until { host.ready }
+        try await until { call.model.rawValue == "ultra" }
+        host.update(H5Snapshot.make(call, visible: true), foreground: true)
+        try await until { try await web.evaluateJavaScript("document.getElementById('modelName')?.textContent") as? String == "Ultra" }
+        _ = try await web.evaluateJavaScript("document.getElementById('modelTrigger').click()")
+        let option = "[...document.querySelectorAll('#modelMenu button')].find(b=>b.textContent==='X' && !b.disabled)"
+        try await until { try await web.evaluateJavaScript("!!"+option) as? Bool == true }
+        _ = try await web.evaluateJavaScript(option+".click()")
+        try await until { call.model.rawValue == "x" }
+        try await call.startOrContinue()
+        let dial = try await stats()
+        XCTAssertEqual((dial["lastSessionRequest"] as? [String: Any])?["model"] as? String, "x")
+        XCTAssertEqual(call.nativeRuntimeVersion, 1)
+        for (index, id) in ["ix-open", "ix-click"].enumerated() {
+            try await command("event", event: ["type":"board.signal","callId":id,"stage":index == 0 ? "open" : "click"])
+            try await until { call.tasks.contains { $0.id == id } }
+            host.update(H5Snapshot.make(call, visible: true), foreground: true)
+            try await until { ((try await self.stats())["xReceipts"] as? [[String:Any]])?.count == index + 1 }
+            let state = try await stats()
+            let result = try XCTUnwrap((state["xReceipts"] as? [[String:Any]])?.last)
+            XCTAssertEqual(result["id"] as? String, id)
+            XCTAssertEqual(result["shown"] as? Bool, true, String(describing: result))
+            XCTAssertEqual(result["buttons"] as? [String], ["开始"])
+            let text = try XCTUnwrap(result["text"] as? String)
+            XCTAssertTrue(text.contains("null"), text) // opaque frame, no parent DOM
+            XCTAssertTrue(text.hasSuffix(index == 0 ? "10" : "9"), text)
+            try await command("event", event: ["type":"board.signal","callId":id,"stage":"end"])
+            try await until { !call.tasks.contains { $0.id == id } }
+            host.update(H5Snapshot.make(call, visible: true), foreground: true)
+        }
+        await call.end()
+        host.update(H5Snapshot.make(call, visible: true), foreground: true)
+        try await until { call.model.rawValue == "ultra" }
+    }
     func testUltraRoom() async throws {
         let call = try await client()
         try await until { !call.modelOptions.isEmpty }

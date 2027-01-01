@@ -19,6 +19,7 @@ let fastMode=false,fastReject=false,fastWrongOwner=false,fastDials=0,statusReque
 let failSockets=0,failSocketsAfter='none',failedSockets=0;
 let deviceLocation=null,locationResults=[],systemBackgroundReady=false;
 let presentationRequests=0;
+let xMode=false,xReceipts=[];
 let nativeMode=false,speakerMode=false,runtimeMode=false,nativeRuntime=null,lastSessionRequest=null;
 let shellDelayMS=0;
 let lastOffer=null,offerReply=null;const eventClients=new Set();
@@ -68,7 +69,7 @@ const server=createServer(async(req,res)=>{
  const bytes=Buffer.concat(chunks);
  let body={}; if(req.headers['content-type']!=='image/jpeg')try{body=JSON.parse(bytes.toString()||'{}');}catch{}
  const send=(status,value)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value));};
- if(path==='/fixture/state')return send(200,{failedSockets,uploadedPhotoBytes,pageVersionRequests,boardRequests,boardImages,fastDials,statusRequests,sessionRequests,active,sessions,inputBytes,zeroBytes,inputFrames,inputActiveFrames,peakInputRMS,opusPackets,opusActivePackets,uplinkMarks,mediaStats,lastPlaybackStats,media,playbackDrained,playbackStarts,greetings,heartbeats,closeRequests,closeAttempts,redialCloses,presentationRequests,acknowledgements,supplements,avatarRequests,avatarEvents,lastSessionRequest,shellRequests,shellRedirects,lastOffer,locationResults,systemBackgroundReady});
+ if(path==='/fixture/state')return send(200,{xReceipts,failedSockets,uploadedPhotoBytes,pageVersionRequests,boardRequests,boardImages,fastDials,statusRequests,sessionRequests,active,sessions,inputBytes,zeroBytes,inputFrames,inputActiveFrames,peakInputRMS,opusPackets,opusActivePackets,uplinkMarks,mediaStats,lastPlaybackStats,media,playbackDrained,playbackStarts,greetings,heartbeats,closeRequests,closeAttempts,redialCloses,presentationRequests,acknowledgements,supplements,avatarRequests,avatarEvents,lastSessionRequest,shellRequests,shellRedirects,lastOffer,locationResults,systemBackgroundReady});
  if(path==='/fixture/redirect-target'){shellRedirects++;return send(200,{});}
  if(path==='/voice/ios-shell-release.json'){
    shellRequests.push({cookie:!!req.headers.cookie,authorization:!!req.headers.authorization});
@@ -108,6 +109,8 @@ const server=createServer(async(req,res)=>{
    if(body.command==='native-mode')nativeMode=true;
    if(body.command==='speaker-mode')speakerMode=true;
    if(body.command==='runtime-mode')runtimeMode=true;
+   if(body.command==='x-mode'){xMode=true;runtimeMode=true;boardMode=true;}
+   if(body.command==='reset'){xMode=false;xReceipts=[];}
    if(body.command==='media-mode')mediaMode=true;
    if(body.command==='uplink-lag')emit({type:'uplink.lag',behind:body.behind===true,lagMs:Number(body.lagMs)||0});
    if(body.command==='speakers-demo'){
@@ -183,7 +186,15 @@ const server=createServer(async(req,res)=>{
    return send(200,servedPage==='other'?{build:'0123456789ab',updated:'2026-12-01'}:{build,updated});
  }
  // The service's default model, as /api/status names it (none here unless Grok is hidden): the page starts on it.
- if(path==='/voice/api/page/default-model')return send(200,{defaultModel:hideGrok?'seeduplex':null});
+ if(path==='/voice/api/page/default-model')return send(200,{defaultModel:xMode?'ultra':hideGrok?'seeduplex':null});
+ if(path==='/voice/api/page/board-app' && xMode){
+   if(!active || body.voiceSessionId!==active || lastSessionRequest?.model!=='x')return send(409,{error:'Stale owner'});
+   const {id,receipt}=body;
+   if(receipt){xReceipts.push({id,...receipt});return send(200,{ok:true});}
+   const html='<div id="surface"></div><button onclick="document.getElementById(\'count\').textContent--">开始</button><b id="count">10</b>'+
+     '<script>let label="exposed";try{parent.document.body}catch{label=self.origin}document.getElementById("surface").textContent=label</script>';
+   return send(200,{event:{id,type:'board.app',...(id==='ix-open'?{action:'open',title:'倒计时',html}:{action:'click',button:'开始'})}});
+ }
  if(path==='/voice/api/page/board'){
    if(filmURL&&body.voiceSessionId===active)return send(200,{ops:[{op:'sync',scene:{serial:1,rev:1,title:'',blocks:[{id:'w1',t:'work',asset:'a1'}]}},{op:'done',reason:'making',rev:1}]});
    if(!boardMode)return send(404,{error:'没有这个入口'});
@@ -228,7 +239,7 @@ const server=createServer(async(req,res)=>{
    supplements.push({text:body.text,mode:body.mode});return send(200,{ok:true,forwardedToVoice:true,queued:false});
  }
  if(path==='/voice/api/status')statusRequests++;
- if(path==='/voice/api/status')return send(200,{...(fastMode?{nativeDialVersion:1}:{}),...(mediaMode?{nativeMediaVersion:1}:{}),...(runtimeMode?{nativeFeatures:['caption','resume']}:{}),...(nativeMode?{phoneInputPolicy:'native'}:{}),ready:true,preview:false,...(hideGrok?{defaultModel:'seeduplex'}:{}),comparisonAvailable:!hideGrok,models:[...(runtimeMode?[{id:'ultra',label:'Ultra',available:true,nativeTransport:'gateway-relay'}]:[]),{id:'seedrealtime',label:'豆包 SeedRealtime 1.0',available:true,directVision:true,nativeTransport:'gateway-relay'},{id:'future-relay-model',label:'服务新模型',available:true,nativeTransport:'gateway-relay',nativeVoiceSelection:true,voice:'bright',voices:[{id:'bright',label:'明亮'},{id:'warm',label:'柔和'}]},{id:'unsupported-transport',label:'尚未支持的传输',available:true,nativeTransport:'future-transport'},{id:'gpt-live',label:'GPT Live',available:true},{id:'seeduplex',label:'豆包 SeedDuplex',available:true},{id:'grok',label:'Grok Voice 3.0',available:true,voices:[{id:'iris',label:'Iris'},{id:'eve',label:'Eve'}],speed:1.2,expressiveTags:true}].filter(m=>!hideGrok||m.id!=='grok'),activeCall:Boolean(active)});
+ if(path==='/voice/api/status')return send(200,{...(fastMode?{nativeDialVersion:1}:{}),...(mediaMode?{nativeMediaVersion:1}:{}),...(runtimeMode?{nativeFeatures:['caption','resume']}:{}),...(nativeMode?{phoneInputPolicy:'native'}:{}),ready:true,preview:false,...(hideGrok?{defaultModel:'seeduplex'}:{}),comparisonAvailable:!hideGrok,models:[...(xMode?[{id:'x',label:'X',available:true,nativeTransport:'gateway-relay'}]:[]),...(runtimeMode?[{id:'ultra',label:'Ultra',available:true,nativeTransport:'gateway-relay'}]:[]),{id:'seedrealtime',label:'豆包 SeedRealtime 1.0',available:true,directVision:true,nativeTransport:'gateway-relay'},{id:'future-relay-model',label:'服务新模型',available:true,nativeTransport:'gateway-relay',nativeVoiceSelection:true,voice:'bright',voices:[{id:'bright',label:'明亮'},{id:'warm',label:'柔和'}]},{id:'unsupported-transport',label:'尚未支持的传输',available:true,nativeTransport:'future-transport'},{id:'gpt-live',label:'GPT Live',available:true},{id:'seeduplex',label:'豆包 SeedDuplex',available:true},{id:'grok',label:'Grok Voice 3.0',available:true,voices:[{id:'iris',label:'Iris'},{id:'eve',label:'Eve'}],speed:1.2,expressiveTags:true}].filter(m=>!hideGrok||m.id!=='grok'),activeCall:Boolean(active)});
  if(path==='/voice/api/session'){
    sessionRequests++;
    lastSessionRequest=body;

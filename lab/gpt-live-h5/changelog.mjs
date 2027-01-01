@@ -287,6 +287,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-x.20270101.3',date:'2027-01-01',
+    title:'iPhone 上也能选 X',status:'released',
+    items:[
+      '已开通的「我的 V」可以在拨号前点 Ultra，选 X。下次回到拨号首页仍默认用 Ultra。',
+      'X 和网页电话共用 V 的工具、技能和工作区。可以在手机上打开之前保存的互动讲解，边聊边改。',
+    ],
+  },
+  {
     version:'voice-x.20270101.2',date:'2027-01-01',
     title:'选 X，边聊边做',status:'released',
     items:[
