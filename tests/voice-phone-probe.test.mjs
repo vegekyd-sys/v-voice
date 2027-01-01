@@ -7,6 +7,7 @@ import {
   lengthSeconds,
   longSchedule,
   packet,
+  playbackLatency,
   trimSpeech,
 } from '../scripts/candidate/phone-probe.mjs';
 
@@ -61,6 +62,27 @@ test('the 75 minute plan exercises live input at renewal, over one hour, and bef
   assert.ok(!checkProbe('cut', '刚才讲到七个朋友'));
   assert.ok(checkProbe('cut', '7。'));
   assert.equal(checkProbe('more', '续讲'), null);
+});
+
+test('H5 first sound statistics count repeated questions and omit the bystander and incomplete runs', () => {
+  const turns = [
+    {name: 'sky', speakerMs: 2162},
+    {name: 'aside'},
+    {name: 'math', speakerMs: 2201},
+    {name: 'math', speakerMs: 2060},
+  ];
+  assert.deepEqual(playbackLatency(turns), {
+    count: 3, minMs: 2060, medianMs: 2162, p95Ms: 2201, maxMs: 2201, slowestReply: 2,
+  });
+  const series = Array.from({length: 20}, (_, i) => ({name: 'math', speakerMs: 2000 - i}));
+  assert.deepEqual(playbackLatency(series), {
+    count: 20, minMs: 1981, medianMs: 1990.5, p95Ms: 1999, maxMs: 2000, slowestReply: 1,
+  });
+  assert.equal(playbackLatency([]), null);
+  assert.equal(playbackLatency([{name: 'aside'}]), null);
+  for (const speakerMs of [undefined, null, -1, Infinity, '1000']) {
+    assert.equal(playbackLatency([...turns, {name: 'sky', speakerMs}]), null);
+  }
 });
 
 test('an audible answer cannot make a mispriced or incomplete long call pass', () => {

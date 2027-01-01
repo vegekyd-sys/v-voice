@@ -51,6 +51,23 @@ export function checkProbe(name, text) {
   return null;
 }
 
+// One measurement per expected answer, from the end of the PCM question
+// to the first voiced speaker block. A missing answer must not improve p95.
+export function playbackLatency(questions) {
+  const values = questions.filter(q => q.name !== 'aside').map(q => q.speakerMs);
+  if (!values.length || !values.every(ms => Number.isSafeInteger(ms) && ms >= 0)) return null;
+  const ordered = values.toSorted((a, b) => a - b);
+  const n = ordered.length;
+  return {
+    count: n,
+    minMs: ordered[0],
+    medianMs: (ordered[Math.floor((n - 1) / 2)] + ordered[Math.floor(n / 2)]) / 2,
+    p95Ms: ordered[Math.ceil(n * 0.95) - 1],
+    maxMs: ordered[n - 1],
+    slowestReply: values.indexOf(ordered[n - 1]) + 1,
+  };
+}
+
 export function checkBill(rows, {held, frames, model, tariff, route}) {
   const [row] = rows;
   if (rows.length !== 1 || held !== 0 || !(row.delta < 0)) throw Error('Unsettled phone account');

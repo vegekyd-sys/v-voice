@@ -2,6 +2,8 @@
 
 2027-01-01，`voice-cloud.20270101.1`，PR #487。区域为 `asia-northeast3`。
 
+后续版本已在首尔两个私测入口启用[独立订阅直连](../voice-cloud-20270101-nexus/acceptance.md)。下文保留本轮的部署状态和对照数据。
+
 **结论**　SeedRealtime 和 SeedDuplex 已在标准服务验证独立运行。Ultra 的长通话经过原有 Fireworks Nexus 订阅接口，尚未通过独立订阅验收。Ultra 中档识别复测要 4.02 秒才停声，低延迟档未改善。暂不切换站点，不接入 Vercel 或 Supabase。
 
 本次使用首尔 V Clone 上的隔离进程、合成人声、测试身份及独立试用账本。真实模型会产生供应商用量，没有向客户扣款。用户正在使用的网页及飞书入口保持原路由。没有访问个人记忆、执行真实任务、发消息或改动新加坡 V。按[部署说明](../../voice-cloud-run.md)复测。

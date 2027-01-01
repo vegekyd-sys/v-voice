@@ -13,7 +13,7 @@ import {ledger} from '../../cloud/ledger.mjs';
 import {apiTariff} from '../../cloud/api-prices.mjs';
 import {edgeService} from '../../cloud/edge.mjs';
 import {nexusModel} from '../../lab/realtime-direct-tools/cloud-wire.mjs';
-import {packet, trimSpeech, longSchedule, lengthSeconds, checkProbe, checkBill} from './phone-probe.mjs';
+import {packet, trimSpeech, longSchedule, lengthSeconds, checkProbe, checkBill, playbackLatency} from './phone-probe.mjs';
 
 const [root, tlsDir, fixtures, consent, model, scenario, captureFile] = process.argv.slice(2);
 if (
@@ -331,7 +331,9 @@ function render(pump, samples, stereo) {
   first ??= t;
   replied = true;
   replies++;
-  log('speaker', {q: question, delay: Math.round(t - endsAt)});
+  const delay = Math.round(t - endsAt);
+  questions.at(-1).speakerMs = delay;
+  log('speaker', {q: question, delay});
 }
 const idle = Buffer.alloc(packet),
   windows = [
@@ -455,6 +457,7 @@ try {
     ok,
     frames,
     replies,
+    playbackLatency: replies === expected ? playbackLatency(questions) : null,
     checks: probes.length,
     mismatches,
     renewals,
