@@ -1,0 +1,12 @@
+{
+  "version": "voice-x.20270101.2",
+  "date": "2027-01-01",
+  "title": "选 X，边聊边做",
+  "status": "candidate-validation",
+  "previousRunningCommit": "9c06622efa58257e4fdd005fbdad28fee96a955c",
+  "gatewayRestartRequired": false,
+  "gatewayPrerequisite": "vegekyd-sys/v-openclaw-platform#884",
+  "scope": ["web", "devices"],
+  "enablement": "Personal web owner only, VOICE_X_OWNER=1. Ultra stays the default.",
+  "nativeInstall": false
+}

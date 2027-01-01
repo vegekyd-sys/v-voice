@@ -22,9 +22,10 @@ test('GPT Live 1.1 is selectable only when the service advertises it',()=>{
 });
 
 test('X is opt-in on an eligible personal entry, never a replacement for default Ultra',()=>{
- const models=['ultra','x'].map(id=>({id,available:true,nativeTransport:'gateway-relay'}));
+ const models=['ultra','x'].map(id=>({id,optIn:true,available:true,nativeTransport:'gateway-relay'}));
  const status={defaultModel:'ultra',models};
  assert.equal(phoneModelOptions(status,'x').model,'ultra');
+ assert.equal(phoneModelOptions({models:models.slice(1)},'x').model,null);
  assert.equal(phoneModelOptions(status,'ultra','x').model,'x');
  assert.equal(phoneModelOptions({...status,unidentified:true},'ultra','x').model,'ultra');
  assert.equal(phoneModelOptions({...status,models:models.slice(0,1)},'x','x').model,'ultra');

@@ -1,8 +1,8 @@
 // A scoped projection of the authenticated Gateway. No directory dump,
 // paths or guides in the dial-time prompt.
 import {pinyin} from 'pinyin-pro';
-import {guidePage,skillIndex,summary} from './vlab-skills.mjs';
-import {argumentHints,gatewayCalls,nativeRequest,readGuide} from './vlab-native.mjs';
+import {guidePage,skillIndex,summary} from './skills.mjs';
+import {argumentHints,gatewayCalls,nativeRequest,readGuide} from './native.mjs';
 
 const object=x=>x && typeof x==='object' && Object.getPrototypeOf(x)===Object.prototype;
 const only=(obj,fields)=>object(obj) && Object.keys(obj).every(k=>fields.includes(k));
@@ -87,12 +87,14 @@ function alternatives(items) {
   return names.join(', ');
 }
 
+export const WORKSPACE_CAPS=Object.freeze(['voice-direct-tools','voice-workspace-exec-v1']);
+
 export function createLibrary({client,sessionKey,enter,preview,now=Date.now}) {
   const scope={agentId:'makaron',sessionKey};
   const hints=argumentHints(preview);
   const request=nativeRequest({client,scope,enter});
   const effective=()=>client.request('tools.effective',scope,{timeoutMs:20000});
-  const skills=async()=>skillIndex(await client.request('skills.status',{agentId:'makaron'},{timeoutMs:5000}));
+  const skills=async()=>skillIndex(await client.request('skills.status',scope,{timeoutMs:5000}));
   // A single warm-up on the service, never on the call path. Subsequent
   // refreshes are coalesced. A miss doesn't disable project tools or calls.
   let snapshot,pending;
@@ -105,7 +107,8 @@ export function createLibrary({client,sessionKey,enter,preview,now=Date.now}) {
         return list;
       }).finally(()=>{ pending=null; });
   }
-  void tools().catch(()=>{});
+  const warm=()=>{void tools().catch(()=>{});};
+  if (client.ready!==false) warm();
   async function search(query,offset,miss=false) {
     const [t,s]=await Promise.all([tools().catch(()=>null),skills().catch(()=>null)]);
     if (!t && !s) return unavailable;
@@ -180,7 +183,7 @@ export function createLibrary({client,sessionKey,enter,preview,now=Date.now}) {
   }
 
   return {
-    request,
+    request,warm,
     openLibrary(target,audit,handlers) {
       if (target!==sessionKey) throw Error('Invalid project');
       const dispatch=gatewayCalls({request,sessionKey,turn:handlers?.turn});

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,realpath,readFile,readdir,rm,writeFile,symlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {sharedProjects} from '../scripts/candidate/vlab-project.mjs';
+import {sharedProjects} from '../lab/realtime-direct-tools/openclaw/project.mjs';
 import {labGateway} from '../scripts/candidate/vlab-gateway.mjs';
 import {createConversationEntries} from '../lib/conversation-entries.mjs';
 import {voiceWorkspace,workspaceDisplay} from '../lab/realtime-direct-tools/voice-workspace.mjs';
@@ -445,4 +445,25 @@ test('a late display receipt cannot replace the last confirmed program path',asy
   late.resolve({shown:true});
   assert.equal((await first).shown,false);
   assert.equal((await w.app.execute({action:'inspect'})).path,project+'/widgets/second.html');
+});
+
+test('the shared lab uses the production workspace capability only on its dedicated X connection',async t=>{
+  const {projects}=await fixture(t);
+  const opts=[],calls=[];
+  const gateway=await labGateway({port:24993,token:'fixture',sessionKey,projects,library:true,
+    lease:async()=>()=>{},connect:async options=>{
+      opts.push(options);
+      return {ready:true,stop(){},request:async(method,p)=>{
+        calls.push({which:opts.indexOf(options),method,p});
+        return {ok:true,output:{content:[{type:'text',text:'done'}]}};
+      }};
+    }});
+  t.after(()=>gateway.stop());
+  const invoke=gateway.openLibrary(sessionKey,()=>{});
+  assert.ok((await invoke({tool:'synthetic_new_task'},new AbortController().signal,'call')).ok);
+  assert.equal(opts[0].caps,undefined);
+  assert.deepEqual(opts[1].caps,['voice-direct-tools','voice-workspace-exec-v1']);
+  assert.equal(opts[1].subscribeSessions,false);
+  assert.ok(calls.some(c=>c.method==='tools.invoke'));
+  assert.ok(calls.every(c=>c.which===1 && c.p.sessionKey===sessionKey));
 });

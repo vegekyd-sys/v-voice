@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {skillIndex} from '../scripts/candidate/vlab-skills.mjs';
-import {createLibrary} from '../scripts/candidate/vlab-tools.mjs';
+import {skillIndex} from '../lab/realtime-direct-tools/openclaw/skills.mjs';
+import {createLibrary} from '../lab/realtime-direct-tools/openclaw/tools.mjs';
 
 const sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test',agentId='makaron';
 const report={agentId,workspaceDir:'/lab/workspace/w1',managedSkillsDir:'/lab/state/skills'};

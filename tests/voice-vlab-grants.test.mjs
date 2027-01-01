@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {argumentHints} from '../scripts/candidate/vlab-native.mjs';
-import {createLibrary} from '../scripts/candidate/vlab-tools.mjs';
+import {argumentHints} from '../lab/realtime-direct-tools/openclaw/native.mjs';
+import {createLibrary} from '../lab/realtime-direct-tools/openclaw/tools.mjs';
 
 const agentId='makaron',sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
 const signal=()=>AbortSignal.timeout(5000);

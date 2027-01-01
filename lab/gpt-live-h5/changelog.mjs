@@ -287,6 +287,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-x.20270101.2',date:'2027-01-01',
+    title:'选 X，边聊边做',status:'released',
+    items:[
+      '在已开放的个人网页电话里，可以手动选 X。平时打开电话仍默认使用 Ultra。',
+      'X 可以按需查找和使用 V 的工具与技能。电话里做的项目保存在 V 的工作区，挂断后也能接着改。',
+      '做多步任务时，聊天里会显示进度。你可以中途追问或改要求，V 会参考已经完成的步骤接着做。',
+    ],
+  },
+  {
     version:'voice-ultra-turns.20270101.1',date:'2027-01-01',
     title:'Ultra 插话后接着聊',status:'released',
     items:[

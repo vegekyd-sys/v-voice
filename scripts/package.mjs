@@ -93,6 +93,8 @@ names.push('lab/gpt-live-h5/lesson-store.mjs','lab/gpt-live-h5/lesson-scene.mjs'
 // Browser URL aliases served by server.mjs: /voice/speaker-routing.mjs is
 // speaker-native/client.mjs, so its ./relay-audio.mjs is the gpt-live-h5 one.
 const urlAliases={'lab/gpt-live-h5/speaker-routing.mjs':'lab/speaker-native/client.mjs','lab/speaker-native/relay-audio.mjs':'lab/gpt-live-h5/relay-audio.mjs'};
+for (const file of ['tools','skills','native','project','artifacts','canvas','owner'])
+ names.push('lab/realtime-direct-tools/openclaw/'+file+'.mjs');
 const sdk='lab/voice-ai.mjs';
 names.push(sdk, 'lab/realtime-direct-tools/voice-harness.mjs', 'lab/realtime-direct-tools/voice-workspace.mjs','lab/realtime-direct-tools/workspace-worker.mjs');
 const packaged=new Set(names),missing=[];

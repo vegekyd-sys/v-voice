@@ -1,9 +1,9 @@
 // Presentation only. widgets/ stores revisions and work/ is read-only.
-import {importArtifact} from './vlab-artifacts.mjs';
+import {importArtifact} from './artifacts.mjs';
 // Neither the shell nor the browser chooses a host path. Each backend run
 // gets one unpublished draft and each successful edit gets a new revision.
 import {constants as fs} from 'node:fs';
-import {link, lstat, open, readdir, unlink, writeFile} from 'node:fs/promises';
+import {link, lstat, open, readdir, realpath, unlink, writeFile} from 'node:fs/promises';
 import {createHash,randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 
@@ -21,7 +21,11 @@ const attached=/^<!--project-asset:([a-f0-9]{32}\.[a-z0-9]+)-->\n/u;
 
 async function snapshot(dir) {
   const names = new Map();
-  for (const file of await readdir(dir,{withFileTypes:true})) {
+  const entries=await readdir(dir,{withFileTypes:true}).catch(error=>{
+    if (error.code==='ENOENT') return [];
+    throw error;
+  });
+  for (const file of entries) {
     const m = file.isFile() && revision.exec(file.name);
     if (!m) continue;
     const key = titleKey(m[1]), previous = names.get(key);
@@ -45,8 +49,19 @@ async function readDraft(file) {
   } finally { await handle.close(); }
 }
 
-export function sharedProjects({dir,project,assets,work}) {
-  if (!/^projects\/voice-d-[a-z0-9-]{1,18}$/u.test(project)) throw Error('Invalid VLab project');
+export function sharedProjects({dir,project,assets,work,writePage}) {
+  if (writePage ? project!=='projects/voice-x' : !/^projects\/voice-d-[a-z0-9-]{1,18}$/u.test(project))
+    throw Error('Invalid voice project');
+  // The phone has a read-only view of rendered pages and media, never a
+  // writable mount of the owner's home. Do not follow redirected folders.
+  async function checkedFolder(path) {
+    if (writePage && await realpath(path).catch(error=>{
+      if (error.code==='ENOENT') return path;
+      throw error;
+    })!==path) throw Error('Invalid project path');
+    return path;
+  }
+  const listing=async()=>snapshot(await checkedFolder(dir));
   const calls = new Map();
   async function readMedia(id) {
     const m=typeof id==='string' && mediaId.exec(id);
@@ -66,21 +81,28 @@ export function sharedProjects({dir,project,assets,work}) {
   function publish(title, html, base) {
     const work = tail.then(async () => {
       if (!/^[\p{L}\p{N} _-]{1,40}$/u.test(title) || !title.trim() || !valid(html)) throw Error('Invalid page');
-      const previous = (await snapshot(dir)).get(titleKey(title));
+      const previous = (await listing()).get(titleKey(title));
       if (previous?.name !== base?.name || (base?.digest && digest(await readDraft(join(dir,base.name))) !== base.digest))
         throw Object.assign(Error('Newer revision exists'),{code:'STALE'});
       const stamp = Math.max(Date.now(),(previous?.stamp ?? 0)+1);
       const name = title+'-'+stamp+'-'+randomUUID().slice(0,8)+'.html';
-      const tmp = join(dir,'.new-'+randomUUID());
-      await writeFile(tmp, html, {flag:'wx',mode:0o640});
-      try { await link(tmp,join(dir,name)); } finally { await unlink(tmp).catch(()=>{}); }
+      if (writePage) {
+        // A new immutable revision goes through OpenClaw's write tool. A
+        // response alone does not prove that the displayed bytes persisted.
+        await writePage(project+'/widgets/'+name,html);
+        if (await readDraft(join(await checkedFolder(dir),name))!==html) throw Error('Unconfirmed page');
+      } else {
+        const tmp = join(dir,'.new-'+randomUUID());
+        await writeFile(tmp, html, {flag:'wx',mode:0o640});
+        try { await link(tmp,join(dir,name)); } finally { await unlink(tmp).catch(()=>{}); }
+      }
       return {title,name,stamp,digest:digest(html)};
     });
     tail = work.catch(()=>{});
     return work;
   }
   function openProject(id) {
-    const ready = snapshot(dir);
+    const ready = listing();
     void ready.catch(()=>{});
     let screen, preparing, current, initial = true, view = 0, exposed;
     const session = {
@@ -90,11 +112,11 @@ export function sharedProjects({dir,project,assets,work}) {
         const [folder,name,...more]=path.split('/');
         const base=folder==='widgets' && revision.test(name) ? dir : folder==='work' ? work : null;
         if (!base || more.length || !/^[^\\/\0]+\.html?$/iu.test(name)) throw Error('Invalid page');
-        return readDraft(join(base,name));
+        return readDraft(join(await checkedFolder(base),name));
       },
       published(name) { return revision.test(name); },
       async list() {
-        const files = initial ? ready : snapshot(dir);
+        const files = initial ? ready : listing();
         initial = false;
         return [...(await files).values()].sort((a,b)=>b.stamp-a.stamp);
       },
@@ -110,7 +132,7 @@ export function sharedProjects({dir,project,assets,work}) {
       ...(assets && {
         async present(html,asset) {
           const old=attached.exec(html)?.[1];
-          const id=asset?.startsWith('work/') ? await importArtifact(assets,work,asset.slice(5)) : asset??old;
+          const id=asset?.startsWith('work/') ? await importArtifact(assets,await checkedFolder(work),asset.slice(5)) : asset??old;
           if (!id) {exposed=undefined;return {html,source:html};}
           const {mime}=await readMedia(id);
           const code=html.replace(attached,'');
@@ -131,8 +153,9 @@ export function sharedProjects({dir,project,assets,work}) {
         return 'widgets/'+saved.name;
       },
       async begin() {
+        if (writePage) throw Error('Drafts are managed by the Gateway');
         const epoch = view;
-        const seen = await snapshot(dir);
+        const seen = await listing();
         if (current) seen.set(titleKey(current.title),current);
         const src = current === undefined ? [...seen.values()].sort((a,b)=>b.stamp-a.stamp)[0] : current;
         const prefix = '.draft-'+randomUUID()+'-';

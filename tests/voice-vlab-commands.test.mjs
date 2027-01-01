@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mediaCommandFromArgv,createVoiceMediaCli,validateMediaArgv,mediaArgv,mediaCommandUsage} from '../lab/realtime-direct-tools/media-cli.mjs';
-import {nativeCanvas} from '../scripts/candidate/vlab-canvas.mjs';
+import {nativeCanvas} from '../lab/realtime-direct-tools/openclaw/canvas.mjs';
 
 test('only the explicitly configured media runner accepts live catalog options, with references still bound',()=>{
   const model='new-model';

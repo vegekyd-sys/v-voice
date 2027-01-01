@@ -6,7 +6,7 @@ import {voiceWorkspace,workspaceActivity,workspaceDisplay} from './voice-workspa
 import {serveWorkspace} from './workspace-worker.mjs';
 import {UltraVoiceBridge, createUltraChat} from './ultra-voice-provider.mjs';
 import {scriptedUltra} from '../../scripts/candidate/scripted-ultra.mjs';
-import {gatewayCalls} from '../../scripts/candidate/vlab-native.mjs';
+import {gatewayCalls} from './openclaw/native.mjs';
 
 const wait = async predicate => {
   for (let n=0; n<500; n++) {

@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {createConnection} from 'node:net';
 import {once} from 'node:events';
 import {connectGatewayClient} from '../../lib/gateway-client.mjs';
-import {createLibrary} from './vlab-tools.mjs';
+import {createLibrary,WORKSPACE_CAPS} from '../../lab/realtime-direct-tools/openclaw/tools.mjs';
 import {visibleText} from '../../lab/realtime-direct-tools/backend.mjs';
 import {validateTool} from '../../lab/realtime-direct-tools/tools.mjs';
 
@@ -93,7 +93,8 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
     for (const group of catalog.groups??[]) for (const {id} of group.tools??[])
       if (id==='web_search' || id==='web_fetch') reads.add(id);
   }
-  const directory=library && createLibrary({client,sessionKey,enter,preview});
+  const workspace=library && await connect({url:'ws://127.0.0.1:24993',token,subscribeSessions:false,caps:WORKSPACE_CAPS});
+  const directory=workspace && createLibrary({client:workspace,sessionKey,enter,preview});
   async function lookup({agentId,sessionKey:target,name,args}) {
     if (agentId!=='makaron' || target!==sessionKey || !reads.has(name)) throw Error('Lookup not allowed');
     const checked=validateTool(name,args);
@@ -171,7 +172,7 @@ export async function labGateway({port,token,sessionKey,projects,leaseSocket,loo
     },
     labTools:new Set(['current_time','show_content','delegate_to_v','openclaw_agent_control','cancel_task','end_call',...reads]),
     get ready() {return client.ready;},
-    stop() {client.stop();},
+    stop() {if(workspace)workspace.stop();client.stop();},
     async request(method,p={}) {
       if (method==='tools.catalog') return {groups:reads.size?[{tools:[...reads].map(id=>({id}))}]:[]};
       if (method==='tools.invoke') return lookup(p);

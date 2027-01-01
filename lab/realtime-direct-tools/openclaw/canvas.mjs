@@ -2,8 +2,8 @@
 // it never goes through Voice's image/video parser or an account runner.
 import {basename} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {createVoiceMediaCli,withoutUpdateNotice} from '../../lab/realtime-direct-tools/media-cli.mjs';
-import {summary} from './vlab-skills.mjs';
+import {createVoiceMediaCli,withoutUpdateNotice} from '../media-cli.mjs';
+import {summary} from './skills.mjs';
 
 const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
 export function nativeCanvas(request) {

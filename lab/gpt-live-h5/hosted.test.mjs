@@ -15,7 +15,7 @@ async function fixture(t, options = {}) {
   const calls = [];
   let id = 0;
   const bridge = createLiveH5Server({ basePath: "/voice", publicOrigin: origin, accessToken: token,
-    ...options, gateway: { labTools:options.labTools, request: async (method, params) => {
+    ...options, gateway: { ownerWorkspace:options.ownerWorkspace, labTools:options.labTools, request: async (method, params) => {
       calls.push({ method, params });
       if (options.request) return options.request(method, params);
       return method === "talk.client.create" ? { voiceSessionId: `voice-${++id}`, model: "gpt-live-1-codex", transport: "webrtc", offerUrl: "/plugins/openai/realtime/calls", clientSecret: "server-only" } : { ok: true };
@@ -726,4 +726,40 @@ test('only the active VLab call can re-use image search for a board correction',
   await capability('云雀');
   assert.equal((await f.request('/voice/api/close?entry=tianyi',cookie,call)).status,200);
   assert.throws(()=>capability('云雀'),/通话已结束/);
+});
+
+test('deployed X requires the authenticated personal web binding and a live matching owner connection',async t=>{
+  const {createDirectVoiceService}=await import('../realtime-direct-tools/session.mjs');
+  const ownerWorkspace={projectSession:GPT_LIVE_PERSONAL_SESSION_KEY,ready:true,request:async()=>({groups:[]})};
+  const gateway={ownerWorkspace,request:async()=>({groups:[]})};
+  const directVoice=createDirectVoiceService({gateway,wsModule:await import('ws'),apiKeys:{},
+    ultra:{nativeWorkspace:true,asrKey:'fixture',chat:async function*(){},speak:async()=>{}}});
+  const other={id:'other-phone',agentId:'makaron',accountId:'fixture',callerId:'tianyi',permissionProfile:'personal-tianyi',
+    sessionKey:GPT_LIVE_PERSONAL_SESSION_KEY,kind:'group',accessToken:'another-private-test-token-at-least-32-characters'};
+  const f=await fixture(t,{directVoice,ownerWorkspace,defaultModel:'ultra',conversationEntries:[other]});
+  const cookie=await f.visitor();
+  const status=async(k=cookie,q='?model=x')=>(await f.request('/voice/api/status'+q,k)).json();
+  const observed=await status();
+  assert.equal(observed.defaultModel,'ultra');
+  assert.ok(observed.models.some(m=>m.id==='x'&&m.available));
+  assert.ok(!JSON.stringify(observed).includes(GPT_LIVE_PERSONAL_SESSION_KEY));
+  const dial=await f.request('/voice/api/session',cookie,{model:'x'});
+  assert.equal(dial.status,200);
+  const {voiceSessionId,provider}=await dial.json();
+  assert.equal(provider,'x');
+  await f.request('/voice/api/close',cookie,{voiceSessionId});
+  assert.equal((await f.request('/voice/api/session',cookie,{model:'x',nativeRuntimeVersion:1})).status,403);
+  const q='?phone=other-phone&entry=tianyi&model=x';
+  const login=await f.request('/voice/api/access'+q,'',{access:other.accessToken});
+  assert.equal(login.status,200);
+  const alt=login.headers.get('set-cookie').split(';')[0];
+  assert.ok(!(await status(alt,q)).models.some(m=>m.id==='x'));
+  assert.equal((await f.request('/voice/api/session'+q,alt,{model:'x',workspaceOwner:true})).status,403);
+  for(const bad of [{ready:false},{ready:true,projectSession:other.sessionKey+'-wrong'}]){
+    Object.assign(ownerWorkspace,bad);
+    const rejected=await status();
+    assert.ok(!rejected.models.some(m=>m.id==='x'));
+    assert.equal(rejected.defaultModel,'ultra');
+    assert.equal((await f.request('/voice/api/session',cookie,{model:'x'})).status,403);
+  }
 });

@@ -37,7 +37,7 @@ import {resolvePublishedLesson, createLessonStore, lessonIdValid, lessonKeyOk} f
 import {createTeachService} from './lesson-teach.mjs';
 import {readRelayUsage} from '../../lib/relay-usage.mjs';
 import {createIosBindings,iosAppDownload,IosBindingAuthorizationError} from '../../lib/ios-bindings.mjs';
-import { createConversationEntries } from "../../lib/conversation-entries.mjs";
+import { createConversationEntries, personalSessionKey } from "../../lib/conversation-entries.mjs";
 import { verifyPhoneSession } from "../../lib/phone-provisioning.mjs";
 import {conversationReplyTarget,createConversationReplyDelivery} from '../../lib/conversation-replies.mjs';
 import {createFeishuConversationDirectory,parseFeishuConversationPhone,createUnidentifiedPhoneDirectory} from '../../lib/feishu-conversation-directory.mjs';
@@ -119,7 +119,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   const liveHidden = id => (id === 'gpt-live-11' && !enableGptLive11) || (id === 'gpt-live-12' && !enableGptLive12);
   const liveUnavailable = id => liveHidden(id) || (id === 'gpt-live-12' && !directVoice?.models?.().some(m => m.id === id && m.available));
   const phoneModels = () => [...(enableGptLiveOne ? [{id:'gpt-live',label:'GPT Live One',available:true,nativeTransport:'webrtc'}] : []),...(directVoice?.models?.() ?? [])].filter(m => (enableGrok || m.id !== 'grok') && !liveHidden(m.id));
-  const fallback = () => (enableGptLiveOne ? 'gpt-live' : null) ?? phoneModels().find(m => modelTraits(m.id).transport === 'gpt-live' && m.available)?.id ?? phoneModels().find(m => m.id === 'seeduplex')?.id ?? phoneModels()[0]?.id ?? 'seeduplex';
+  const fallback = () => (enableGptLiveOne ? 'gpt-live' : null) ?? phoneModels().find(m => modelTraits(m.id).transport === 'gpt-live' && m.available)?.id ?? phoneModels().find(m => m.id === 'seeduplex')?.id ?? phoneModels().find(m=>m.available&&!modelTraits(m.id).workspace)?.id ?? 'seeduplex';
   if (liveUnavailable(defaultModel)) defaultModel = fallback();
   if (defaultModel === 'grok' && !enableGrok) defaultModel = phoneModels().find(m => m.id === 'seeduplex' && m.available)?.id ?? fallback();
   if (defaultModel === 'gpt-live' && !enableGptLiveOne) defaultModel = fallback();
@@ -253,7 +253,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     catch(error){if(!guestAccess||!parseFeishuConversationPhone(url.searchParams.get('phone')))throw error;}
     return guestBinding(req,url.searchParams.get('phone'));
   };
-  const guestModel=()=>teach && phoneModels().some(m=>m.available && m.id==='ultra') ? 'ultra' : phoneModels().find(m=>m.available&&m.id==='seeduplex')?.id??phoneModels().find(m=>m.available&&m.id!=='gpt-live')?.id??'seeduplex';
+  const guestModel=()=>teach && phoneModels().some(m=>m.available && m.id==='ultra') ? 'ultra' : phoneModels().find(m=>m.available&&m.id==='seeduplex')?.id??phoneModels().find(m=>m.available&&!modelTraits(m.id).workspace&&m.id!=='gpt-live')?.id??'seeduplex';
   const entryPresentation=(binding,req)=>{
     const remembered=binding.id==='public'&&req?phoneLogin?.rememberedPhone(req):null;
     return {...{...(phoneLogin?.confirmation&&parseFeishuConversationPhone(binding.id)?{confirmationAvailable:true}:{}),accessContext:voiceAccessContext(binding,{publicEnabled:iosPublicEntry,publicTools}),...(iosPublicEntry&&guestAccess?{publicHref:`${basePath}/?phone=public`}:{}),...(remembered?{returnToAccountHref:`${basePath}/feishu?phone=${encodeURIComponent(remembered)}`}:{})},...(binding.permissionProfile==='unidentified'?{unidentified:true,accountLoginHref:binding.id==='public'?null:phoneLogin?.confirmation?`${basePath}/feishu/confirm?phone=${encodeURIComponent(binding.id)}`:`${basePath}/feishu?phone=${encodeURIComponent(binding.id)}&oauth=1`,defaultModel:guestModel(),iosBindingAvailable:hosted&&!standalonePhone,speakerRouting:false,comparisonAvailable:false,
@@ -340,7 +340,9 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   const visionAllowed = binding => ['personal-tianyi','feishu-current'].includes(binding.permissionProfile) && phoneModels().some(m => m.directVision && m.available);
   // Server binding, not a model string in a URL, owns the project. Native,
   // lesson-only and non-owner entries never inherit the web trial.
-  const workspaceEntry=(binding,req)=>Boolean(hosted && candidateRelease && req &&
+  const project=gateway?.ownerWorkspace ?? (gateway?.labSession ? gateway : null);
+  const workspaceEntry=(binding,req)=>Boolean(hosted && req &&
+    (candidateRelease || (gateway?.ownerWorkspace?.ready && project.projectSession===binding.sessionKey)) &&
     binding.permissionProfile==='personal-tianyi' && binding.id==='tianyi' && !binding.gateway &&
     !iosBindings?.read(req,binding) && !readVisitor(req,binding)?.lessonOnly);
   const entryModels = (binding,req) => phoneModels().flatMap(m => {
@@ -1410,10 +1412,10 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       }
       if (!context.active || params.voiceSessionId !== context.active.reservation.voiceSessionId) return json(res, 409, { error: "通话已结束，请重新开始" });
       context.active.touchedAt = Date.now();
-      if (pathname==='/api/project-asset' && gateway?.labSession) {
+      if (pathname==='/api/project-asset' && project) {
         const owner=context.active;
-        if (!owner.direct || owner.sessionKey!==gateway.labSession || typeof params.id!=='string') return json(res,404,{});
-        const file=await Promise.resolve().then(()=>gateway.readProjectAsset?.(params.voiceSessionId,params.id)).catch(()=>null);
+        if (!owner?.direct || owner.sessionKey!==(project.projectSession??project.labSession) || typeof params.id!=='string') return json(res,404,{});
+        const file=await Promise.resolve().then(()=>project.readProjectAsset?.(params.voiceSessionId,params.id)).catch(()=>null);
         if (!file || context.active!==owner) return json(res,404,{});
         res.writeHead(200,{'Content-Type':file.mime,'Content-Length':file.bytes.length,'Cache-Control':'private, no-store',
           'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});
@@ -1914,6 +1916,12 @@ export async function startVoicePhone({connectCandidate,modelStandby} = {}) {
       },
       scopes:["operator.read","operator.write","operator.admin"],caps:["voice-direct-tools","tool-events","voice-feishu-actor-v1"],subscribeSessions:true,onEvent:event=>bridge?.emit(event),
     },{onConnectError:error=>console.warn(JSON.stringify({type:"voice.gateway-connection-error",code:/^[A-Z0-9_]{1,80}$/.test(error.code??"")?error.code:"CONNECT_ERROR"}))});
+    if (process.env.VOICE_X_OWNER==='1' && !connectCandidate && !process.env.VOICE_CANDIDATE_RELEASE_FILE &&
+        !process.env.VOICE_DEVICES_FILE && (process.env.GPT_LIVE_H5_ACCESS_TOKEN || process.env.RTC_H5_ACCESS_TOKEN)) {
+      const {ownerWorkspace}=await import('../realtime-direct-tools/openclaw/owner.mjs');
+      gateway.ownerWorkspace=ownerWorkspace({gateway,sessionKey:personalSessionKey(process.env.VOICE_PERSONAL_GROUP_CHAT_ID),
+        workspace:config.agents?.entries?.makaron?.workspace,state:process.env.STATE_DIRECTORY});
+    }
     const {iphoneFromEnv}=await import('../../lib/iphone/from-env.mjs');
     const {createDirectVoiceService}=await import('../realtime-direct-tools/session.mjs');
     const {gptLiveFromEnv}=await import('../realtime-direct-tools/gpt-live-auth.mjs');
@@ -2059,7 +2067,7 @@ export async function startVoicePhone({connectCandidate,modelStandby} = {}) {
         python:process.env.VOICE_ULTRA_SEGMENTATION_PYTHON || process.env.VOICE_SPEAKER_PYTHON,
       } : null;
       return {room,recorder,turnEar,
-        ...(connectCandidate && gateway.openLibrary && gateway.openProject ? {nativeWorkspace:true} :
+        ...(gateway.ownerWorkspace || (connectCandidate && gateway.openLibrary && gateway.openProject) ? {nativeWorkspace:true} :
           process.env.VOICE_CANDIDATE_RELEASE_FILE && process.env.VOICE_WORKSPACE_SOCKET ? {workspaceSocket:process.env.VOICE_WORKSPACE_SOCKET} : {}),
         turnContext:process.env.VOICE_ULTRA_TURN_CONTEXT==='1',agentFloor:process.env.VOICE_ULTRA_AGENT_FLOOR==='1',agentYield:process.env.VOICE_ULTRA_AGENT_YIELD!=='0',chat:route.chat,iphoneChat,model:route.model,speak,speech3,...asr,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
     })():null;
@@ -2171,5 +2179,5 @@ export async function startVoicePhone({connectCandidate,modelStandby} = {}) {
   if(process.env.VOICE_RELEASE_SOCKET) releaseControl = await listenReleaseControl({socketPath:process.env.VOICE_RELEASE_SOCKET,bridge,
     release:await readRelease(new URL('../../',import.meta.url))});
   bridge.server.listen(port, "127.0.0.1", () => console.log(JSON.stringify({ ready: true, host: "127.0.0.1", port, preview })));
-  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => void bridge.dispose({drain:true}).finally(async () => { await agentSocket?.close();await agentControl?.close();await releaseControl?.close(); await transcriptLog?.close(); await avatarLog?.close(); productionSpeaker?.close(); gateway?.stop(); process.exit(0); }));
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => void bridge.dispose({drain:true}).finally(async () => { await agentSocket?.close();await agentControl?.close();await releaseControl?.close(); await transcriptLog?.close(); await avatarLog?.close(); productionSpeaker?.close(); gateway?.ownerWorkspace?.stop(); gateway?.stop(); process.exit(0); }));
 }

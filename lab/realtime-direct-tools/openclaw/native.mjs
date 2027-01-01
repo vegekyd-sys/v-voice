@@ -1,7 +1,7 @@
 // The only authority here is the RPC connection to OpenClaw. Neither a
 // search hit nor the optional offline argument hints can authorize a tool.
 import {randomUUID,createHash} from 'node:crypto';
-import {summary} from './vlab-skills.mjs';
+import {summary} from './skills.mjs';
 
 const invalid={ok:false,status:'not-started',submission:'not-submitted',retryable:true,
   error:'未提交。请按工具签名提供参数。'};
@@ -135,15 +135,15 @@ function receipt(reply,name,args,trace) {
 // hint nor any model-supplied field can overwrite the authenticated RPC.
 export function nativeRequest({client,scope,enter}) {
   return async (name,args,signal,{timeoutMs=120000,onStart}={})=>{
-    const release=await enter().catch(()=>null);
-    if (!release) return {busy:true};
+    const release=await enter?.().catch(()=>null);
+    if (enter && !release) return {busy:true};
     try {
       if (signal?.aborted) return {cancelled:true};
       const pending=client.request('tools.invoke',{agentId:scope.agentId,sessionKey:scope.sessionKey,
         name,args,idempotencyKey:randomUUID()},{timeoutMs});
       onStart?.();
       return await pending;
-    } finally {release();}
+    } finally {release?.();}
   };
 }
 

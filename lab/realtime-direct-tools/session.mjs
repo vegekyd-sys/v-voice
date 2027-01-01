@@ -822,6 +822,12 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const workspace=workspaceOwner&&ownerMedia&&surface==='phone'&&modelTraits(model).workspace&&!registeredPhone&&!groupPhone&&!speaker&&!unidentified&&!actorScoped&&!publicVoice&&!nativeRuntimeVersion&&!sessionBound&&!teachLesson&&!lessonGuest?workspaceSource:undefined;
     // An unavailable or ineligible X dial never degrades to a different model.
     if (modelTraits(model).workspace && !workspace) throw Error('这个入口未开放 X');
+    if (workspace && gateway?.ownerWorkspace) {
+      const project=gateway.ownerWorkspace;
+      if (!project.ready || project.projectSession!==sessionKey || callGateway!==gateway || agentId!=='makaron')
+        throw Error('这个入口未开放 X');
+      callGateway=project;
+    }
     const s={workspace,improv:surface==='phone'&&!unidentified&&!actorScoped&&!nativeRuntimeVersion?improv:null,mediaScope:ownerMedia?{...mediaAccountScope(sessionKey,nativeChatId),owner:true}:mediaAccountScope(sessionKey,nativeChatId),unidentified,publicVoice,toolIdentity:!unidentified&&actorScoped&&sessionBound?toolIdentity:undefined,callerIdentity:unidentified?undefined:callerIdentity,id:randomUUID(),ticket:randomBytes(32).toString('base64url'),model,providerModel:spec.model,liveVideo:liveVideo(model)&&!unidentified&&surface==='phone',voice:selectedVoice,sessionKey,sessionBound,gateway:callGateway,actorScoped,agentId,closed:false,epoch:0,pending:new Map(),localCleanups:new Set(),seen:new Map(),processes:new Set(),ending:null,assistantText:'',audioSequence:0,presentation:{revision:0,documents:new Map(),pending:new Map()},contentWaiters:new Map(),surface,display:surface!=='speaker',inputSampleRate,speaker:surface==='speaker'?speaker:null};
     Object.assign(s,{responseActive:false,playing:false,userSpeaking:false,lastUserAt:0,lastProgressAt:0,narrationBusyUntil:0,narrations:0,progress:null,toolOwners:new Map(),retiredBridges:new Set(),teachLesson:teachLesson??null,lessonGuest:Boolean(lessonGuest),openClass,transferClass});
     // The call stays in its group. Only the phone invocation is bound to
@@ -993,12 +999,13 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     s.dialogue.setEarlier(context);
     const entries=(catalog.groups??[]).flatMap(g=>g.tools??[]),allowedTools=new Set(entries.map(t=>t.id));
     s.actorReader=allowedTools.has('exec')?actorReader:null;
-    const mediaIdentity=mediaCli?.sessionAccounts ? s.mediaScope : !s.sessionBound&&!s.actorScoped;
-    // The lab canvas submits through the same authenticated Gateway as X.
+    const callMedia=s.workspace ? s.gateway.projectMedia ?? s.gateway.labMedia : mediaCli;
+    const mediaIdentity=callMedia?.sessionAccounts ? s.mediaScope : !s.sessionBound&&!s.actorScoped;
+    // X's fast canvas also submits through the authenticated OpenClaw workspace.
     const projectActivity=s.workspace && s.gateway.openLibrary ? workspaceActivity(event=>emit(s,event)) : undefined;
-    const projectMedia=Boolean(s.workspace && s.mediaScope?.owner && mediaCli?.sessionAccounts &&
-      s.gateway.labSession===s.sessionKey && s.gateway.openLibrary);
-    s.mediaCliAvailable=Boolean(mediaCli&&mediaIdentity&&!s.unidentified&&!s.speakerRouting&&
+    const projectMedia=Boolean(s.workspace && s.mediaScope?.owner && callMedia?.sessionAccounts &&
+      (s.gateway.projectSession??s.gateway.labSession)===s.sessionKey && s.gateway.openLibrary);
+    s.mediaCliAvailable=Boolean(callMedia&&mediaIdentity&&!s.unidentified&&!s.speakerRouting&&
       (projectMedia||(!s.workspace&&allowedTools.has('exec')&&allowedTools.has('process'))));
     const authorizeMedia=async()=>{
       if(projectMedia){
@@ -1009,7 +1016,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       if(!['exec','process'].every(id=>(latest.groups??[]).some(g=>(g.tools??[]).some(t=>t.id===id))))throw Error('当前会话创作权限已撤回');
       if(!current(s))throw Error('本次任务已取消');
     };
-    const mediaRunner=()=>s.mediaRunner??=Promise.resolve().then(()=>mediaCli.forCall({
+    const mediaRunner=()=>s.mediaRunner??=Promise.resolve().then(()=>callMedia.forCall({
       scope:s.mediaScope,call:s.id,authorize:authorizeMedia,
       register:async(chat,signal)=>{
         await authorizeMedia();
@@ -1093,7 +1100,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       const creation=projectMedia && mediaCommand && photoJobs.get(callId)?.trace.upper===CREATE_VISUAL_TOOL.name;
       if(!allowedTools.has(name)&&!creation)throw Error('OpenClaw 未开放这个工具');
       if(name==='process'&&s.localExecutions?.has(args.sessionId))return s.localExecutions.poll(args.sessionId,{...args,signal});
-      if(mediaCommand&&mediaCli?.sessionAccounts&&!s.mediaCliAvailable)throw Error('当前通话未开放前台创作，请使用已确认的会话入口');
+      if(mediaCommand&&callMedia?.sessionAccounts&&!s.mediaCliAvailable)throw Error('当前通话未开放前台创作，请使用已确认的会话入口');
       if(mediaCommand&&s.mediaCliAvailable){
         // Use only the media runner selected for this admitted call.
         if(Object.keys(args).some(k=>!['command','timeoutSeconds','completionLine','failureLine'].includes(k)))throw Error('创作命令不接受环境、身份或执行配置覆盖');
@@ -1299,7 +1306,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       return work.then(result=>{audit({type:'tool.local-result',voiceSessionId:s.id,callId,name,result});return result;});
     });
     const admittedUserTurns=new Map();const callExcerpts=new Map();// the call's words as they stood when V took the task (call-handoff.mjs)
-    const execute=createToolExecutor({invoke,calendar:localRead('feishu_calendar',s.sessionBound?s.actorReader?.calendar:calendar),larkRead:localRead('lark_read',s.sessionBound?s.actorReader?.read:larkRead),showContent:({markdown},callId)=>publishContent(s,callId,markdown,Boolean(s.focusDocument)),speakerVolume:s.speaker?.setVolume,look:s.speaker?.look,delegate:async args=>{await s.ensureBackendDeviceBundle();if(shelfFor(s))await assets.lend(s.id);const handoff=Boolean(traitsOf(s).callHandoff);return s.backend.run({...args,handoff,context:(args.context??'')+(handoff?callExcerpts.get(args.callId)??'':'')+s.backendDeviceContext()+(shelfFor(s)?assets.backendContext(s.id):'')+(args.use_current_location?s.location.context():'')+await frameContext(s,args),callerTurn:admittedUserTurns.get(args.callId)});}});
+    const execute=createToolExecutor({invoke,calendar:s.workspace?null:localRead('feishu_calendar',s.sessionBound?s.actorReader?.calendar:calendar),larkRead:s.workspace?null:localRead('lark_read',s.sessionBound?s.actorReader?.read:larkRead),showContent:({markdown},callId)=>publishContent(s,callId,markdown,Boolean(s.focusDocument)),speakerVolume:s.speaker?.setVolume,look:s.speaker?.look,delegate:async args=>{await s.ensureBackendDeviceBundle();if(shelfFor(s))await assets.lend(s.id);const handoff=Boolean(traitsOf(s).callHandoff);return s.backend.run({...args,handoff,context:(args.context??'')+(handoff?callExcerpts.get(args.callId)??'':'')+s.backendDeviceContext()+(shelfFor(s)?assets.backendContext(s.id):'')+(args.use_current_location?s.location.context():'')+await frameContext(s,args),callerTurn:admittedUserTurns.get(args.callId)});}});
     s.progressTimer=setInterval(()=>{idleTick(s);deferred(s);},200);s.progressTimer.unref?.();
     // A lesson may ask for one picture to be drawn (board-assets.mjs): made by this call's own
     // creation executor, under the same live permission as a picture the caller asks for.
@@ -1396,7 +1403,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       } while (result?.status==='running' && current(s) && epoch===s.epoch);
       return result;
     }
-    const visualOptions={videoAspect:Boolean(projectMedia && (mediaCli?.hasCatalog || mediaCli?.prepare))};
+    const visualOptions={videoAspect:Boolean(projectMedia && (callMedia?.hasCatalog || callMedia?.prepare))};
     const projectHandlers={turn:()=>s.latestUserTurn?.receivedAt};
     const onToolCall=async call=>{
       if(!current(s))return;
@@ -2031,7 +2038,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const routeOutput=(kind,value,deliver)=>{if(!current(s))return;if(!s.speakerRouting||!speakerRouting?.dispatch?.(s.id,kind,value,deliver))deliver();};
     const hostCallControl=!s.unidentified&&Boolean(speakerRouting?.controlsEnding?.(s.id));
     const nativeShortcuts=new Set(['read','exec','process','memory_search','web_search','web_fetch']);
-    const tools=sessionTools(s).filter(t=>!s.workspace||!['read','exec','process'].includes(t.name)).filter(tool=>!s.lessonGuest||LESSON_GUEST_TOOLS.has(tool.name)).filter(tool=>tool.name===LESSON_TOOL.name||tool.name===PLAY_LESSON_TOOL.name?true:s.publicVoice?PUBLIC_CALL_TOOLS.has(tool.name)&&(!PUBLIC_SEARCH_TOOLS.has(tool.name)||allowedTools.has(tool.name)):s.unidentified?['show_content','end_call'].includes(tool.name):!s.actorScoped||!nativeShortcuts.has(tool.name)||allowedTools.has(tool.name));
+    const tools=sessionTools(s).filter(t=>!s.workspace||!['read','exec','process','feishu_calendar','lark_read'].includes(t.name)).filter(tool=>!s.lessonGuest||LESSON_GUEST_TOOLS.has(tool.name)).filter(tool=>tool.name===LESSON_TOOL.name||tool.name===PLAY_LESSON_TOOL.name?true:s.publicVoice?PUBLIC_CALL_TOOLS.has(tool.name)&&(!PUBLIC_SEARCH_TOOLS.has(tool.name)||allowedTools.has(tool.name)):s.unidentified?['show_content','end_call'].includes(tool.name):!s.actorScoped||!nativeShortcuts.has(tool.name)||allowedTools.has(tool.name));
     if(s.gateway.projectStatus){
       const control=tools.findIndex(t=>t.name==='openclaw_agent_control');
       if(control>=0){

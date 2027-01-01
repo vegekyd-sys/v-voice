@@ -3,9 +3,9 @@ import {hostname} from 'node:os';
 import {startVoicePhone} from '../../lab/gpt-live-h5/server.mjs';
 import {join} from 'node:path';
 import {readFile} from 'node:fs/promises';
-import {nativeCanvas} from './vlab-canvas.mjs';
+import {nativeCanvas} from '../../lab/realtime-direct-tools/openclaw/canvas.mjs';
 import {labGateway} from './vlab-gateway.mjs';
-import {sharedProjects} from './vlab-project.mjs';
+import {sharedProjects} from '../../lab/realtime-direct-tools/openclaw/project.mjs';
 
 const {VOICE_LAB_NAME:name,VOICE_LAB_SESSION:sessionKey} = process.env;
 if (!process.env.VOICE_LAB_EXPECTED_HOST || hostname()!==process.env.VOICE_LAB_EXPECTED_HOST ||
