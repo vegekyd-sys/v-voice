@@ -5,12 +5,13 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {randomBytes, createHash} from 'node:crypto';
+import {randomBytes, createHash, generateKeyPairSync, verify} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {WebSocket} from 'ws';
 import {worker} from '../cloud/run-worker.mjs';
 import {RunCall, runRelay} from '../cloud/run-relay.mjs';
 import {runNexus} from '../cloud/run-provider.mjs';
+import {federation} from '../cloud/run-identity.mjs';
 import {nexusModel, write} from '../lab/realtime-direct-tools/cloud-wire.mjs';
 import {SEEDUPLEX_VOICES} from '../lab/seeduplex-realtime-provider.mjs';
 import {CloudBridge, hostedVoice} from '../lab/realtime-direct-tools/cloud-connector.mjs';
@@ -302,4 +303,68 @@ test('the TLS phone can hang up after a renewal without the synchronous worker c
   assert.equal(db.held(tenant), 0);
   assert.equal(delta, -2 * detail.cost);
   assert.ok(delta < 0);
+});
+
+test('Seoul identity refresh uses a pinned issuer and one short-lived service audience, fails closed on expiry', async (t) => {
+  const {privateKey: key, publicKey} = generateKeyPairSync('rsa', {modulusLength: 2048});
+  const origin = 'https://trial-xxx.run.app';
+  const provider =
+    '//iam.googleapis.com/projects/12345/locations/global/workloadIdentityPools/voice-test/providers/oidc';
+  const invoker = 'seoul@project.iam.gserviceaccount.com';
+  const config = {issuer: 'https://example.org/voice', kid: 'one', key, subject: 'trial', provider, invoker};
+  let clock = 1798720000,
+    issued = 0,
+    failed = false;
+  const fetchImpl = async (url, options) => {
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.method, 'POST');
+    const data = JSON.parse(options.body);
+    if (url === 'https://sts.googleapis.com/v1/token') {
+      const [h, p, s] = data.subjectToken.split('.');
+      assert.equal(
+        verify('RSA-SHA256', Buffer.from(h + '.' + p), publicKey, Buffer.from(s, 'base64url')),
+        true
+      );
+      const {iss, sub, exp, iat, aud} = JSON.parse(Buffer.from(p, 'base64url'));
+      assert.deepEqual(
+        {iss, sub, exp, iat, aud},
+        {iss: config.issuer, sub: 'trial', exp: clock + 180, iat: clock, aud: provider}
+      );
+      assert.equal(data.audience, provider);
+      assert.ok(!options.headers.authorization);
+      return Response.json({access_token: 'scoped'});
+    }
+    assert.equal(
+      url,
+      'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/' + invoker + ':generateIdToken'
+    );
+    assert.equal(options.headers.authorization, 'Bearer scoped');
+    assert.deepEqual(data, {audience: origin, includeEmail: true});
+    if (failed) return new Response(null, {status: 403});
+    issued++;
+    return Response.json({
+      token:
+        'id.' +
+        Buffer.from(JSON.stringify({aud: origin, email: invoker, exp: clock + 3600})).toString('base64url') +
+        '.end',
+    });
+  };
+  const identity = federation(config, origin, {now: () => clock * 1000, fetchImpl});
+  t.after(() => identity.close());
+  assert.throws(() => identity.current());
+  await Promise.all([identity.ready(), identity.ready()]);
+  const first = identity.current();
+  assert.equal(issued, 1);
+  clock += 3000;
+  failed = true;
+  await assert.rejects(identity.refresh(), /403/);
+  assert.equal(identity.current(), first);
+  clock += 605;
+  assert.throws(() => identity.current());
+  failed = false;
+  await identity.ready();
+  assert.notEqual(identity.current(), first);
+  assert.equal(issued, 2);
+  identity.close();
+  assert.throws(() => identity.current());
 });

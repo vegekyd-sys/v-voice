@@ -6,6 +6,7 @@ import {EventEmitter} from 'node:events';
 import {WebSocket} from 'ws';
 import {limit, write} from '../lab/realtime-direct-tools/cloud-wire.mjs';
 import {isCall} from './catalog.mjs';
+import {federation, issuerConfig} from './run-identity.mjs';
 
 const validId = (id) => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
 const bytes = (data) => Buffer.byteLength(data);
@@ -235,14 +236,18 @@ export function runRelay(env, {observe, renewMs} = {}) {
     url.port ||
     !url.hostname.endsWith('.run.app') ||
     !validId(token) ||
-    !env.VOICE_RUN_ID_FILE?.startsWith('/') ||
+    Boolean(env.VOICE_RUN_ID_FILE) === Boolean(env.VOICE_RUN_FEDERATION) ||
+    (env.VOICE_RUN_ID_FILE && !env.VOICE_RUN_ID_FILE.startsWith('/')) ||
     env.OPENROUTER_API_KEY
   )
     throw Error('Invalid Cloud Run relay settings');
+  const identity = env.VOICE_RUN_FEDERATION
+    ? federation(issuerConfig(env.VOICE_RUN_FEDERATION), url.origin, {observe})
+    : null;
   function headers() {
     // A workload identity agent or an operator supplies short lived ID tokens.
     // Re-read on every dial so rotation never requires restarting a call.
-    const jwt = readFileSync(env.VOICE_RUN_ID_FILE, 'utf8').trim();
+    const jwt = identity ? identity.current() : readFileSync(env.VOICE_RUN_ID_FILE, 'utf8').trim();
     if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(jwt)) throw Error('Invalid invoker token');
     const claims = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url'));
     if (claims.aud !== url.origin || !Number.isFinite(claims.exp) || claims.exp * 1000 < Date.now() + 15000)
@@ -251,6 +256,7 @@ export function runRelay(env, {observe, renewMs} = {}) {
   }
   async function request(path) {
     if (path !== '/v1/catalog') throw Error('Unknown worker resource');
+    await identity?.ready();
     const res = await fetch(new URL(path, url), {
       headers: headers(),
       redirect: 'error',
@@ -272,5 +278,5 @@ export function runRelay(env, {observe, renewMs} = {}) {
       });
     return probe ? connect() : new RunCall({connect, model, observe, renewMs});
   }
-  return {request, dial};
+  return {request, dial, dispose: () => identity?.close()};
 }
