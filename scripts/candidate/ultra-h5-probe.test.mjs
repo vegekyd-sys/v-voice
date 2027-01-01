@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {probeOptions,verifyProbe,sessionResponse} from './ultra-h5-voices.mjs';
+import {probeOptions,verifyProbe,sessionResponse,replayVoices} from './ultra-h5-voices.mjs';
+
+test('Seed replays with native timed words even when the Qwen witness is configured for rollback',async()=>{
+  const env={VOICE_ULTRA_ASR:'seed-asr-realtime-2.5-261225',VOICE_ULTRA_WORD_TIMING:'volc',
+    VOLCENGINE_REALTIME_API_KEY:'fixture',VOLCENGINE_ASR_API_KEY:'fixture',
+    VOICE_ULTRA_CONTEXTUAL_LISTENING:'1',VOICE_ULTRA_GUARD_ENROLLMENT:'1',VOICE_ULTRA_PRESERVE_MIX:'1'};
+  const voices=await replayVoices(env);
+  const stream=voices.createAsr({speechEvidence:{},speakerInfo:true});
+  assert.equal(stream.model,env.VOICE_ULTRA_ASR);
+  assert.equal(voices.probe.pairedVoiceProbe,true);
+  assert.equal(voices.counts.timing,undefined);
+  stream.close();
+  await assert.rejects(replayVoices({...env,VOICE_TEST_WORD_TIMING:'volc'}),/native word timing/);
+});
 
 test('H5 forwards only the selected device probe, not ASR internals or a test-only flag',()=>{
   assert.deepEqual(probeOptions(),{});

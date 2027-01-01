@@ -25,7 +25,8 @@ export function verifyProbe(probe,server,device) {
 }
 
 export async function replayVoices(env) {
-  const speak=createUltraSpeech({apiKey:env.VOLCENGINE_REALTIME_API_KEY??env.DOUBAO_SPEECH_API_KEY});
+  const speak=createUltraSpeech({apiKey:env.VOLCENGINE_REALTIME_API_KEY??env.DOUBAO_SPEECH_API_KEY,
+    multilingual:env.VOICE_ULTRA_SEED_MULTILINGUAL==='1'});
   const asrModel=env.VOICE_ULTRA_ASR || 'volc';
   const ttsModel=env.VOICE_ULTRA_TTS || 'default';
   let createAsr, speech3, selected;
@@ -46,6 +47,10 @@ export async function replayVoices(env) {
   // Keep the selected route separate from evidence of actual fallback.
   const counts={qwenStarted:0, seed3:0, seed3Http:0, legacy:0};
   const diagnostic=e=>{
+    if (e.stage==='ultra-asr-seed-context' && ['sent','applied','disabled'].includes(e.kind)) {
+      const check=counts.asrContext??={};
+      check[e.kind]=(check[e.kind]??0)+1;
+    }
     if(e.stage==='ultra-asr-qwen' && e.kind==='started')counts.qwenStarted++;
     if(e.stage==='ultra-asr-qwen' && e.kind==='renewed')counts.qwenRenewed=(counts.qwenRenewed??0)+1;
     if(e.stage==='ultra-asr-qwen' && e.kind==='renewal-failed')counts.qwenRenewFailed=(counts.qwenRenewFailed??0)+1;
@@ -56,7 +61,12 @@ export async function replayVoices(env) {
     }
     if(e.stage==='ultra-tts-legacy')counts.legacy++;
   };
-  if (env.VOICE_ULTRA_WORD_TIMING==='volc') {
+  if (asrModel==='seed-asr-realtime-2.5-261225') {
+    // This route has timed words on its primary stream. The deployment may
+    // retain the independent Qwen witness setting for a rollback.
+    if (!selected?.timing || env.VOICE_TEST_WORD_TIMING==='volc')
+      throw Error('Seed replay requires native word timing');
+  } else if (env.VOICE_ULTRA_WORD_TIMING==='volc') {
     if (!selected?.timing || env.VOICE_TEST_WORD_TIMING==='volc')
       throw Error('Timing replay must use exactly one live adapter');
     const build=createAsr;

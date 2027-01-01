@@ -1,8 +1,9 @@
 // Private development builds only. Excluded from the public VOICE_UPDATES feed.
 export const VOICE_D_LIBRARY_UPDATE = {
-  version:'voice-x.20261231.12',date:'2026-12-31',
+  version:'voice-x.20270101.1',date:'2027-01-01',
   title:'选 X，和 V 边聊边做',status:'candidate-validation',
   items:[
+    'X 同步了 Ultra 的单路语音识别和插话处理。说到一半停下来，再开口时，V 会结合刚才的对话接着听。',
     'V 做到一半听到旁人说话，判断是旁话后会接着上一步做，不用再提醒它继续。',
     '改完互动程序后，V 可以核对屏幕上的版本和画布宽高，确认横竖屏切换。',
     '查完进度、工具名用错或环境暂时忙，V 仍能接着做其他事。相同操作仍会防止重复提交。',
@@ -285,6 +286,23 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
   ],
 };
 export const VOICE_UPDATES = [
+  {
+    version:'voice-ultra-turns.20270101.1',date:'2027-01-01',
+    title:'Ultra 插话后接着聊',status:'released',
+    items:[
+      '你叫停后再请 V 继续，它会参考你停顿了多久、上一句播到了哪里，再决定从哪儿接着讲。',
+      '你接连补充几句话时，V 可以分开看前面说过的话和刚补充的内容。多人聊天时，说话人标记只作参考，偶尔仍会认错人。',
+      'Ultra 改用单路火山 2.5 语音识别，参考最近三轮对话和原声语种。突然切换语言或方言时仍可能听错。',
+    ],
+  },
+  {
+    version:'voice-minutes-chat.20261231.1',date:'2026-12-31',
+    title:'飞书里的电话纪要更紧凑了',status:'released',
+    items:[
+      '挂断后，蓝色电话图标标出纪要。每个话题的标题和正文排在一起，在聊天里就能快速看完要点。',
+      '点卡片底部「查看完整对话」这一行，随时回看原文。',
+    ],
+  },
   {
     version:'voice-ultra-duplex.20261230.3',date:'2026-12-30',
     title:'Ultra 网页电话更容易插话了',status:'released',

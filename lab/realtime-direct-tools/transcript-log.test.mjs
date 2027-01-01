@@ -500,6 +500,18 @@ test('ASR opening diagnostics accept a status or a fixed label without server er
  assert.deepEqual(rows.slice(1).map(r=>r.category),['http-429','http-503','transport',undefined,undefined,undefined]);
 });
 
+test('context receipts contain only status and latency, never dialogue',async t=>{
+ const f=await fixture(t); f.created('v1','ultra');
+ const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-asr-seed-context',
+   text:'SECRET',alternative:'SECRET',raw:'SECRET',language:'SECRET'};
+ for(const kind of ['sent','applied','disabled']) assert(f.log.audit({...row,kind,ms:510}));
+ assert.equal(f.log.audit({...row,kind:'SECRET'}),false);
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual(rows.slice(1).map(r=>r.ms),[510,510,510]);
+});
+
 test('room isolation and dialect receipts retain only bounded labels',async t=>{
  const f=await fixture(t); f.created('v1','ultra');
  const event={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-room',kind:'activity',

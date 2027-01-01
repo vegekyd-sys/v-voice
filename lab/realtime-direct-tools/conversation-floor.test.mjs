@@ -1518,3 +1518,18 @@ test('a confirmed Ultra pause survives a slow verdict until the same bounded jud
     floor.close(s);
   }
 });
+
+test('a device drain can identify only the completed reply on the active playback clock',t=>{
+  const {s,request}=fixture(t,{model:'ultra'});
+  const pos={responseId:'playing',generated:true,totalMs:2400,remainingMs:0};
+  s.playback.snapshot=()=>pos;
+  assert.equal(request.completedPlayout(),undefined);
+  s.playing=false;
+  assert.equal(request.completedPlayout(),'playing');
+  for (const state of [{generated:false},{remainingMs:1500},{totalMs:0}]) {
+    s.playback.snapshot=()=>({...pos,...state});
+    assert.equal(request.completedPlayout(),undefined);
+  }
+  s.playback.snapshot=()=>null;
+  assert.equal(request.completedPlayout(),undefined);
+});

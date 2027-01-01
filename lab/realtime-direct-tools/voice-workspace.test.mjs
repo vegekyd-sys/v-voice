@@ -39,9 +39,10 @@ async function phone(t, box, steps, withWorkspace = true, display) {
   const b = new UltraVoiceBridge({
     instructions:'单元测试', tools:box.tools??[{name:'current_time'}],inputSampleRate:16000,
     onEvent(){},onAudio(){},onTranscript(){},onClearAudio(){},onResponseDone(){},
+    ...(box.room && {onFloorAnswer(){}}),
     onDiagnostic:e=>diagnostics.push(e),isPlaybackEcho:()=>false,scriptedPlaying:()=>false,
     onToolCall(call){if(box.receiver)return b.submitToolResult(call.callId,box.receiver(call));assert.fail('workspace must never dispatch via Gateway');},
-  },{workspace, chat, room:box.room,agentFloor:Boolean(box.room),speculateMs:0,toolWaitMs:10,createAsr:o=>{asr=o;return {connect:async()=>{},close(){},append(){}};},
+  },{workspace, chat, room:box.room,agentFloor:Boolean(box.room),turnContext:box.turnContext,speculateMs:0,toolWaitMs:10,createAsr:o=>{asr=o;return {connect:async()=>{},close(){},append(){}};},
     speak:async(text,{onPcm,signal})=>{
       await box.beforeAudio?.(text,signal);
       if (!signal.aborted) { spoken.push(text); onPcm(Buffer.alloc(2400,1)); }
@@ -974,9 +975,10 @@ test('unchanged app receipts participate in the same cycle detector, while a cha
 
 // Start speech in the gap after the successful write, while the next
 // inference has no text and no proposed tool has been committed.
-async function cutBetweenSteps(t, steps, room) {
+async function cutBetweenSteps(t, steps, room, turnContext=false) {
   const box=await sandbox(t), pending=Promise.withResolvers(), seen=[];
   box.room=room;
+  box.turnContext=turnContext;
   box.library=async input=>{
     seen.push(input.args.command);
     return {ok:true,result:'confirmed-'+input.args.command};
@@ -991,12 +993,14 @@ async function cutBetweenSteps(t, steps, room) {
   return {...h,seen};
 }
 
-test('X keeps the committed receipt through incomplete speech and a declined aside',async t=>{
+for (const turnContext of [false,true]) test(`X keeps the committed receipt through incomplete speech and a declined aside (turn context: ${turnContext})`,async t=>{
   const h=await cutBetweenSteps(t,[reply('…'),reply('…'),reply('-'),
     tool('checked','openclaw',{tool:'exec',args:{command:'check'}}),reply('核对完了。')],
     ()=>({push(){},pin(){},close(){},overlaps(start,end){
       return [{ms:end-start,segment:{id:start,speakerId:start===0?'caller':'other'}}];
-    }}));
+    }}),turnContext);
+  assert.equal(h.b.agentFloor,true);
+  assert.equal(Boolean(h.b.turnContext),turnContext);
   h.say('等一下那边');
   await wait(()=>h.requests.length===3 && !h.b.response);
   assert.deepEqual(h.seen,['create']);

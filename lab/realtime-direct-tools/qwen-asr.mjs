@@ -30,6 +30,12 @@ function endpoint(host, model) {
 export async function ultraAsrFromEnv(env) {
   const model = env.VOICE_ULTRA_ASR || 'volc';
   if (model === 'volc') return env.VOLCENGINE_ASR_API_KEY ? {asrKey:env.VOLCENGINE_ASR_API_KEY} : null;
+  // Opt in on the server only. Seed provides its own timed source words.
+  if (model === 'seed-asr-realtime-2.5-261225') {
+    if (!env.VOLCENGINE_ASR_API_KEY) return null;
+    const {seedMedium}=await import('./seed-asr.mjs');
+    return seedMedium(env,await languageObserver());
+  }
   if (![QWEN_STREAMING,LIVE_TRANSLATE].includes(model) || !env.VOICE_QWEN_ASR_CONFIG) return null;
   try {
     const {host, apiKey} = JSON.parse(await readFile(env.VOICE_QWEN_ASR_CONFIG, 'utf8'));

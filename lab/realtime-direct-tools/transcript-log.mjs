@@ -161,6 +161,12 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
         }
         return enqueue({...owner,type:event.type,...safe});
       }
+      if(event.stage==='ultra-asr-seed-context'){
+        if(owner.provider!=='ultra'||!['sent','applied','disabled'].includes(event.kind))return false;
+        const safe={stage:event.stage,kind:event.kind};
+        if(Number.isSafeInteger(event.ms)&&event.ms>=0&&event.ms<=180000)safe.ms=event.ms;
+        return enqueue({...owner,type:event.type,...safe});
+      }
       if(event.stage==='ultra-asr-qwen'){
         if(!ultra||!['started','usage','opening-retry','opening-failed','quota-fallback-volc','renewed','renewal-failed','drain-failed'].includes(event.kind))return false;
         const safe={stage:event.stage,kind:event.kind};

@@ -25,7 +25,7 @@ function insideToken(s,i) {
 // Some multilingual streams alternate timed words with literal blanks
 // whose provider sentinel is (-1,-1). They consume neither sound nor
 // time. An unplaced *word* still invalidates continuity.
-function clockWords(list) {
+export function clockWords(list) {
   return Array.isArray(list) ? list.slice(-100).filter(w=>!(
     w?.start_time===-1 && w.end_time===-1 && typeof w.text==='string' &&
     w.text.length>0 && w.text.length<=128 && !w.text.trim())) : [];
@@ -124,6 +124,26 @@ function continuation(hint, mapped, at) {
   return {start_time:last.at(-1).start_time,end_time:end};
 }
 
+// Native word timestamps and an auxiliary clock use the same microphone
+// coordinates. A measured continuation is evidence, never another turn.
+export function followingWords(spans,after,end,mic,at) {
+  if (!Number.isSafeInteger(end) || !(at>=end+320)) return;
+  let best=0;
+  for (const span of spans) {
+    let since,until,count=0;
+    for (const w of span) {
+      if (!validSpan(w) || w.start_time<after || typeof w.text!=='string' ||
+          !w.text || w.text.length>128 || !lexical(w.text).value) { count=0; continue; }
+      const a=mic(w.start_time),b=mic(w.end_time);
+      if (b-a!==w.end_time-w.start_time || b>at || b<=end || b>end+2200) { count=0; continue; }
+      if (!count || a<until || a-until>240) { since=a; count=0; }
+      until=b;
+      if (++count>=2 && since<=end+200 && b-end>=320) best=Math.max(best,b-end);
+    }
+  }
+  if (best) return best;
+}
+
 export function withTiming({primary,secondary,options,stats={}}) {
   let after=0, spans=[], boundary, pending=[], queued=0, ready=false, off=false, closed=false, aux;
   let offered=false;
@@ -202,22 +222,9 @@ export function withTiming({primary,secondary,options,stats={}}) {
   // Require two measured words, no padding, a continuous local run and
   // no lookahead. The room checks for a voice independently on raw PCM.
   main.followingSpeech=(end,mic,at)=>{
-    if (!ready || off || closed || !Number.isSafeInteger(end) || !(at>=end+320)) return;
+    if (!ready || off || closed) return;
     try {
-      let best=0;
-      for (const span of spans) {
-        let since,until,count=0;
-        for (const w of span) {
-          if (!validSpan(w) || w.start_time<after || typeof w.text!=='string' ||
-              !w.text || w.text.length>128 || !lexical(w.text).value) { count=0; continue; }
-          const a=mic(w.start_time),b=mic(w.end_time);
-          if (b-a!==w.end_time-w.start_time || b>at || b<=end || b>end+2200) { count=0; continue; }
-          if (!count || a<until || a-until>240) { since=a; count=0; }
-          until=b;
-          if (++count>=2 && since<=end+200 && b-end>=320) best=Math.max(best,b-end);
-        }
-      }
-      if (best) return best;
+      return followingWords(spans,after,end,mic,at);
     } catch { fail(); }
   };
   // The witness sometimes reaches a natural end well before the first

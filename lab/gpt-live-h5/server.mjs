@@ -2027,7 +2027,8 @@ export async function startVoicePhone({connectCandidate,modelStandby} = {}) {
     const ultraVoice=process.env.VOICE_ULTRA==='1'?await (async()=>{
       const {ultraChatFromNexus,createUltraSpeech}=await import('../realtime-direct-tools/ultra-voice-provider.mjs');
       const route=await ultraChatFromNexus();
-      const speak=createUltraSpeech({apiKey:process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY});
+      const speak=createUltraSpeech({apiKey:process.env.VOLCENGINE_REALTIME_API_KEY??process.env.DOUBAO_SPEECH_API_KEY,
+        multilingual:process.env.VOICE_ULTRA_SEED_MULTILINGUAL==='1'});
       const {ultraAsrFromEnv}=await import('../realtime-direct-tools/qwen-asr.mjs');
       const asr=await ultraAsrFromEnv(process.env);
       if(!route||!speak||!asr){console.warn('Ultra unavailable: check the gateway, speech key and selected ASR configuration');return null;}
@@ -2060,7 +2061,7 @@ export async function startVoicePhone({connectCandidate,modelStandby} = {}) {
       return {room,recorder,turnEar,
         ...(connectCandidate && gateway.openLibrary && gateway.openProject ? {nativeWorkspace:true} :
           process.env.VOICE_CANDIDATE_RELEASE_FILE && process.env.VOICE_WORKSPACE_SOCKET ? {workspaceSocket:process.env.VOICE_WORKSPACE_SOCKET} : {}),
-        agentFloor:process.env.VOICE_ULTRA_AGENT_FLOOR==='1',agentYield:process.env.VOICE_ULTRA_AGENT_YIELD!=='0',chat:route.chat,iphoneChat,model:route.model,speak,speech3,...asr,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
+        turnContext:process.env.VOICE_ULTRA_TURN_CONTEXT==='1',agentFloor:process.env.VOICE_ULTRA_AGENT_FLOOR==='1',agentYield:process.env.VOICE_ULTRA_AGENT_YIELD!=='0',chat:route.chat,iphoneChat,model:route.model,speak,speech3,...asr,endWindowMs:number('VOICE_ULTRA_END_WINDOW_MS',400),speculateMs:number('VOICE_ULTRA_SPECULATE_MS',100),roomSpeculateMs:number('VOICE_ULTRA_SPECULATE_MS',50)};
     })():null;
     const conversation={traitsFor,floorJudge,nativePlaybackPolicy:process.env.VOICE_NATIVE_PLAYBACK_POLICY??'courtesy',playbackEchoGuard:process.env.VOICE_PLAYBACK_ECHO_GUARD!=='0'};
     // The teaching edition's page rewriter and question judge: the board's fast text model, given a little more room.

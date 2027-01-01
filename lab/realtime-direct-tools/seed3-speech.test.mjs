@@ -6,7 +6,7 @@ import OpusScript from 'opusscript';
 import {SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
 import {createSeed3Speech, seed3Routes} from './seed3-speech.mjs';
 import {seed3OpusSink} from './seed3-ogg.mjs';
-import {createSpeechChunker, UltraVoiceBridge} from './ultra-voice-provider.mjs';
+import {createSpeechChunker, createUltraSpeech, UltraVoiceBridge} from './ultra-voice-provider.mjs';
 
 const audio = (...bytes) => ({event:'audio',audio:Buffer.from(bytes).toString('base64')});
 const final = reason => ({event:'final',is_final:true,reason:'TTS_STREAM_FINAL_REASON_' + reason});
@@ -132,6 +132,36 @@ function trial({transport = 'ws', speaker = SEEDUPLEX_VOICES.xiaohe, ...opts} = 
   }
   return {start, sockets,reports,pcm,old,warm:forReply.warm,prime:forReply.prime,release:forReply.release,discard:forReply.discard};
 }
+
+test('a silent WS and HTTP failure keeps each requested pronunciation on the actual fallback request',async()=>{
+  const {sockets,createWebSocket}=socketHarness();
+  const attempts=[],requests=[],pcm=[];
+  const seed3=createSeed3Speech({apiKey:'fixture',transport:'ws',retryHttp:true,createWebSocket,
+    fetchImpl:async (_,options)=>{
+      attempts.push(json(options).language_code);
+      return new Response('',{status:503});
+    }});
+  const legacy=createUltraSpeech({apiKey:'fixture',multilingual:true,fetchImpl:async (_,options)=>{
+    requests.push(json(options).req_params);
+    return new Response('{"data":"AQI="}\n');
+  }});
+  const open=seed3.forVoice(SEEDUPLEX_VOICES.xiaohe,legacy);
+  const response=open({signal:new AbortController().signal});
+  const send=(text,language)=>response.speak(text,{render:text,language,onPcm:b=>pcm.push(b)});
+  try {
+    const pending=send('Bonsoir.','fr');
+    for (const ws of sockets) if (ws.readyState===0) ws.emit('error',new Error('link down'));
+    await pending;
+    await send('こんにちは。','ja');
+    await send('再见。','zh');
+    // One silent HTTP retry. Later pieces stay on the fallback voice.
+    assert.deepEqual(attempts,['fr']);
+    assert.deepEqual(requests.map(r=>r.additions && JSON.parse(r.additions)),
+      [{explicit_language:'fr'},{explicit_language:'ja'},undefined]);
+    assert.deepEqual(requests.map(r=>r.text),['Bonsoir.','こんにちは。','再见。']);
+    assert.equal(pcm.length,3);
+  } finally { response.close();open.release();open.discard(); }
+});
 
 test('an interrupted answer can use a spare only before its first text, under the original ready deadline',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
@@ -1303,6 +1333,66 @@ test('Seed remembers only an emitted voice, projects it to Ultra, and never carr
   assert.doesNotMatch(transcript.join(''),/lang:|whispering/);
 });
 
+test('acoustic evidence stays with its question and only replaces drafts with a different language estimate',async t=>{
+  for (const [dialect,estimated,previous] of [['shanghai'],['ja'],['ko'],['yue'],['ja','ja'],['en','en'],
+    ['zh',undefined,'zh'],['zh',undefined,'yue'],['ja][lang:fr'],[]]) {
+    const accepted=['shanghai','ja','ko','yue','en','zh'].includes(dialect) ? dialect : undefined;
+    const requests=[],audio=[],captions=[];
+    const speech3=createSeed3Speech({apiKey:'example',transport:'http',opus:false,fetchImpl:async (_,options)=>{
+      audio.push(json(options));return reply();
+    }});
+    const bridge=new UltraVoiceBridge({onAudio(){},onTranscript:(role,text)=>captions.push(text)},{
+      speech3,speculateMs:1,chat:async function*({messages,signal}){
+        requests.push({message:messages.at(-1).content,signal});
+        // The agent still chooses pronunciation, even with a dialect observation.
+        yield {type:'text',text:'[lang:zh]好的。'};
+      },speak:async()=>{throw Error('unexpected fallback');},
+      createAsr:()=>({connect:async()=>{},close(){},estimateLanguage:s=>s===text?estimated:undefined})});
+    t.after(()=>bridge.close());
+    const text='明天想出去玩。';
+    await bridge.connect();
+    if (previous) bridge.spokenLanguage=previous;
+    bridge.speculate(text,1800);
+    await new Promise(resolve=>setTimeout(resolve,12));
+    assert.equal(requests[0].message,estimated?'[lang:'+estimated+']'+text:text);
+    bridge.acceptUtterances([{text,definite:true,start_time:0,end_time:1950,
+      additions:{source:'seed-realtime',acousticLanguage:dialect}}]);
+    await tick();await tick();
+    const redo=accepted!==estimated && previous!=='zh';
+    assert.equal(requests.length,redo?2:1);
+    const sent=accepted?'[lang:'+accepted+']'+text:text;
+    assert.equal(requests.at(-1).message,previous==='zh'?text:sent);
+    if (redo) assert(requests[0].signal.aborted);
+    assert.equal(audio.at(-1).language_code,'zh');
+    assert.deepEqual(bridge.voiceQuestion(),{role:'user',content:text});
+    assert.doesNotMatch(captions.join(''),/lang:/);
+    const follow='刚才我说的是什么话？';
+    bridge.history.push({role:'user',content:follow});
+    assert.deepEqual(bridge.messagesWith().filter(m=>m.role==='user').map(m=>m.content),[sent,follow]);
+    assert.deepEqual(bridge.history.filter(m=>m.role==='user').map(m=>m.content),[text,follow]);
+  }
+});
+
+test('an aligned continuation keeps its language only if the first part independently agrees',async t=>{
+  for (const code of ['ja','fr',undefined]) {
+    const first='待ってください。', last='请告诉我价格。';
+    const speech3=createSeed3Speech({apiKey:'example',transport:'http',opus:false,fetchImpl:async()=>reply()});
+    const bridge=new UltraVoiceBridge({onAudio(){}},{
+      speech3,chat:async function*(){yield {type:'text',text:'[lang:ja]はい。'};},
+      speak:async()=>{throw Error('unexpected fallback');},
+      createAsr:()=>({connect:async()=>{},close(){},multilingual:true,
+        estimateLanguage:s=>s===first?code:undefined})});
+    t.after(()=>bridge.close());
+    await bridge.connect();
+    bridge.history.push({role:'user',content:first});bridge.mergeNext=first;
+    bridge.acceptUtterances([{text:last,definite:true,start_time:1100,end_time:2430,
+      additions:{source:'seed-realtime',acousticLanguage:'ja'}}]);
+    const message=bridge.voiceQuestion();
+    assert.equal(message.content,first+last);
+    assert.equal(bridge.observedCode(message),code==='ja'?'[lang:ja]':'');
+  }
+});
+
 test('a silent search keeps the original language observation across another caller, without choosing the response language',async t=>{
   const messages=[],audio=[],calls=[],caption=[];
   const speech3=createSeed3Speech({apiKey:'example',transport:'http',opus:false,fetchImpl:async (_,options)=>{
@@ -2332,4 +2422,74 @@ test('HTTP rescue distinguishes a fragmented line from an idle response with the
     assert.equal(flow.maxJsonlSpanMs,mode==='drip'?600:0);
     assert(!JSON.stringify(flow).includes('Example'));
   }
+});
+
+test('joined Seed items keep the source language with each confirmed span, even across an unknown middle piece',async t=>{
+  const requests=[],captions=[];
+  const speech3=createSeed3Speech({apiKey:'example',transport:'http',opus:false,fetchImpl:async()=>reply()});
+  const bridge=new UltraVoiceBridge({onAudio(){},onTranscript:(role,text)=>captions.push(text)},{
+    speech3,chat:async function*({messages}){
+      requests.push(messages.at(-1).content);
+      yield {type:'text',text:'…'};
+    },speak:async()=>{throw Error('unexpected fallback');},
+    createAsr:()=>({connect:async()=>{},close(){},multilingual:true,estimateLanguage:()=>undefined})});
+  t.after(()=>bridge.close());
+  await bridge.connect();
+  const pieces=['明天出发。','还有，','车站在哪？','随时都行。'];
+  for (const [i,acousticLanguage] of ['shanghai',undefined,'ja','other'].entries()) {
+    if (i) bridge.mergeNext=bridge.voiceQuestion().content;
+    bridge.acceptUtterances([{text:pieces[i],definite:true,start_time:i*1800,end_time:(i+1)*1800,
+      additions:{source:'seed-realtime',acousticLanguage}}]);
+    await tick();await tick();
+  }
+  const content=pieces.join(''),m=bridge.voiceQuestion();
+  assert.equal(m.content,content);
+  assert.equal(bridge.observedCode(m),'');
+  const expected='[lang:shanghai]明天出发。还有，[lang:ja]车站在哪？【原声语种检测：其他语种，未细分】随时都行。';
+  assert.equal(bridge.messagesWith().at(-1).content,expected);
+  assert.equal(requests.at(-1),expected);
+  assert.doesNotMatch(captions.join(''),/lang:|原声语种/);
+  assert.equal(bridge.annotatedSpeech(m,pieces[2],pieces[0].length+pieces[1].length),'[lang:ja]车站在哪？');
+  assert.equal(bridge.annotatedSpeech(m,pieces[2],0),undefined);
+  assert.equal(bridge.annotatedSpeech(m,pieces[1],pieces[0].length),undefined);
+  bridge.history.push({role:'user',content:'新的一句。'});
+  assert.equal(bridge.messagesWith().at(-1).content,'新的一句。');
+  assert.equal(bridge.messagesWith().find(m=>m.role==='user').content,expected);
+});
+
+test('the rolling ASR receives only confirmed microphone speech and a matching fully played answer, not model annotations or tools',async t=>{
+  const dialog=[],calls=[];
+  const speech3=createSeed3Speech({apiKey:'example',transport:'http',opus:false,fetchImpl:async()=>reply()});
+  const conversation={caller:x=>dialog.push(['user',x]),played:x=>dialog.push(['assistant',x])};
+  let drained;
+  const bridge=new UltraVoiceBridge({onAudio(){},completedPlayout:()=>drained},{
+    speech3,agentFloor:true,chat:async function*({messages}){
+      calls.push(messages.at(-1).content);yield {type:'text',text:'[lang:shanghai]好呀。'};
+    },speak:async()=>{},createAsr:()=>({conversation,connect:async()=>{},close(){},multilingual:true})});
+  t.after(()=>bridge.close());
+  await bridge.connect();
+  bridge.history.push({role:'system',content:'private context'},{role:'user',content:'old question'},
+    {role:'tool',content:'private results'});
+  const text='那明天再见。';
+  bridge.acceptUtterances([{text,definite:true,start_time:0,end_time:1100,
+    additions:{source:'seed-realtime',acousticLanguage:'shanghai'}}]);
+  await tick();await tick();
+  assert.match(calls[0],/原声语种估计为上海话.*\[lang:shanghai\]那明天再见/);
+  assert.equal(bridge.overlapReading(text),calls[0]);
+  assert.equal(bridge.overlapReading('unrelated'),'unrelated');
+  assert.deepEqual(dialog,[['user',text]]);
+  assert.equal(bridge.voiceQuestion().content,text);
+  const message={role:'assistant',content:'好呀。'};
+  bridge.history=[bridge.voiceQuestion(),message];
+  bridge.lastSpokenId='id';
+  bridge.completedReply={id:'id',message,sent:message.content};
+  drained='earlier';
+  bridge.playbackState(true);bridge.playbackState(false);
+  assert.deepEqual(dialog,[['user',text]]);
+  drained='id';
+  bridge.playbackState(true);bridge.playbackState(false);
+  bridge.playbackState(false);
+  assert.deepEqual(dialog,[['user',text],['assistant','好呀。']]);
+  bridge.acceptUtterances([{text:'tentative words',definite:true,start_time:1200,end_time:2000,additions:{source:'stream'}}]);
+  assert.equal(dialog.length,2);
 });

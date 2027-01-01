@@ -363,6 +363,13 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
         return true;
       },
       scriptedPlaying: () => Boolean(floorJudge && current(s) && !s.speakerRouting && stillPlaying(s)),
+      // The bridge receives the client's quiet transition immediately
+      // before drained() resets this clock. A cut invalidates its id.
+      completedPlayout() {
+        if (!current(s) || s.playing) return;
+        const pos=s.playback.snapshot();
+        if (pos?.generated && pos.totalMs>0 && pos.remainingMs<=120) return pos.responseId;
+      },
       spokenSoFar() {
         const position = current(s) && stillPlaying(s);
         if (!position) return null;

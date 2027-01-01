@@ -488,3 +488,78 @@ test('the model retains the final say even after a foreground pause',async()=>{
     }
   }
 });
+
+test('a language observation goes only to a fresh final read and cannot invalidate an identical fast decision',async()=>{
+  const controller=new AbortController();
+  const a=harness({answers:['R']});
+  a.overlap.close('请等一下。');
+  await a.overlap.decide('请等一下。',controller.signal,'[lang:ja]请等一下。');
+  assert.equal(a.sent.length,1);
+  assert.match(a.sent[0],/\[lang:ja\]请等一下。/);
+  const b=harness({answers:['R']});
+  await b.overlap.observe('请等一下。',true);
+  b.overlap.close('请等一下。');
+  await b.overlap.decide('请等一下。',controller.signal,'[lang:ja]请等一下。');
+  assert.equal(b.sent.length,1);
+});
+
+test('two agreeing previews on one growing source can pause live audio, never decide the final',async()=>{
+  for(const mode of ['growing','old','rewrite','label','countervote','ambiguous','closed']) {
+    const gates=[Promise.withResolvers(),Promise.withResolvers()];
+    const seen=[],sent=[];
+    let tick=0,reads=0;
+    const overlap=createOverlap({agentYield:true,openRoom:true,now:()=>tick,normalize:s=>s,
+      ...(mode==='old'?{}:{turnObservation:()=>({summary:'【设备已播到「第一段」】'})}),
+      recent:[],position:{responseId:'voice'},choices:[],previewYield:id=>seen.push(id),report(){},
+      chat:async function*({messages,tools}) {
+        assert.deepEqual(tools,[]);
+        sent.push(messages.at(-1).content);
+        const i=reads++;
+        yield {type:'text',text:i<2 ? await gates[i].promise : 'C'};
+      }});
+    const first=overlap.observe('A:我');
+    await overlap.observe('A:我想');
+    gates[0].resolve(mode==='countervote'?'K':mode==='ambiguous'?'U':'L');
+    await first;
+    assert.deepEqual(seen,[]);
+    assert.equal(reads,2);
+    if(mode==='rewrite') await overlap.observe('A:他');
+    if(mode==='label') await overlap.observe('B:我想');
+    await overlap.observe('A:我想问');
+    if(mode==='closed') overlap.close();
+    gates[1].resolve('L');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(seen,mode==='growing'?['voice']:[],mode);
+    if(mode==='closed')continue;
+    const utterance='A:我想问小林';
+    overlap.close(utterance);
+    assert.equal(await overlap.decide(utterance,new AbortController().signal),'keep');
+    assert.match(sent.at(-1),/最新插话："A:我想问小林"/u);
+    assert.equal(sent.at(-1).includes('第一段'),mode!=='old');
+    assert.ok(!sent.slice(0,-1).some(x=>x.includes('已播到')));
+  }
+});
+
+test('confirmed revision separates the new span only if the exact previous turn survives',async()=>{
+  for(const mode of ['separate','reworded','adjoining','cue','unrelated']){
+    const previous={role:'user',content:'我先想想。'};
+    const latest='换你吧。',all=previous.content+latest;
+    const reading=mode==='reworded'?'[lang:zh]'+all:all;
+    const heard=[];
+    const o=createOverlap({position:{responseId:'voice'},agentYield:true,now:Date.now,normalize:x=>x,
+      recent:[{role:'assistant',content:'风有点大。'},previous],aside:previous,
+      turnObservation:()=>({summary:'【拾音间隔 0.84 秒】',earlier:previous.content,latest}),
+      report(){},chat:async function*({messages,tools}){assert.deepEqual(tools,[]);heard.push(messages);yield {type:'text',text:'K'};}});
+    o.close(all);
+    if(mode==='cue')o.corroborate('foreground');
+    o.reconcile(mode==='unrelated'?null:previous,latest,true,mode==='adjoining');
+    assert.equal(await o.decide(all,new AbortController().signal,reading),'keep');
+    const last=heard[0].at(-1).content;
+    assert.ok(last.includes('拾音间隔'));
+    if(mode==='separate'){
+      assert.equal(heard[0].at(-2).content,previous.content);
+      assert.ok(last.includes('最新插话：'+JSON.stringify(latest)));
+      assert.ok(!last.includes(previous.content));
+    }else assert.ok(last.includes(reading));
+  }
+});

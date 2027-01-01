@@ -1,0 +1,42 @@
+{
+  "version": "voice-minutes-chat.20261231.1",
+  "date": "2026-12-31",
+  "title": "飞书里的电话纪要更紧凑了",
+  "status": "released",
+  "previousRunningCommit": "033f64b3634e664d5b3a253e07bbb2ec547b18c1",
+  "gatewayRestartRequired": false,
+  "scope": [
+    "web",
+    "devices"
+  ],
+  "nativeInstall": false,
+  "verifiedAt": "2027-01-01T00:02:13+08:00",
+  "sourceCommit": "10381d5272b052633889149e2fd9d83ab15073a6",
+  "mergePRs": [
+    512
+  ],
+  "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/52994558943",
+  "filesSha256": "8e9d1b46316d8277d4afe9242d11b3fec946b677db74afec34a7953041da044b",
+  "iosShellRevision": "df1a9ac71ceece3cdf702c57a8c434a5f6e653ae065955c471a041febcc45410",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2027-01-01 00:01:15 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2027-01-01 00:01:26 CST"
+    }
+  },
+  "validation": [
+    "Voice 测试 3350 项、音响 96 项和发布保护 15 项通过。覆盖新旧纪要回读、消息回执、群聊和私聊、跳转链接及样式更新失败后的回退。",
+    "两个 Voice 节点空闲切换，产物和 iOS 页面版本一致，均已恢复接入。Gateway 的进程、启动时间、调用标识及配置摘要保持一致。",
+    "正式首页引用新版资源。网页、电视入口、iOS 页面包及更新日志与发布包逐字节一致。浏览器已核对首页更新日志。"
+  ],
+  "notVerified": [
+    "组合版在本地模拟群聊中预览。未自动拨号或发测试消息，真实飞书客户端显示和点击跳转尚未验收。"
+  ]
+}
