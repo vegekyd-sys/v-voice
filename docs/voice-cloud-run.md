@@ -14,8 +14,32 @@
 从干净提交按[现有步骤](voice-cloud.md#构建及验收)构建并验证 `cloud` 和 `connector`。标准服务包带有 `Dockerfile` 和 `.dockerignore`，镜像只装入实时入口和它的运行依赖。先记录两个包的提交、摘要，以及镜像仓库返回的完整 digest。部署选用 digest。
 
 ```sh
-docker build --platform linux/amd64 --tag "$IMAGE" "$PACK_ROOT/cloud"
+docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$SOURCE_COMMIT" --tag "$IMAGE" "$PACK_ROOT/cloud"
 docker push "$IMAGE"
+```
+
+测试前从这次推送的结果中取得 `IMAGE_DIGEST`。用部署前记录的摘要、预期修订版名称和安装包提交检查实际流量。仅从当前服务反查摘要会漏掉部署了旧镜像的情况。以下检查只读，适用于由单个修订版承接全部流量的候选服务。选择专用的 `PROJECT`、`REGION`、`SERVICE` 和 `REVISION`。标准镜像和临时对照镜像各自核对。
+
+```sh
+set -eu
+node --input-type=module - "$PACK_ROOT" "$SOURCE_COMMIT" <<'JS'
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import assert from 'node:assert/strict';
+const [root, expected] = process.argv.slice(2);
+assert.match(expected, /^[0-9a-f]{40}$/);
+for (const dir of ['connector','cloud']) {
+  const manifest = JSON.parse(readFileSync(join(root,dir,'manifest.json'),'utf8'));
+  assert.equal(manifest.commit,expected);
+}
+JS
+traffic=$(gcloud run services describe "$SERVICE" --project="$PROJECT" --region="$REGION" \
+  --format='value(status.traffic[0].revisionName,status.traffic[0].percent)')
+test "$traffic" = "$(printf '%s\t100' "$REVISION")"
+actual=$(gcloud run revisions describe "$REVISION" --project="$PROJECT" --region="$REGION" \
+  --format='value(status.imageDigest)')
+test -n "$IMAGE_DIGEST"
+test "${actual##*@}" = "$IMAGE_DIGEST"
 ```
 
 首尔试用配置如下。用独立的运行身份读取 [Secret Manager 中指定版本的密钥](https://cloud.google.com/run/docs/configuring/services/secrets)。仅允许受信适配器的调用身份访问服务。容器端口不对外提供独立 TLS。
