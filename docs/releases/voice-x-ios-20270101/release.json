@@ -1,0 +1,13 @@
+{
+  "version": "voice-x.20270101.3",
+  "date": "2027-01-01",
+  "title": "iPhone 上也能选 X",
+  "status": "pending",
+  "previousRunningCommit": "6fd1c09c6ca4c07966fec4ede1f1f20c3f92993a",
+  "validationGuide": "docs/acceptance/voice-x-owner.md",
+  "gatewayRestartRequired": false,
+  "scope": ["web", "devices"],
+  "enablement": "Existing personal owner on web and iOS only. Ultra stays the default.",
+  "nativeInstall": false,
+  "physicalDevice": "Owner to verify after release"
+}

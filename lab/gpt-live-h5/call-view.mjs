@@ -301,7 +301,7 @@ export function createCallView(initial = {}) {
         const fromBlank = !page || old?.fromBlank && old.page?.serial === page.serial;
         set({boardApp:{id, serial:same ? old.serial : id, page, fromBlank, title:value.title, note:value.note,
           html:value.html, saved:value.saved, receipt,
-          ...(value.asset && {asset:value.asset,loadAsset:value.loadAsset})}});
+          ...(value.asset && {asset:value.asset,loadAsset:value.loadAsset,film:value.film})}});
       } else if (old?.html && (action === 'click' || action === 'inspect')) {
         set({boardApp:{...old, id, button:value.button, until:now+3500, receipt}});
       } else receipt({shown:false,error:'not-open'});

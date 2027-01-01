@@ -1,7 +1,50 @@
 <!doctype html>
 <html lang="zh-CN">
   <head>
-    <meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://*.amap.com 'unsafe-eval'; worker-src blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self' blob: data: https://*.amap.com https://*.autonavi.com; font-src 'self' data:; frame-src 'none'; base-uri 'self'; form-action 'none'">
+    <meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-/zv5DM4qd+xsnpae8QIm5FABNeqJm2YM76wwlZ59ZTc=' https://*.amap.com 'unsafe-eval'; worker-src blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self' blob: data: https://*.amap.com https://*.autonavi.com; font-src 'self' data:; frame-src vvoice-h5://app/index.html; base-uri 'self'; form-action 'none'"><script>(function startProgramFrame() {
+  if (self === top || parent !== top || self.origin !== 'null' ||
+      location.href !== 'vvoice-h5://app/index.html?program') return;
+  const guard = document.createElement('meta');
+  guard.httpEquiv = 'Content-Security-Policy';
+  guard.content = "default-src 'none'; script-src 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'; connect-src 'none'; worker-src 'none'";
+  document.head.append(guard);
+  addEventListener('load', () => {
+    document.body.replaceChildren();
+    document.body.removeAttribute('class');
+    // The only launcher is the trusted phone page. Keep links inside
+    // the offline program, even when the native host handles web links.
+    addEventListener('click',e=>{
+      if(e.target.closest?.('a[href],area[href]')) e.preventDefault();
+    },true);
+    const mount = event => {
+      if (event.source !== parent || event.data?.type !== 'program' ||
+          typeof event.data.source !== 'string') return;
+      removeEventListener('message', mount);
+      // The opaque sandbox can run local scripts and has no network, native
+      // commands or storage. Inline script permission stays off in the shell.
+      const fragment = document.createElement('template');
+      fragment.innerHTML = event.data.source;
+      const scripts = [...fragment.content.querySelectorAll('script:not([src])')]
+        .filter(node => !node.type || /^(application|text)\/javascript$/i.test(node.type));
+      for (const element of fragment.content.querySelectorAll('*')) {
+        for (const {name,value} of [...element.attributes]) {
+          if (!name.startsWith('on') || !(name in element)) continue;
+          element.removeAttribute(name);
+          element[name] = new Function('event', value);
+        }
+      }
+      document.body.replaceChildren(fragment.content);
+      for (const script of scripts) {
+        try { (0,eval)(script.textContent); }
+        catch (error) { dispatchEvent(new ErrorEvent('error',{message:error.message})); }
+      }
+      document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
+      dispatchEvent(new Event('load'));
+    };
+    addEventListener('message',mount);
+    parent.postMessage({type:'program-ready'},'*');
+  }, {once:true});
+})()</script>
     <meta
       name="viewport"
       content="width=device-width,initial-scale=1,viewport-fit=cover"

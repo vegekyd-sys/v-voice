@@ -1,3 +1,4 @@
+import {createWorkspaceScreen} from './workspace.mjs';
 import {photoJpeg} from '../../lab/gpt-live-h5/camera-photo.mjs';
 import {markedFrame} from '../../lab/gpt-live-h5/frame-mark.mjs';
 // Transport adapter only. The page, React UI, CSS, Markdown, reader and Reaction
@@ -127,7 +128,13 @@ const avatar=mountAvatar(document,window,{owner:()=>owner,onDisplayed:event=>{if
 // its own controls included, and the App plays its sound (film-sound.mjs) where it was to be heard: by its
 // page, or because its sound button was pressed (which, on an element that is always silent, turns it over).
 const films=()=>current?.capabilities?.film>=1;
-const film=createFilmSound({post:payload=>post('film',payload,owner),address:media=>{const src=media.currentSrc||media.src;if(/^https:/u.test(src))return src;const id=media.closest('[data-asset]')?.dataset.asset;return id?boardAssets?.address(id):'';}});
+const film=createFilmSound({post:payload=>post('film',payload,owner),address:media=>{
+  const src=media.currentSrc||media.src;
+  if(/^https:/u.test(src))return src;
+  if(media.dataset.programTrack)return workspace.sound(media);
+  const id=media.closest('[data-asset]')?.dataset.asset;
+  return id?boardAssets?.address(id):'';
+}});
 const heard=new WeakSet();
 const hush=event=>{
   const media=event.target;
@@ -142,11 +149,12 @@ const hush=event=>{
   if(starting&&films()&&heard.has(media)&&!film.heard(media))void film.on(media);
 };
 for(const type of ['play','playing','volumechange','loadedmetadata'])document.addEventListener(type,hush,true);
-function stopVisuals(){film.stop();reactions?.dispose();reactions=null;telemetry?.close();telemetry=null;stopBoard();}
+function stopVisuals(){workspace.reset();film.stop();reactions?.dispose();reactions=null;telemetry?.close();telemetry=null;stopBoard();}
 // Page features: /api/page/<name> on the service, relayed by the App's one `service` command. A new
 // feature needs a service route and this page, not an App update.
 const pageRequests=()=>current?.capabilities?.pageRequests>=1;
 const page=(name,body,callID)=>post('service',{route:'page/'+name,body},callID);
+const workspace=createWorkspaceScreen({view,page,film,isCurrent:id=>owner===id&&current?.active&&current.model==='x'});
 const defaultModel=createDefaultModelFollower({
   fetchDefault:callID=>page('default-model',{},callID),
   choose:async (id,callID)=>{
@@ -236,7 +244,9 @@ function receive(snapshot){
   document.body.dataset.callState=call;
   document.body.dataset.voiceState=snapshot.voice;
   document.body.dataset.microphoneMuted=String(snapshot.muted);
-  document.body.dataset.avatarState=snapshot.tasks.length>1?'very-busy':snapshot.tasks.length?'busy':'idle';
+  const tasks=snapshot.tasks.filter(t=>t.activity!=='boardApp' && t.activity!=='workspace');
+  const work=snapshot.tasks.filter(t=>t.activity==='workspace');
+  document.body.dataset.avatarState=tasks.length>1?'very-busy':tasks.length?'busy':'idle';
   let entry=null;
   if(!snapshot.bound)entry={kind:'link',title:'绑定一个会话',description:'从飞书或网页电话获取绑定链接，再到右上角设置绑定。'};
   // The v1 native bridge already carries the room roster and row decisions.
@@ -251,24 +261,25 @@ function receive(snapshot){
     listeningRows:snapshot.transcript.history.filter(r=>r.listenOnly && r.speakerId?.startsWith('room:')).length,
   } : null;
   const notice=snapshot.notice?{...snapshot.notice,at:Date.now()}:null;
+  if(snapshot.active&&call!=='dialing'&&!reactions)startVisuals(snapshot.callID);
   view.set({nativeSettings:true,directVision:snapshot.capabilities?.photoUpload===1,nativeCamera:snapshot.capabilities?.cameraPreview===1, cameraForeground:snapshot.visible,accessContext:snapshot.accessContext??null,entrySummary:snapshot.entrySummary,call,voice:snapshot.voice,thinkingAt:snapshot.thinking?Date.now():null,callStartedAt:snapshot.startedAt,
     muted:snapshot.muted,models:snapshot.models,model:snapshot.model,modelDisabled:snapshot.active||cleaningUp,
     grok:snapshot.grok,entry,dial:{disabled:!snapshot.bound||cleaningUp,label:'和 V 通话'},stopLabel:call==='dialing'?'取消拨号':'结束通话',
     // A bound App at rest says nothing under the model, as on the web (the App's own word for it is 就绪).
     badge:snapshot.bound&&snapshot.phase!=='connecting'?'可以拨号':snapshot.badge,homeNote:snapshot.active?null:snapshot.homeNote,homeNoteTone:snapshot.phase==='failed'?'error':'info',
-    tasks:snapshot.tasks,cancelEnabled:snapshot.tasks.length>0,transcript:snapshot.transcript,
+    tasks,work,cancelEnabled:tasks.length>0,transcript:snapshot.transcript,
     // The caller's words while still speaking; an older App sends none and nothing shows.
     callerCaption:typeof snapshot.callerCaption==='string'&&snapshot.active?snapshot.callerCaption:'',
     listening,speaker:{multi:people.length>0,people,lastSpeakerId:snapshot.lastSpeakerID,listenOnly:snapshot.listenOnly,status:notice},
     composer:{...view.get().composer,enabled:snapshot.canControl,open:snapshot.active&&view.get().composer.open},
   });
-  if(snapshot.active&&call!=='dialing'&&!reactions)startVisuals(snapshot.callID);
+  if(call==='connected' && snapshot.model==='x')workspace.sync(snapshot.callID,snapshot.tasks);
   if(!snapshot.active){pendingDocument=null;openingDocument=false;stopVisuals();content.reset();cards.clear();hiddenDocument.replaceChildren();}
-  avatar.show(snapshot.tasks.at(-1)?.activity??'idle');
+  avatar.show(tasks.at(-1)?.activity??'idle');
   board?.update({snapshot:snapshot.transcript});
   // A tool starting or ending may have put something on the shelf.
-  {const tasks=snapshot.tasks.map(task=>task.id??task.callId??task.activity??'').join('|')+'#'+snapshot.transcript.history.length;if(tasks!==boardTasks){boardTasks=tasks;boardAssets?.poke();}}
-  reactions?.update({snapshot:snapshot.transcript,activity:snapshot.tasks.at(-1)?.activity??'idle',taskOutcome:snapshot.tasks.length?'pending':snapshot.outcome});
+  {const key=tasks.map(task=>task.id??task.callId??task.activity??'').join('|')+'#'+snapshot.transcript.history.length;if(key!==boardTasks){boardTasks=key;boardAssets?.poke();}}
+  reactions?.update({snapshot:snapshot.transcript,activity:tasks.at(-1)?.activity??'idle',taskOutcome:tasks.length?'pending':snapshot.outcome});
   document.body.dataset.nativeOwner=snapshot.callID;
   document.body.dataset.nativeReady='true';
   refreshIdleCatalog();
