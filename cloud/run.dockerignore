@@ -1,0 +1,10 @@
+**
+!run.mjs
+!node_modules/
+node_modules/*
+!node_modules/ws/
+!node_modules/ws/**
+!node_modules/pinyin-pro/
+!node_modules/pinyin-pro/**
+!node_modules/opencc-js/
+!node_modules/opencc-js/**

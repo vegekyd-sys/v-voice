@@ -35,10 +35,26 @@ assert.match(connector.version,/^voice-cloud\./);
 assert.ok(!connector.files.some(f=>/^(cloud\/|lab\/realtime-direct-tools\/(ultra-|qwen-|seed-asr\.mjs|seed3-speech))/.test(f.path)));
 const browser=await readFile(join(site,'lab/gpt-live-h5/app-bundle.mjs'),'utf8');
 assert.ok(browser.includes(connector.version));
-assert.doesNotMatch(browser,/VOICE_CLOUD_TOKEN|X-Subscription-Token|VOICE_BOARD_BRAVE_KEY|VOICE_CLOUD_NEXUS_SOCKET|VOICE_CLOUD_REACTION_KEY|api\.deepseek\.com|v-operator-/i);
+assert.doesNotMatch(browser,/VOICE_RUN_|VOICE_CLOUD_TOKEN|X-Subscription-Token|VOICE_BOARD_BRAVE_KEY|VOICE_CLOUD_NEXUS_SOCKET|VOICE_CLOUD_REACTION_KEY|api\.deepseek\.com|v-operator-/i);
 assert.ok(browser.includes('avatarReactionRequests')&&browser.includes('assets/')&&browser.includes('dataset.poses'));
 assert.ok(!connector.files.some(f=>/v-operator-|\/poses\/|avatar-decision\.mjs|role\.json|avatar-(?:catalog|telemetry)/.test(f.path)));
-for(const name of ['main.mjs','nexus-broker.mjs','portal-main.mjs','portal/portal.js'])execFileSync(process.execPath,['--check',join(engine,name)]);
+for(const name of ['main.mjs','nexus-broker.mjs','portal-main.mjs','portal/portal.js','run.mjs'])execFileSync(process.execPath,['--check',join(engine,name)]);
+const worker=await readFile(join(engine,'run.mjs'),'utf8');
+const comparison=service.comparisonOnly===true;
+assert.equal(worker.includes('/qa/guarded-nexus'),comparison);
+assert.equal(worker.includes('VOICE_RUN_GUARD_SHA256'),comparison);
+assert.doesNotMatch(worker,/openrouter\.ai|VOICE_STRIPE_KEY|VOICE_PORTAL_CONFIG|VOICE_CLOUD_REACTION_KEY/i);
+for(const name of ['Dockerfile','.dockerignore'])
+  assert.equal(service.files.some(f=>f.path===name),!comparison);
+if(!comparison){
+  const [recipe,ignore]=await Promise.all(['Dockerfile','.dockerignore'].map(n=>readFile(join(engine,n),'utf8')));
+  assert.match(recipe,/^USER 1000:1000$/m);
+  assert.match(recipe,/^CMD \["node", "\/app\/run\.mjs"\]$/m);
+  assert.deepEqual([...recipe.matchAll(/^COPY (\S+)/gm)].map(m=>m[1]).sort(),
+    ['node_modules/opencc-js','node_modules/pinyin-pro','node_modules/ws','run.mjs']);
+  assert.ok(ignore.startsWith('**\n'));
+  assert.doesNotMatch(ignore,/stripe|portal|main\.mjs|nexus-broker|admin/);
+}
 assert.ok(browser.includes('用量与充值'));
 const js=await readFile(join(engine,'portal/portal.js'),'utf8');
 assert.doesNotMatch(js,/VOICE_STRIPE_KEY|VOICE_STRIPE_WEBHOOK|VOICE_CLOUD_TOKEN|VOICE_CLOUD_REACTION_KEY|VOICE_PORTAL_SITE_KEY|sk_live_|whsec_/);

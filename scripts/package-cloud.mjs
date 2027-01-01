@@ -51,6 +51,12 @@ for(const name of ['main.mjs','nexus-broker.mjs','portal-main.mjs','run.mjs']){
   if(/openrouter\.ai\/api|\/opt\/openclaw-voice|天懿|prepareSecretsRuntimeSnapshot/iu.test(text)||text.includes('/Users/'))
     throw Error('Review service-only build boundary in '+name);
 }
+// A validation build has an extra restricted transport. Never ship it with
+// the deployment recipe for a self-contained worker.
+if(!compare) {
+  await cp(join(root,'cloud/run.Dockerfile'),join(target,'Dockerfile'));
+  await cp(join(root,'cloud/run.dockerignore'),join(target,'.dockerignore'));
+}
 for(const file of ['admin.css','index.html','admin.mjs'])await cp(join(root,'cloud/admin',file),join(target,'admin',file));
 await buildPortal(join(target,'portal'));
 const lock=JSON.parse(await readFile(join(root,'package-lock.json'),'utf8'));

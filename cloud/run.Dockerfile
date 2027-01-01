@@ -1,4 +1,4 @@
-# Build with the verified scripts/package-cloud.mjs output as context.
+# The standard service pack copies this recipe and its allowlist to the artifact.
 FROM node:24-bookworm-slim@sha256:1e2a191da7ef812346099744c3eabe9206ad21fdde53e9c2f5d2eaa76aeb60e0
 WORKDIR /app
 COPY run.mjs ./
