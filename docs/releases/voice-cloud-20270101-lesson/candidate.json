@@ -1,0 +1,22 @@
+{
+  "version": "voice-cloud.20270101.4",
+  "date": "2027-01-01",
+  "status": "candidate-validation",
+  "title": "恢复通话中的实时讲解",
+  "items": [
+    "两个试用入口都能边讲边画。挂断后，可以在新通话的记录里查看讲解和总结。",
+    "修复 SeedDuplex 开始讲解时可能断线的问题。",
+    "未开通专用搜图时，讲解板会直接尝试匹配百科配图，减少等待。"
+  ],
+  "base": "afe9b302236ee421d8b88593332d7ca92adeef68",
+  "surface": "web-feishu-private-candidate",
+  "gatewayRestart": false,
+  "productionDeployment": false,
+  "voice": "cloud-run",
+  "payments": [
+    "simulation",
+    "application"
+  ],
+  "tariff": "api-20261231",
+  "markup": 2
+}

@@ -22,6 +22,9 @@ const PREVIEW = `${SITUATION}插话还没说完。先分清插话是在转述别
 L 已经听出在制止、纠正你、向你追问、回答你，或对方明确在争取发言，马上让话。
 K 引用他人、转述对话、旁聊、称呼别人、催你继续、附和、跟读或播报，就继续说。称呼可能出现在末尾。
 U 只有请求的开头，还辨不清对象或来意，边说边听。只有确定对你说才选 L。`;
+// The single-stream recognizer has no speaker labels or second witness.
+// Its first syllable is especially prone to homophone revisions.
+const SINGLE_STREAM_PREVIEW = PREVIEW+'\n只有一个音节还听不清来意选 U。你此刻正在说话，若对方希望你转为听众，主动交出发言机会选 L。先看发话人和对象，来电者一旦是在传达第三人的要求，整句话算转述选 K，即使引语里正在命令你。';
 
 // The auxiliary ASR is a fallible, short-lived hint. Its text is not a
 // user turn. The agent can only yield audio, not answer or invoke tools.
@@ -127,13 +130,13 @@ export function overlapContext(history, position, room, overheardDuring) {
   return {recent, bookmark, choices,...(trailing?.entry===recent.at(-1) && {aside:trailing.message})};
 }
 
-async function decideOverlap(chat, {project, disposition=false, cue, adjoining, recent, bookmark, choices, text, signal, observation, partial = false}) {
+async function decideOverlap(chat, {project, disposition=false, cue, adjoining, recent, bookmark, choices, text, signal, observation, partial = false, singleStream=false}) {
   if (adjoining && !cue) {
     recent=[...recent,{role:'system',content:'麦克风连续拾音。判断这整段是在向我说话还是在旁聊。代入双方正在谈的事，检查这段话从头到尾在讲什么，分清是谁让谁做什么。没有引号也能是引语，别把引语、列举尾巴或播报当成给我的命令。的确有打断、提问或纠正就让话。'}];
     text='连起来听到的原话：'+adjoining+'\n设备分段，可能有误：'+text;
   }
   const messages = [
-    {role:'system', content:partial ? PREVIEW : project ? X_FLOOR : ULTRA_FLOOR}, ...recent,
+    {role:'system', content:partial ? singleStream ? SINGLE_STREAM_PREVIEW : PREVIEW : project ? X_FLOOR : ULTRA_FLOOR}, ...recent,
     ...(cue ? [{role:'system',content:cue==='foreground' ?
       '暂停时出现两个声源，可能只识别到一方。如果只写下普通对话、电视、播报、广告、无关自言自语，选 B。如果新说话人本人正在称呼家人、招呼第三者、引用别人的原话，选 C。明确叫我继续说或只是附和选 K。来电者明确要我停下选 L。新要求或提问选 R。' :
       '你已经暂时停了下来。来电者的声音有明显的制止或抢话语气。按完整意思看：原话是让你继续、别停或只是附和才选 K；称呼别人、引用或环境声选 C 或 B；有明确新要求要回答选 R；其余，包括同音字误写或断句不完整的短命令，选 L 停下来等。没有听清不要贸然接着说。'}] : []),
@@ -176,7 +179,7 @@ async function decideOverlap(chat, {project, disposition=false, cue, adjoining, 
 // One per interrupted line. A newer hypothesis replaces the pending text;
 // one preview at a time. Never let an obsolete ASR revision resume audio.
 // A partial can save the final read only when the final says the same thing.
-export function createOverlap({chat, project=false, recent, aside, position, bookmark, choices, normalize, resume, report, now, agentYield=false, previewYield, previewHeld, openRoom=false, paused, nativeDisposition=false, turnObservation}) {
+export function createOverlap({chat, project=false, recent, aside, position, bookmark, choices, normalize, resume, report, now, agentYield=false, previewYield, previewHeld, openRoom=false, streamingPreviews=openRoom, paused, nativeDisposition=false, turnObservation}) {
   let lifetime = new AbortController();
   const fastFinal=agentYield || (nativeDisposition && openRoom);
   let lastProbe=-Infinity, refreshed=0, cue, adjoining, revised;
@@ -200,7 +203,7 @@ export function createOverlap({chat, project=false, recent, aside, position, boo
     timer=burstAt=undefined;
   }
   function partial(text) {
-    if (!openRoom) return observe(text);
+    if (!streamingPreviews) return observe(text);
     if (sealed || released || text===latest) return;
     update(text); // invalidate a pending K synchronously
     if (count>=2 && refreshed>=2) return;
@@ -227,7 +230,7 @@ export function createOverlap({chat, project=false, recent, aside, position, boo
     // In semantic-yield mode the player is still audible after two
     // inconclusive drafts. Spend the same two refresh slots on new
     // evidence *before* a pause. Keep the legacy paused-player policy.
-    const canRefresh = !quiet && count>=2 && openRoom && refreshed<2;
+    const canRefresh = !quiet && count>=2 && streamingPreviews && refreshed<2;
     // A revised hypothesis can be shorter than the rejected one. If its
     // last packet lands in the cooldown, revisit it without waiting for
     // more speech. The normal burst/quiet/close paths cancel this timer.
@@ -252,12 +255,13 @@ export function createOverlap({chat, project=false, recent, aside, position, boo
     verdict = null;
     if (refresh) refreshed++; else count++;
     const start = lastProbe = now();
-    quickRead=openRoom && !quiet;
+    quickRead=streamingPreviews && !quiet;
     // L on a partial means "give way now", not "merge with the next
     // utterance". Even identical final words need a turn disposition.
     draftRead=!quiet;
     const sequence=revision;
-    const read = pending = decideOverlap(chat, {project, disposition:agentYield || quickRead,recent,bookmark,choices,text,signal:lifetime.signal,partial:!quiet});
+    const read = pending = decideOverlap(chat, {project, disposition:agentYield || quickRead,recent,bookmark,choices,text,signal:lifetime.signal,partial:!quiet,
+      singleStream:streamingPreviews && !openRoom});
     const choice = await read;
     if (sealed || pending !== read) return;
     pending = null;

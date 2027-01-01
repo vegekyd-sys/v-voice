@@ -10,9 +10,20 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts
+      - name: Use a private PostgreSQL cluster for Voice billing tests
+        run: |
+          test -x "$(pg_config --bindir)/initdb"
+          echo "VOICE_PG_BIN=$(pg_config --bindir)" >> "$GITHUB_ENV"
       - run: npm test
       - run: npm run test:speaker-native
       - run: python3 -m unittest discover -s tests -p "release_fleet_test.py"
+      - name: Verify the standalone portal and customer connector in isolation
+        run: |
+          node scripts/package-voice-preview.mjs "$RUNNER_TEMP/voice-preview"
+          node --check "$RUNNER_TEMP/voice-preview/api/entry.mjs"
+          node scripts/package-cloud.mjs "$RUNNER_TEMP/voice-cloud"
+          node scripts/package.mjs --connector "$RUNNER_TEMP/voice-connector"
+          node scripts/verify-cloud.mjs "$RUNNER_TEMP/voice-cloud" "$RUNNER_TEMP/voice-connector"
       - name: Verify production package with fleet safety rules
         run: |
           npm run package -- "$RUNNER_TEMP/voice-artifact"

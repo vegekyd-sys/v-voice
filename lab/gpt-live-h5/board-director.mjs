@@ -1146,8 +1146,7 @@ export function boardCompletionFromEnv(env = process.env, {fetchImpl} = {}) {
       : null;
   return provider ? createChatCompletionStream({...provider, fetchImpl, ...(Number(env.VOICE_BOARD_MAX_TOKENS) > 0 ? {maxTokens: Number(env.VOICE_BOARD_MAX_TOKENS)} : {})}) : null;
 }
-export function boardDirectorFromEnv(env = process.env, {audit, fetchImpl, illustrate = null, stream = null, defer = true, prefetch = null, eye = null} = {}) {
-  const complete = boardCompletionFromEnv(env, {fetchImpl});
+export function boardDirectorFromEnv(env = process.env, {audit, fetchImpl, complete = boardCompletionFromEnv(env, {fetchImpl}), illustrate = null, stream = null, defer = true, prefetch = null, eye = null} = {}) {
   // A private day file beside the Candidate's own call records, when it has such a directory.
   const directory = env.VOICE_BOARD_LOG_DIR ?? env.RTC_H5_TRANSCRIPT_DIR;
   const record = directory ? event => {

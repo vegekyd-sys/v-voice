@@ -1,0 +1,26 @@
+{
+  "host": "127.0.0.1",
+  "port": 32846,
+  "cert": "/etc/voice-cloud/server.pem",
+  "key": "/run/credentials/voice-cloud.service/tls",
+  "db": "/var/lib/voice-cloud/ledger.db",
+  "adminSocket": "/run/voice-cloud/admin.sock",
+  "adminPort": 37910,
+  "accounts": [],
+  "defaultRates": {
+    "asrSeconds": 100,
+    "ttsChars": 3,
+    "prompt": 2,
+    "cached": 1,
+    "completion": 4,
+    "seeduplexIn": 100,
+    "seeduplexOut": 200,
+    "seedrealtimeIn": 100,
+    "seedrealtimeOut": 200,
+    "gemini-4-liveIn": 100,
+    "gemini-4-liveOut": 200,
+    "grokIn": 100,
+    "grokOut": 200,
+    "images": 500
+  }
+}

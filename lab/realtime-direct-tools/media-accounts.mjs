@@ -22,7 +22,7 @@ async function readPrivateFile(path) {
   } finally { await file?.close(); }
 }
 
-export function createMediaAccounts(storePath, companyKeyPath) {
+export function createMediaAccounts(storePath, companyKeyPath, {ownerKey} = {}) {
   const registrations = new Map();
   async function lookup({chat, user}) {
     let store;
@@ -54,7 +54,7 @@ export function createMediaAccounts(storePath, companyKeyPath) {
   // The owner's own entries pay with the owner's account, the one the Gateway gives the
   // same session's background tasks, never with a group's self-registered account.
   async function owner() {
-    const key = companyKeyPath && (await readPrivateFile(companyKeyPath).catch(() => '')).trim();
+    const key = ownerKey || (companyKeyPath && (await readPrivateFile(companyKeyPath).catch(() => '')).trim());
     if (!key) throw blocked('你的 Makaron 主账号暂时读不到，创作还没有提交。');
     return {key, claimed:true, owner:true};
   }

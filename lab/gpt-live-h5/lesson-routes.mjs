@@ -74,7 +74,7 @@ export function createLessonRoutes({store, basePath = '', photos = null, search 
       if (req.method === 'GET' && ['/lessons','/api/lessons'].includes(pathname)) {
         const given = url.searchParams.get('k') ?? '';
         const catalog = (await store.config()).publicCatalog === true;
-        const manage = hasLessonVisitor?.(req) && (!catalog || url.searchParams.get('manage') === '1');
+        const manage = await hasLessonVisitor?.(req) && (!catalog || url.searchParams.get('manage') === '1');
         const rows = await store.list();
         const keyed = given ? rows.filter(row => lessonKeyOk(row, given)) : [];
         const isPublic = !manage && !keyed.length;

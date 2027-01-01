@@ -1,0 +1,30 @@
+{
+  "publicURL": "https://voice.example.com/",
+  "port": 32847,
+  "trial": true,
+  "db": "/var/lib/voice-cloud/ledger.db",
+  "services": [
+    "ultra",
+    "seeduplex",
+    "seedrealtime",
+    "gemini-4-live",
+    "grok",
+    "images"
+  ],
+  "defaultRates": {
+    "asrSeconds": 100,
+    "ttsChars": 3,
+    "prompt": 2,
+    "cached": 1,
+    "completion": 4,
+    "seeduplexIn": 100,
+    "seeduplexOut": 200,
+    "seedrealtimeIn": 100,
+    "seedrealtimeOut": 200,
+    "gemini-4-liveIn": 100,
+    "gemini-4-liveOut": 200,
+    "grokIn": 100,
+    "grokOut": 200,
+    "images": 500
+  }
+}

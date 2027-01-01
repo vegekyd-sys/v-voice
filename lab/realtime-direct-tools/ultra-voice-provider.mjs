@@ -369,7 +369,7 @@ export async function ultraChatFromNexus({standard = false, load = () => import(
  * One streamed answer from Ultra: yields {type:'text', text}, {type:'reasoning'} (never said), {type:'tools', calls}
  * at the end when it called any, and {type:'usage', usage}.
  */
-export function createUltraChat({model = ULTRA_MODEL, effort = 'low', fetchImpl, timeoutMs = 30000, maxTokens} = {}) {
+export function createUltraChat({model = ULTRA_MODEL, effort = 'low', fetchImpl, timeoutMs = 30000, maxTokens, confirmModel} = {}) {
   if (typeof fetchImpl !== 'function') return null;
   async function* chat({messages, tools = [], signal, maxTokens: budget = maxTokens, temperature = 0.6, dispatcher, disposition=false}) {
     const controller = new AbortController(), abort = () => controller.abort();
@@ -386,7 +386,7 @@ export function createUltraChat({model = ULTRA_MODEL, effort = 'low', fetchImpl,
         throw error;
       }
       const decoder = new TextDecoder(), calls = new Map();
-      let buffer = '';
+      let buffer = '', confirmed = false;
       for await (const bytes of response.body) {
         buffer += decoder.decode(bytes, {stream: true});
         let at;
@@ -395,7 +395,14 @@ export function createUltraChat({model = ULTRA_MODEL, effort = 'low', fetchImpl,
           if (!line.startsWith('data:')) continue;
           const data = line.slice(5).trim();
           if (data === '[DONE]') continue;
-          let event; try { event = JSON.parse(data); } catch { continue; }
+          let event; try { event = JSON.parse(data); } catch {
+            if (confirmModel) throw Error('Malformed Ultra response');
+            continue;
+          }
+          if (confirmModel) {
+            if (!confirmModel(event?.model)) throw Error('Unexpected Ultra response model');
+            confirmed = true;
+          }
           if (event.usage) yield {type: 'usage', usage: event.usage};
           const delta = event.choices?.[0]?.delta ?? {};
           if (delta.reasoning || delta.reasoning_content) yield {type: 'reasoning'};
@@ -409,6 +416,7 @@ export function createUltraChat({model = ULTRA_MODEL, effort = 'low', fetchImpl,
           if (typeof delta.content === 'string' && delta.content) yield {type: 'text', text: delta.content};
         }
       }
+      if (confirmModel && !confirmed) throw Error('Unverified Ultra response');
       if (calls.size) yield {type: 'tools', calls: [...calls.values()].filter(call => call.name).map(call => ({...call, id: call.id || `call_${randomUUID()}`}))};
     } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
   }
@@ -1027,6 +1035,10 @@ export class UltraVoiceBridge {
             (!this.holdingForRead(id) || !this.request.pausedOnDevice?.())) this.holdForRead(id);
       },
       openRoom:Boolean(this.asr?.contextualListening),
+      // The hosted recognizer also emits growing partials. It does not
+      // provide microphone separation, speaker tags or a room tracker.
+      ...(this.request.streamingPreviews && this.request.agentYield && this.turnContext &&
+        {streamingPreviews:true}),
       paused:()=>this.request.pausedOnDevice?.()===true,
       resume:(id,extendedKeep,quickRead) => {
         const end=this.input?.end;
@@ -2549,7 +2561,7 @@ export class UltraVoiceBridge {
    * A new reply. A caller's new turn replaces what V is saying (`replace`); a tool round or a host line follows it
    * instead; one over a script the floor judge is weighing (`floor`) runs beside it until the judge has spoken.
    */
-  beginResponse({source, opening, openSpeech, receiptId, leadIn = false, audioGate = null, replace = false, floor = false, holdMs = 0, waitForTail = false} = {}) {
+  beginResponse({source, opening, openSpeech, receiptId, leadIn = false, audioGate = null, replace = false, floor = false, holdMs = 0, waitForTail = false, synthesisOnly = false} = {}) {
     const previous = this.response?.live ? this.response : null;
     if (replace && !floor && !waitForTail && (previous || this.clientPlaying)) this.clearResponse('response-replaced');
     const response = {id: randomUUID(), controller: new AbortController(), said: [], source, live: true, floor, streamingVoice:Boolean(openSpeech)};
@@ -2653,7 +2665,10 @@ export class UltraVoiceBridge {
         // first audible piece. Now we know which sentence is being said.
         if (response.said.length === 1 && this.deferredResult) this.flushResult();
         if (response.following) queueMicrotask(()=>this.reviewFollowing(response));
-        this.request.onTranscript?.('assistant', caption, false, source, {responseId: response.id});
+        // Only the worker's fixed-line paths can omit a chat receipt.
+        // The source label and utterance text can both come from the site.
+        this.request.onTranscript?.('assistant', caption, false, source, {responseId: response.id,
+          ...(synthesisOnly && this.request.meterDelivery && {synthesisOnly:true})});
       },
       emit: pcm => {
         if (!response.live) return;
@@ -2916,6 +2931,7 @@ export class UltraVoiceBridge {
     };
     let confirm, schemas;
     let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
+    let playbackOnly = false;
     const sayOpening = opening => {
       if (!opening || response.toolOpening || failure || firstText != null || !SPEAKABLE.test(opening)) return;
       const aside = shareProgress && this.workExchange === exchange && !this.input && !this.clientPlaying &&
@@ -3000,6 +3016,9 @@ export class UltraVoiceBridge {
           restart?.controller.abort();
           if (decision === 'keep' || decision === 'listen') {
             draft.controller.abort();
+            // A disposable, tool-free playback vote replaces the unused answer.
+            // Its control character is never a delivered model completion.
+            playbackOnly = true;
             stream = [{type:'text', text:decision === 'keep' ? '-' : '…'}];
           } else stream = answer;
         }
@@ -3251,6 +3270,7 @@ export class UltraVoiceBridge {
     const report = {stage: 'ultra-turn', responseId: response.id, speculated: Boolean(speculation), ...(speculation && speechEnd ? {speculatedBeforeEndMs: Math.round(speechEnd - speculation.startedAt)} : {}),
       firstReasoningMs: firstReasoning === null ? null : Math.round(firstReasoning - base), firstTextMs: firstText === null ? null : Math.round(firstText - base),
       tools: calls?.map(call => call.name) ?? [], chars: Array.from(spoken).length,
+      ...(playbackOnly && !spoken && !calls?.length && !failure && !usage && {playbackOnly:true}),
       usage: usage ? {prompt: usage.prompt_tokens ?? null, completion: usage.completion_tokens ?? null, cached: usage.prompt_tokens_details?.cached_tokens ?? null} : null};
     // A fallback line can still play after an upstream failure. Keep
     // these turns identifiable without logging any provider response.
@@ -3666,7 +3686,7 @@ export class UltraVoiceBridge {
   }
 
   sayLine(item,receipt) {
-    const response = this.beginResponse({source:item.source});
+    const response = this.beginResponse({source:item.source,synthesisOnly:true});
     if (receipt) this.traceResult(receipt,response);
     response.origin=receipt?.origin;
     response.message = {role: 'assistant', content: item.text, ...(this.agentFloor && {playoutId:response.id})};
@@ -3704,7 +3724,7 @@ export class UltraVoiceBridge {
     if (!clean(text) || this.closed || !this.idle()) throw Error('Invalid opening');
     let release;
     const audioGate = new Promise(resolve => { release = resolve; });
-    const response = this.beginResponse({audioGate});
+    const response = this.beginResponse({audioGate,synthesisOnly:true});
     response.speech.add(text);
     const finished = this.finishResponse(response);
     return () => {

@@ -11,11 +11,11 @@ import {resolve} from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 export const UI_BUNDLE = resolve(root, 'lab/gpt-live-h5/ui-bundle.mjs');
 
-export async function buildUi(entry = resolve(root, 'lab/gpt-live-h5/ui/call-ui.jsx')) {
+export async function buildUi(entry = resolve(root, 'lab/gpt-live-h5/ui/call-ui.jsx'), {plugins=[]}={}) {
   // The page asks for the renderer by its content's hash, so a browser may keep it (server.mjs serves it immutable).
   const three = createHash('sha256').update(await buildThree()).digest('hex');
   const result = await build({
-    entryPoints: [entry],
+    entryPoints: [entry], plugins,
     bundle: true, format: 'esm', platform: 'browser', target: ['safari15', 'chrome100'],
     jsx: 'automatic', minify: true, legalComments: 'eof', charset: 'utf8',
     define: {'process.env.NODE_ENV': '"production"', __BOARD_THREE_REV__: JSON.stringify(three)},

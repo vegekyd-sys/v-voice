@@ -368,11 +368,12 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   if(gptLive)gptLive={...gptLive,voice:gptLiveVoice(gptLive.voice)};
   // A separately enabled profile: accepting SDP does not prove the subscription can see.
   const liveVideo=id=>modelTraits(id).videoInput==='h264'&&gptLive?.video12===true;
-  const liveConfigured=id=>typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function'&&
+  const liveConfigured=id=>typeof gptLive?.resolveAuth==='function'&&typeof gptLive.loadMedia==='function'&&gptLive.available?.()!==false&&
     (id==='gpt-live-12'?gptLive.enabled12===true:gptLive.enabled11!==false);
-  const workspaceSource=ultra?.nativeWorkspace || ultra?.workspaceSocket;
-  const configured=id=>id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):isGptLive(id)?liveConfigured(id):isUltra(id)?Boolean((!modelTraits(id).workspace || workspaceSource) && ultra?.chat&&ultra?.speak&&(ultra.asrKey||typeof ultra.createAsr==='function')):id==='grok'&&Boolean(apiKeys.grok);
-  const models=()=>DIRECT_MODELS.filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(isUltra(m.id)&&ultra?.model?{model:ultra.model}:{}),...((isUltra(m.id)&&apiKeys.seedrealtime)||liveVideo(m.id)?{directVision:true}:{}),...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(isGptLive(m.id)?{model:m.id==='gpt-live-11'?(gptLive?.model??m.model):m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:isGptLive(m.id)?'subscription':'api',
+  const hosted=id=>ultra?.bridge&&!isGptLive(id);
+  const workspaceSource=!ultra?.bridge && (ultra?.nativeWorkspace || ultra?.workspaceSocket);
+  const configured=id=>hosted(id)?!modelTraits(id).workspace && (ultra.supports?.(id)??id==='ultra'):id===GEMINI_LIVE_MODEL?Boolean(apiKeys.geminiLive):id==='seedrealtime'?Boolean(apiKeys.seedrealtime):id==='seeduplex'?Boolean(apiKeys.seeduplex):isGptLive(id)?liveConfigured(id):isUltra(id)?Boolean((!modelTraits(id).workspace || workspaceSource) && ultra?.chat&&ultra?.speak&&(ultra.asrKey||typeof ultra.createAsr==='function')):id==='grok'&&Boolean(apiKeys.grok);
+  const models=()=>DIRECT_MODELS.filter(m=>!ultra?.bridge||configured(m.id)).filter(m=>!(m.directVision||m.optIn)||configured(m.id)).map(m=>({...m,...(isUltra(m.id)&&ultra?.model?{model:ultra.model}:{}),...((isUltra(m.id)&&!ultra?.bridge&&apiKeys.seedrealtime)||liveVideo(m.id)?{directVision:true}:{}),...(m.id==='grok'?{model:grokModel,label:grokVoiceLabel(grokModel),voices:GROK_VOICES,speed:grokSpeed,expressiveTags:grokExpressiveTags}:{}),...(isGptLive(m.id)?{model:m.id==='gpt-live-11'?(gptLive?.model??m.model):m.model,voice:gptLive?.voice??m.voice,voices:GPT_LIVE_VOICE_CHOICES}:{}),...(m.id==='seedrealtime'?{voices:SEED_REALTIME_VOICES}:{}),...(m.id==='seeduplex'||m.id==='ultra'?{voices:SEEDUPLEX_VOICE_CHOICES}:{}),available:configured(m.id),billing:isGptLive(m.id)?'subscription':'api',
     ...(liveVideo(m.id)&&gptLive.videoApiKey?{billing:'hybrid',videoBilling:'api',audioBilling:'subscription',videoVoice:'selected'}:{}),nativeTransport:'gateway-relay'}));
   const current=s=>Boolean(s)&&!s.closed&&sessions.get(s.id)===s;
   // Every stored lesson uses the same goal engine.
@@ -580,6 +581,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   // is what it sounded like, read out. (Its scripts can be brought back for comparison with `scriptedLessons`.)
   const traitsOf=s=>{
     const base=traitsFor(s.model);
+    if(hosted(s.model)&&base.seeingVoice)return {...base,directVision:false,seeingVoice:null,proactiveSpeech:false};
     if(!isGptLive(s.model))return base;
     return {...base,...(gptLive?.scriptedLessons?{explains:'lesson'}:{}),...(s.liveVideo?{directVision:true,sharpFrames:true,visualSubjects:'judged'}:{})};
   };
@@ -684,13 +686,13 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   };
   const deliverTyped=async(s,text)=>{
     const speech=voiceTraits(s).typedInput==='speech';
-    if(speech&&(!typedSpeech||typeof s.bridge.sendTypedSpeech!=='function'))return {ok:false,error:'这个模型现在收不到打字，请直接说。'};
+    if(speech&&((!typedSpeech&&!hosted(s.model))||typeof s.bridge.sendTypedSpeech!=='function'))return {ok:false,error:'这个模型现在收不到打字，请直接说。'};
     s.latestUserTurn=rememberTurn(s,{text,receivedAt:new Date().toISOString()});
     s.callerTyped(text);
     // (Said aloud while the bridge readies the model's turn for it. The voice is made while a picture sent with the
     // question is still being looked at, not after: the two were a second or two each, one after the other.)
     const started=Date.now(),said=speech?spokenPart(text):null;let synthMs=null;
-    const audio=speech?typedSpeech(said.text,{speaker:callerSpeaker(SEEDUPLEX_VOICES[s.voice])}).then(pcm=>{synthMs=Date.now()-started;return pcm;}):null;
+    const audio=speech&&!hosted(s.model)?typedSpeech(said.text,{speaker:callerSpeaker(SEEDUPLEX_VOICES[s.voice])}).then(pcm=>{synthMs=Date.now()-started;return pcm;}):null;
     audio?.catch(()=>{});// (Its failure is the bridge's to report, once it waits for it.)
     if(shelfFor(s)){await assets.settled?.(s.id,typedLookWaitMs);if(!current(s))throw Error('语音会话已结束');s.flushScreen?.();}
     if(!speech){s.bridge.sendUserMessage(text);return {ok:true,forwardedToVoice:true,queued:false};}
@@ -703,10 +705,12 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   };
   // V explains in its own words while the screen draws along: the service's parallel mode, or a function-tool model
   // whose traits say so (`explains:'speech'`). A delegation model is told this by its own bridge.
-  const ownWords=s=>Boolean(lesson?.available&&(lesson.source==='parallel'||traitsOf(s).explains==='speech'&&traitsOf(s).tools==='function')&&s.display&&!s.unidentified&&!s.publicVoice);
+  const cloudBoard=()=>ultra?.supports?.('board')===true;
+  const lessonReady=()=>lesson?.available&&(!ultra?.bridge||cloudBoard());
+  const ownWords=s=>Boolean(lessonReady()&&(lesson.source==='parallel'||traitsOf(s).explains==='speech'&&traitsOf(s).tools==='function')&&s.display&&!s.unidentified&&!s.publicVoice);
   // With the lite backend (lesson.think, VOICE_LESSON_THINK=1) the lesson tool is V's one tool for depth: the same tool, told so.
   const depthTool=lesson?.think?THINK_TOOL:LESSON_TOOL,depthRouting=lesson?.think?THINK_ROUTING:LESSON_ROUTING;
-  const lessonTools=s=>!s.teachLesson&&lesson?.available&&lesson.source!=='parallel'&&s.display&&traitsOf(s).explains==='lesson'&&(lesson.audience==='all'||!s.unidentified&&!s.publicVoice&&!s.actorScoped)?[depthTool]:[];
+  const lessonTools=s=>!s.teachLesson&&lessonReady()&&lesson.source!=='parallel'&&s.display&&traitsOf(s).explains==='lesson'&&(lesson.audience==='all'||!s.unidentified&&!s.publicVoice&&!s.actorScoped)?[depthTool]:[];
   // The call's shelf of made things (board-assets.mjs) is kept wherever the board is shown.
   const shelfFor=s=>Boolean(assets?.available&&s.display&&(assets.audience==='all'||!s.unidentified&&!s.publicVoice&&!s.actorScoped));
   // How pictures on the screen are named and used, and what V always has: read by a model that calls the
@@ -802,6 +806,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     return e.type==='device.result'?s.deviceRequests?.receive(e)??false:false;
   }
   async function reserve({model,sessionKey,improv=null,ownerMedia=false,workspaceOwner=false,registeredPhone=false,groupPhone=null,nativeChatId,voice,surface='phone',inputSampleRate=24000,speaker=null,inputPolicy,sessionBound=false,replyTarget=null,callReportFactory=null,nativeRuntimeVersion,nativeMediaVersion,nativeFeatures,nativeLocationVersion,nativeDeviceActions,terminalKind,terminalAdapter,backendDeviceURL,gateway:callGateway=gateway,actorScoped=false,agentId='makaron',unidentified=false,callerIdentity,toolIdentity,prefetched=null,resumed=null,resumeScope=null,teachLesson=null,lessonGuest=false,openClass=null,transferClass=null}) {
+    if(ultra?.bridge && (unidentified || !sessionBound || !actorScoped || !toolIdentity || surface!=='phone'))
+      throw Error('云端电话需要已验证的飞书会话');
     if(nativeRuntimeVersion!==undefined&&(nativeRuntimeVersion!==1||surface!=='phone'))throw Error('Unsupported native runtime');
     const deviceActions=normalizeDeviceActions(terminalAdapter?{version:1,capabilities:terminalAdapter.capabilities()}:nativeDeviceActions??(nativeLocationVersion===1?{version:1,capabilities:{'location.current':{status:'prompt'}}}:undefined));
     if(nativeLocationVersion!==undefined&&(nativeLocationVersion!==1||surface!=='phone'||nativeRuntimeVersion!==1))throw Error('Unsupported native location');
@@ -809,6 +815,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     if(!['phone','speaker'].includes(surface))throw Error('不支持的语音终端');
     if(![16000,24000].includes(inputSampleRate))throw Error('不支持的输入采样率');
     if([...sessions.values()].some(s=>s.cleanupFailed))throw Error('上一通电话的后台任务正在确认退出，请稍后重试');
+    if (ultra?.bridge && modelTraits(model).workspace) throw Error('没有这个语音模型');
+    if(hosted(model))await ultra.check?.(model);
     const spec=models().find(m=>m.id===model);if(!spec)throw Error('没有这个语音模型');
     if(!configured(model))throw Error(`${spec.label} 尚未配置语音凭据`);
     // (Doubao: the caller's own choice on a phone page. An entry that sends none keeps the default, and so does a
@@ -828,7 +836,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         throw Error('这个入口未开放 X');
       callGateway=project;
     }
-    const s={workspace,improv:surface==='phone'&&!unidentified&&!actorScoped&&!nativeRuntimeVersion?improv:null,mediaScope:ownerMedia?{...mediaAccountScope(sessionKey,nativeChatId),owner:true}:mediaAccountScope(sessionKey,nativeChatId),unidentified,publicVoice,toolIdentity:!unidentified&&actorScoped&&sessionBound?toolIdentity:undefined,callerIdentity:unidentified?undefined:callerIdentity,id:randomUUID(),ticket:randomBytes(32).toString('base64url'),model,providerModel:spec.model,liveVideo:liveVideo(model)&&!unidentified&&surface==='phone',voice:selectedVoice,sessionKey,sessionBound,gateway:callGateway,actorScoped,agentId,closed:false,epoch:0,pending:new Map(),localCleanups:new Set(),seen:new Map(),processes:new Set(),ending:null,assistantText:'',audioSequence:0,presentation:{revision:0,documents:new Map(),pending:new Map()},contentWaiters:new Map(),surface,display:surface!=='speaker',inputSampleRate,speaker:surface==='speaker'?speaker:null};
+    const s={workspace,improv:surface==='phone'&&!unidentified&&(!actorScoped||ownerMedia)&&!nativeRuntimeVersion?improv:null,mediaScope:ownerMedia?{...mediaAccountScope(sessionKey,nativeChatId),owner:true}:mediaAccountScope(sessionKey,nativeChatId),unidentified,publicVoice,toolIdentity:!unidentified&&actorScoped&&sessionBound?toolIdentity:undefined,callerIdentity:unidentified?undefined:callerIdentity,id:randomUUID(),ticket:randomBytes(32).toString('base64url'),model,providerModel:spec.model,liveVideo:liveVideo(model)&&!unidentified&&surface==='phone',voice:selectedVoice,sessionKey,sessionBound,gateway:callGateway,actorScoped,agentId,closed:false,epoch:0,pending:new Map(),localCleanups:new Set(),seen:new Map(),processes:new Set(),ending:null,assistantText:'',audioSequence:0,presentation:{revision:0,documents:new Map(),pending:new Map()},contentWaiters:new Map(),surface,display:surface!=='speaker',inputSampleRate,speaker:surface==='speaker'?speaker:null};
     Object.assign(s,{responseActive:false,playing:false,userSpeaking:false,lastUserAt:0,lastProgressAt:0,narrationBusyUntil:0,narrations:0,progress:null,toolOwners:new Map(),retiredBridges:new Set(),teachLesson:teachLesson??null,lessonGuest:Boolean(lessonGuest),openClass,transferClass});
     // The call stays in its group. Only the phone invocation is bound to
     // the authenticated owner's private device, never to a shared group RPC.
@@ -879,8 +887,11 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const providerTurns=traits.providerTurnEvents===true;
     // Both existing clients support reversible pause. Only the agent commits
     // a cut. Keep the ordinary policy on every other model and transport.
+    // A hosted Ultra bridge already answers floor questions on its own
+    // authenticated model stream. Its site does not own a second model key.
+    const hostedFloor=isUltra(model) && ultra?.bridge && ultra?.agentYield===true;
     s.agentFloor=Boolean(ultra?.agentFloor && providerTurns && traits.floorOverSpeech && surface==='phone' &&
-      !s.unidentified && nativePlaybackPolicy==='assisted' && floorJudge && speechYield);
+      !s.unidentified && nativePlaybackPolicy==='assisted' && (floorJudge || hostedFloor) && speechYield);
     const duck=speechYield && !s.agentFloor;
     const localSpeechYield=s.agentFloor && !nativeRuntimeVersion && !s.teachLesson ? 'pause' :
       surface==='phone'&&s.liveVideo&&gptLive.videoApiKey ? 'duck' : null;
@@ -906,6 +917,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       // serve this call only when admission named the same conversation.
       const adopted=prefetched&&!prefetched.adopted&&prefetched.model===model&&prefetched.sessionKey===sessionKey&&prefetched.agentId===agentId&&performance.now()-prefetched.startedAt<PREFETCH_VALID_MS?prefetched:null;
       if(adopted){adopted.adopted=true;s.preconnect=adopted.preconnect;}
+      if(hosted(model)&&ultra.preconnect)s.preconnect=ultra.preconnect(model);
       s.preparation=prepareConnectionEnvironment(s,adopted);
       if(adopted)recordConnectionStage(s,'admitted');
     }
@@ -930,7 +942,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     ]);
     promise.catch(()=>{});
     // An upstream socket without a session carries no audio and no instructions.
-    const preconnect=model==='seeduplex'&&apiKeys.seeduplex?preconnectSeeduplex({apiKey:apiKeys.seeduplex,createWebSocket:async(url,options)=>new wsModule.WebSocket(url,options)}):null;
+    const preconnect=!hosted(model)&&model==='seeduplex'&&apiKeys.seeduplex?preconnectSeeduplex({apiKey:apiKeys.seeduplex,createWebSocket:async(url,options)=>new wsModule.WebSocket(url,options)}):null;
     return {model,sessionKey,agentId,startedAt,promise,preconnect,adopted:false,
       observe(listener){observer=listener;for(const row of stages)listener(row);},
       discard(){observer=null;preconnect?.close();}};
@@ -1785,7 +1797,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         // Lesson mode: the script and its picture are written together, then V
         // says the script word for word (the same hand-over a backend result uses).
         if(call.name==='explain_on_board'){
-          if(!lesson?.available)throw Error('讲解画面尚未就绪');
+          if(!lessonReady())throw Error('讲解画面尚未就绪');
           s.discussion?.thought();
           // "接着说"/"断了" after V's lesson was cut: the rest of that script, not a new one written from the
           // topic alone (call 6462905b: a second, different story with invented lore, after 11 s of silence).
@@ -1978,7 +1990,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         // a page about something else, and a report nobody was shown). The report itself stays on screen.
         // No script: the result is said as it always was.
         let told=false;
-        if(!page&&lesson?.available&&lesson.results!==false&&lessonTools(s).length&&target&&presentation&&!presentation.media&&!result?.cancelled&&typeof result?.error!=='string'&&Array.from(String(presentation.text)).length>=120){
+        if(!page&&lessonReady()&&lesson.results!==false&&lessonTools(s).length&&target&&presentation&&!presentation.media&&!result?.cancelled&&typeof result?.error!=='string'&&Array.from(String(presentation.text)).length>=120){
           // The result is in hand while its script is written: a voice that answers by itself is told so,
           // or it answers "still looking" in those seconds.
           target.backgroundResultReady?.(call.callId);
@@ -2117,7 +2129,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+depthRouting+(lesson?.think?'\n'+(s.discussionText=DISCUSSION_NONE):''):ownWords(s)&&!sharedProject?'\n'+PARALLEL_ROUTING:'')+(traitsOf(s).tools!=='delegation'&&voiceTools.some(tool=>tool.name===PLACES_TOOL.name)?'\n'+PLACES_ROUTING:'')+(voiceTools.some(tool=>tool.name===PLAY_LESSON_TOOL.name)?'\n'+PLAY_LESSON_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=screenContext()):''),tools:voiceTools,depth:Boolean(lesson?.think),inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,forcedTurnEnd:traitsOf(s).turnEnd==='forced',noiseGate:traitsOf(s).noiseGate==='storm',yieldToModel:Boolean(speechYield),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
       // A voice that explains in its own words with a picture hint for each line (Ultra): the board draws it like a lesson's script.
-      ...(lesson?.narrates&&traitsOf(s).explains==='speech'?{boardSkills:lesson.boardSkills,boardHintRules:lesson.hintRules||'',onBoardNotes:notes=>{if(current(s))lesson.narrate({owner:s.id,...notes});}}:{}),
+      ...(lessonReady()&&lesson.narrates&&traitsOf(s).explains==='speech'?{boardSkills:lesson.boardSkills,boardHintRules:lesson.hintRules||'',onBoardNotes:notes=>{if(current(s))lesson.narrate({owner:s.id,...notes});}}:{}),
       // Live ASR is display-only. Routed speakers keep their admitted captions,
       // and native-runtime clients get them only when they declared `caption`.
       // (Every recognised word, shown or not, is evidence the caller is speaking: a turn with words is not a room.)
@@ -2215,7 +2227,10 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       const listening=s.surface==='phone' && !s.unidentified && !s.speakerRouting;
       const room=listening ? ultra.room : null;
       // Recording and inspection of skipped excerpts are separate private controls.
-      const personal=listening && s.webListening && s.mediaScope?.owner && !s.sessionBound && !s.actorScoped;
+      // The standalone owner DM is validated at admission. This flag is
+      // server-only, independent of the user's device and never a group grant.
+      const personal=listening && s.webListening && s.mediaScope?.owner &&
+        ((!s.sessionBound && !s.actorScoped) || (s.actorScoped && s.toolIdentity?.ownerDm===true));
       const recorder=personal ? ultra.recorder : null;
       if (room || recorder) {
         let serial=0;
@@ -2278,9 +2293,10 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         }};
       }
       // Only the server-admitted personal DM may select the alternate route.
-      const voiceOptions={...ultra,agentFloor:s.agentFloor,room,resume:s.resume,
+      const voiceOptions={...ultra,agentFloor:s.agentFloor,room,resume:s.resume,warm:s.preconnect,
         chat:s.iphone?.ultraStandard&&ultra.iphoneChat?ultra.iphoneChat:ultra.chat,
         speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe};
+      if(ultra.bridge)return ultra.bridge(owned,voiceOptions);
       if (s.workspace) {
         s.appDisplay=s.nativeRuntime ? nativeWorkspaceDisplay((callId,stage)=>emit(s,{type:'board.signal',callId,stage})) : workspaceDisplay(event=>{
           if (!current(s) || s.client?.readyState!==1) throw Error('No live screen');
@@ -2383,6 +2399,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       const owned={...request,instructions};
       for(const [key,value]of Object.entries(owned))if(key.startsWith('on')&&typeof value==='function')owned[key]=wrap?wrap(key,value):(...args)=>{if(current(s)&&generation===s.providerGeneration)return value(...args);};
       if(isUltra(s.model))return ultraBridge(owned);
+      if(hosted(s.model))return ultra.bridge(owned,{modelId:s.model,voice:s.voice,warm:s.preconnect});
       if(s.model===GEMINI_LIVE_MODEL)return new GeminiLiveBridge(owned,{createWebSocket,apiKey:apiKeys.geminiLive,voice:s.voice,resume:s.resume,thinkingLevel:geminiThinking});
       if(onSeeduplex)return new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,profile:{...SEED_REALTIME_PROFILE,speaker:s.voice},resume:s.resume});
       if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});
@@ -2634,6 +2651,18 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       for(const [key,tail] of lostTails)if(tail.snapshot&&tail.id===id)lostTails.delete(key);
     },
     // A disconnected client is not proof its cleanup or final reply delivery finished.
+    cloudUltra:Boolean(ultra?.bridge),
+    cloudBoard,
+    cloudSummary:()=>ultra?.supports?.('summary')===true,
+    cloudImages:()=>ultra?.supports?.('deepseek-images')===true||ultra?.supports?.('images')===true,
+    cloudImageService:()=>ultra?.supports?.('deepseek-images')?'deepseek-images':ultra?.supports?.('images')?'images':null,
+    cloudReactions:()=>ultra?.supports?.('reactions')===true,
+    cloudReaction(id,context,slots){
+      const s=sessions.get(id);
+      if(!current(s)||s.ending||!hosted(s.model)||!ultra.supports?.('reactions'))return null;
+      return s.bridge?.reaction?.(context,slots)??null;
+    },
+    ...(ultra?.bridge?{refreshCloud:ultra.refresh}:{}),
     ultraRecording:Boolean(ultra?.recorder),
     backgroundTaskCount:()=>Number(Boolean(ultra?.recorder?.busy))+[...new Set([...sessions.values(),...detached])].filter(s=>s.backend.snapshot() || s.replyDelivery?.pending || s.delivery?.pending || s.closePromise || s.cleanupFailed || (s.closed && s.localCleanups.size)).length,
     // A live camera frame waits while the caller's audio is arriving late: the phone's uplink is full and

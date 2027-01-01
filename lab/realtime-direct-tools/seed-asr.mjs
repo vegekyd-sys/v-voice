@@ -15,6 +15,13 @@ const clean=s=>typeof s==='string' ? s.trim() : '';
 const multilingualContext='Je peux parler français. I can speak English. 日本語を話します。한국어도 해요。中文、方言都可以。';
 
 export function seedMedium(env,estimateLanguage) {
+  return seedRealtime(env,estimateLanguage,'medium');
+}
+
+// Only the server deployment may select the transcription delay. Room
+// and personal phone configurations continue to use the medium profile.
+export function seedRealtime(env,estimateLanguage,transcriptionDelay) {
+  if (!['low','medium'].includes(transcriptionDelay)) throw Error('Unsupported Seed transcription delay');
   const context=env.VOICE_ULTRA_CONTEXTUAL_LISTENING==='1';
   const guard=context && env.VOICE_ULTRA_GUARD_ENROLLMENT==='1';
   const mix=context && env.VOICE_ULTRA_PRESERVE_MIX==='1';
@@ -31,7 +38,7 @@ export function seedMedium(env,estimateLanguage) {
   return {
     timing:true,...(guard && mix && {pairedVoiceProbe:true}),
     createAsr(options) {
-      const stream=new SeedStream({...options,model,apiKey,estimateLanguage,transcriptionPreference,wuDialect,multilingual,rolling});
+      const stream=new SeedStream({...options,model,apiKey,estimateLanguage,transcriptionPreference,wuDialect,multilingual,rolling,transcriptionDelay});
       if (options.speakerInfo && env.VOICE_ULTRA_SPEAKER_REVIEW==='1') stream.speakerReview=true;
       if (context && options.speechEvidence)
         Object.assign(stream,{contextualListening:true,guardEnrollment:guard,preserveMix:mix});
@@ -40,7 +47,7 @@ export function seedMedium(env,estimateLanguage) {
   };
 }
 
-function settings({model,endWindowMs,hotwords,speakerInfo,transcriptionPreference,wuDialect,multilingual}) {
+function settings({model,endWindowMs,hotwords,speakerInfo,transcriptionPreference,wuDialect,multilingual,transcriptionDelay}) {
   // The room's standard 400 ms checkpoint includes the local voice
   // decision. Seed VAD alone split mid-phrase breaths at that setting.
   // Keep drafts flowing immediately, allow 120 ms more for the final.
@@ -49,7 +56,7 @@ function settings({model,endWindowMs,hotwords,speakerInfo,transcriptionPreferenc
   return {
     session:{type:'transcription',audio:{input:{
       format:{type:'pcm',rate:16000},
-      transcription:{model,delay:'medium',...(hotwords?.length && {keywords:hotwords})},
+      transcription:{model,delay:transcriptionDelay,...(hotwords?.length && {keywords:hotwords})},
       turn_detection:{type:'server_vad',silence_duration_ms:silence},
     }}},
     extension:{request:{

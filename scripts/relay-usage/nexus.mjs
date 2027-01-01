@@ -74,7 +74,9 @@ async function collect() {
   return {state: 'ready', windows};
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// The hosted worker imports only the pure plan validator. Omit this private
+// operator CLI and its local credential adapter entirely from that build.
+if (typeof VOICE_CLOUD_BUILD==='undefined' && process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   // Prevent transport diagnostics (including resource paths) from reaching stdout.
   process.env.OPENCLAW_LOG_LEVEL = 'silent';
   const result = await collect().catch(() => ({state: 'unavailable'}));

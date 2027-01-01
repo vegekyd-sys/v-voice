@@ -18,8 +18,8 @@ const MAX_QUOTE_CHARS=30;
 const cleanName=value=>{
   if(typeof value!=='string')return null;
   const name=value.replace(/[\u0000-\u001f\u007f:：]/gu,' ').replace(/\s+/gu,' ').trim().slice(0,32);
-  // Nobody in the record may speak as V.
-  return name&&!/^v$/iu.test(name)?name:null;
+  // Nobody in the record may speak as the Agent.
+  return name && name.toLowerCase() !== 'V'.toLowerCase() ? name : null;
 };
 const messageText=message=>{
   const parts=typeof message.content==='string'?[message.content]

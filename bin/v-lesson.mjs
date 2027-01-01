@@ -54,7 +54,9 @@ const need = async () => { if (!id) fail('缺课件 id'); const lesson = await s
 const withKey = (link, token) => { const url = new URL(link); if (token && !url.searchParams.has('k')) url.searchParams.set('k', token); return url.href; };
 
 async function links(lesson) {
-  const config = await store.config();
+  // The standalone CLI gets the site's current URLs from the release.
+  // Keep an author's explicit catalog settings, including a custom host.
+  const config = {origin:process.env.VOICE_LESSONS_ORIGIN, playUrl:process.env.VOICE_LESSONS_PLAY_URL, ...await store.config()};
   const origin = String(config.origin ?? '').replace(/\/+$/u, '');
   if (config.publicCatalog === true && lesson.status === 'published' && lesson.publishedRev === lesson.rev) {
     return {preview: origin ? `${origin}/lesson/${lesson.id}` : '', play: config.playUrl?.replace('{id}',encodeURIComponent(lesson.id)) ?? ''};

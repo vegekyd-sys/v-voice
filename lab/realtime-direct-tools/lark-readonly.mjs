@@ -97,13 +97,25 @@ export function createVoiceLarkReader({environment=process.env,binary='lark-cli'
       // installed guard owns credential selection. Prepare the accessor without
       // starting CLI processes during call setup; verify before every real read.
       const expected=Object.freeze({appId:actor.appId,openId:actor.openId}),env=safeEnvironment(environment);
+      // Standalone installs have one owner profile, not the fleet's user
+      // router. Keep other actors on the Gateway. An owner in a group is
+      // not the owner's private chat. Re-check the profile on every read.
+      const standalone=environment.VOICE_DEPLOYMENT==='web-feishu';
+      if (standalone) {
+        if (!actor.ownerDm || expected.openId!==environment.V_OWNER_FEISHU_OPEN_ID ||
+            expected.appId!==environment.FEISHU_APP_ID || !path.isAbsolute(environment.LARKSUITE_CLI_CONFIG_DIR??'')) return null;
+        env.LARKSUITE_CLI_CONFIG_DIR=environment.LARKSUITE_CLI_CONFIG_DIR;
+      }
       const actorRead=async(args,id,signal)=>{
         const argv=buildLarkReadArgv(args.argv);
-        const guard=await execute(['--guard-info'],env,signal,{probe:true});
-        if(guard.guard!=='tianyi-default-v1'||guard.expected_app!==expected.appId)throw Error('飞书只读身份路由不可用');
-        const identity=await execute(['--user',expected.openId,'whoami'],env,signal,{probe:true});
+        const prefix=standalone?[]:['--user',expected.openId];
+        if (!standalone) {
+          const guard=await execute(['--guard-info'],env,signal,{probe:true});
+          if(guard.guard!=='tianyi-default-v1'||guard.expected_app!==expected.appId)throw Error('飞书只读身份路由不可用');
+        }
+        const identity=await execute(standalone?['whoami','--as','user']:[...prefix,'whoami'],env,signal,{probe:true});
         if(identity.available!==true||identity.appId!==expected.appId||identity.onBehalfOf?.openId!==expected.openId)throw Error('当前来电账号的飞书只读授权不可用');
-        return execute(['--user',expected.openId,...argv],env,signal);
+        return execute([...prefix,...argv],env,signal);
       };
       return {read:actorRead,calendar:(args,id,signal)=>actorRead(calendarReadArgs(args),id,signal)};
     }};

@@ -7,15 +7,15 @@ import {fileURLToPath} from 'node:url';
 const root=resolve(import.meta.dirname,'..');
 export const BROWSER_BUNDLE=resolve(root,'lab/gpt-live-h5/app-bundle.mjs');
 export const ENTRY_BOOTSTRAP=resolve(root,'lab/gpt-live-h5/entry-bootstrap.js');
-export async function buildEntryBootstrap(){
-  const result=await build({entryPoints:[resolve(root,'lab/gpt-live-h5/entry-startup.mjs')],bundle:true,
+export async function buildEntryBootstrap({plugins=[]}={}){
+  const result=await build({entryPoints:[resolve(root,'lab/gpt-live-h5/entry-startup.mjs')],bundle:true,plugins,
     format:'iife',platform:'browser',target:['safari15','chrome100'],minify:true,charset:'utf8',
     write:false,logLevel:'silent',absWorkingDir:root});
   return result.outputFiles[0].contents;
 }
-export async function buildBrowser(){
+export async function buildBrowser({plugins=[]}={}){
   const result=await build({entryPoints:[resolve(root,'lab/gpt-live-h5/app.js')],bundle:true,
-    plugins:[{name:'server-static-alias',setup(context){
+    plugins:[...plugins,{name:'server-static-alias',setup(context){
       context.onResolve({filter:/^\.\/speaker-routing\.mjs$/},()=>({path:'speaker-routing.mjs',namespace:'voice-static'}));
       context.onLoad({filter:/.*/,namespace:'voice-static'},async()=>({
         contents:await readFile(resolve(root,'lab/speaker-native/client.mjs'),'utf8'),

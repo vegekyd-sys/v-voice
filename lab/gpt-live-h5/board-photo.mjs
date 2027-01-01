@@ -153,7 +153,7 @@ const urlsIn = value => { const seen = new Set(); for (const [, url] of JSON.str
  * `search(query)` is V's web search (any shape that carries result "url"s);
  * without it only Wikipedia is used. `observe` receives one line per lookup.
  */
-export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = '', braveGapMs = 1100, braveSettleMs = 300, pictureTimeoutMs = 3500, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), lookup = dnsLookup, now = Date.now, observe = () => {}, maxBytes = 1500000, timeoutMs = 9000, ttlMs = 30 * 60000, maxEntries = 96, directory = '',
+export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = '', searchImages = null, braveGapMs = 1100, braveSettleMs = 300, pictureTimeoutMs = 3500, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), lookup = dnsLookup, now = Date.now, observe = () => {}, maxBytes = 1500000, timeoutMs = 9000, ttlMs = 30 * 60000, maxEntries = 96, directory = '',
   // Two weeks on disk (it was a year): only pictures that were looked at and found to be the thing are kept now
   // (`confirm`), and a wrong one that was kept a year came back on every call for a year (11/29). Two weeks still
   // serves the same characters asked for call after call; after that the search, its ranking and what was learnt
@@ -162,8 +162,12 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   // A picture is kept on disk only once it has been looked at and found right (`confirm`). Where nothing looks
   // at the pictures (the service has no eye) `keepUnchecked` keeps each as it is found, as before.
   keepUnchecked = false,
+  // A hosted connector has a search callback even for tenants without image
+  // search. Check the live catalogue before joining the paid provider's queue.
+  canSearchImages = () => true,
   // Wikimedia refuses data-centre clients whose agent names no contact page.
   languages = ['zh', 'en'], userAgent = 'VVoiceBoard/0.1 (https://github.com/vegekyd-sys/v-voice)'} = {}) {
+  const imageSearchEnabled = () => searchImages ? canSearchImages() : Boolean(braveKey);
   const cache = new Map(), flights = new Map(), prints = new Map(), pinned = new Map();
   // Pictures already found are kept on disk when a directory is given: the
   // same few characters are asked for call after call, and a lookup from the
@@ -306,7 +310,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   }
   // One image search, through the queue.
   async function braveSearch(words, signal, begin) {
-    const ask = () => fetchImpl(`https://api.search.brave.com/res/v1/images/search?q=${encodeURIComponent(words)}&count=10&safesearch=strict`,
+    const ask = () => searchImages ? searchImages(words, signal) : fetchImpl(`https://api.search.brave.com/res/v1/images/search?q=${encodeURIComponent(words)}&count=10&safesearch=strict`,
       {signal, headers: {'x-subscription-token': braveKey, accept: 'application/json'}});
     begin.stop?.();
     let response = await braveRequest(ask, begin);
@@ -336,7 +340,6 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   // picture of 珠江夜景 came back "none" after 5 s, the page took that as final and left the item
   // without its picture, and the same search found it in a second afterwards.
   async function brave(query, signal, begin = () => {}) {
-    if (!braveKey) return {value: null, why: 'no-search'};
     let why = 'no-results', transient = false;
     // A search that finds nothing worth fetching is tried plainer, twice at most.
     for (const words of [query, ...plainerSearches(query)]) {
@@ -353,7 +356,8 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
         const tried = ranked.slice(start, start + 3).map(({item}) => (async () => {
           const signal = fileSignal;
           const thumbnail = new URL(item.thumbnail.src);
-          if (thumbnail.protocol !== 'https:' || thumbnail.hostname !== 'imgs.search.brave.com') return null;
+          if (thumbnail.protocol !== 'https:' || thumbnail.username || thumbnail.password ||
+              !['https://imgs.search.brave.com', 'https://search-image.deepseeksvc.com'].includes(thumbnail.origin)) return null;
           // The search's own thumbnail and the picture where it lives are asked
           // together: from this server one of the two is often seconds faster.
           const original = typeof item.properties?.url === 'string' ? await publicHttps(item.properties.url, {lookup}) : null;
@@ -361,7 +365,8 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
           // arrived and is no picture (an icon, a page) or that its site refuses (403, 404) does.)
           let unreachable = 0;
           const fetchOne = way => way.catch(error => { if (!(error?.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429)) unreachable++; return null; });
-          const ways = [picture(thumbnail.href, signal, 'Brave 图片搜索', item.title), ...(original ? [picture(original.href, signal, item.source || original.hostname, item.title)] : [])].map(fetchOne);
+          const engine = thumbnail.hostname === 'search-image.deepseeksvc.com' ? 'DeepSeek 图片搜索' : 'Brave 图片搜索';
+          const ways = [picture(thumbnail.href, signal, engine, item.title), ...(original ? [picture(original.href, signal, item.source || original.hostname, item.title)] : [])].map(fetchOne);
           const found = await firstPicture(ways);
           // (Where it is from: the page's site, for what looking at it teaches; both files, so a wrong one is known by either.)
           if (found) { found.host = siteOf(item); found.from = [thumbnail.href, ...(original ? [original.href] : [])]; }
@@ -529,9 +534,10 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     // second (the last ones used to time out waiting). With a queue ahead,
     // the encyclopedia, which needs no turn, is asked first.
     const encyclopedia = async () => { try { value = await wikipedia(key, signal); } catch { failed = true; } };
-    const crowded = Boolean(braveKey) && bravePerSecond < 5 && braveQueue.length + (bravePumping ? 1 : 0) >= 2;
+    const enabled = imageSearchEnabled();
+    const crowded = enabled && bravePerSecond < 5 && braveQueue.length + (bravePumping ? 1 : 0) >= 2;
     if (crowded) { begin(); await encyclopedia(); }
-    if (!value && !prefetched) {
+    if (!value && !prefetched && enabled) {
       try { const got = await brave(key, signal, begin); value = got.value; if (!value) { why = got.why; if (got.transient) failed = true; } }
       catch (error) { failed = true; why = String(error?.message ?? error).slice(0, 80); }
     }
@@ -548,7 +554,8 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     }
     // Scraping the pages V's search finds is the last resort of a service without an image search:
     // it is slow, and it is where site logos and unrelated pictures came from.
-    if (!value && !braveKey) { try { value = await web(key, signal, searchNow, subject, begin); } catch { failed = true; } }
+    // A disabled cloud capability must never grant access to a caller's search account.
+    if (!value && !searchImages && !braveKey) { try { value = await web(key, signal, searchNow, subject, begin); } catch { failed = true; } }
     // (`why` and `settled`: why there is none, and whether that is the answer or only "not just now".)
     // Page attempts settle to null even on cancellation. A timeout cannot
     // answer whether a picture exists or populate the negative cache.
@@ -559,7 +566,8 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     if (value && keepUnchecked) { sweep(); keep(key, value); }
     if (value || !failed) {
       cache.delete(key);
-      cache.set(key, {at: now(), value, partial: !value && !braveKey && !searchNow});
+      cache.set(key, {at: now(), value, partial: !value && !braveKey && !searchNow,
+        withoutCloud: !value && !!searchImages && !enabled});
       while (cache.size > maxEntries) cache.delete(cache.keys().next().value);
     }
     return value;
@@ -640,6 +648,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
         if (found || signal?.aborted) return found;
         if (!cache.get(key)?.partial) return flights.get(key) ?? null;
       }
+      if (cache.get(key)?.withoutCloud && imageSearchEnabled()) cache.delete(key);
       const hit = cache.get(key);
       const prefetched = complete && hit?.partial && now() - hit.at < ttlMs;
       if (prefetched) cache.delete(key);

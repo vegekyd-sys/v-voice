@@ -102,3 +102,20 @@ test('the owner entry reads through the verified owner identity',async()=>{
  assert.equal((await personalLarkReader(shared,undefined)).calendar,shared.calendar);
  assert.equal((await personalLarkReader({...shared,available:false,forActor:async()=>null},{appId:'app',actors:[{callerId:'tianyi',openId:'bad'}]})).calendar,null);
 });
+
+test('standalone owner DM uses its own CLI profile and checks it again before each actual read',async t=>{
+ const f=fixture(t,`const argv=process.argv.slice(2),actor=${JSON.stringify(actor)};
+ if(argv.join(' ')==='whoami --as user')console.log(JSON.stringify({available:true,appId:actor.appId,
+   onBehalfOf:{openId:fs.existsSync(process.env.HOME+'/changed')?'ou_other':actor.openId}}));
+ else console.log(JSON.stringify({ok:true,argv,profile:process.env.LARKSUITE_CLI_CONFIG_DIR,secret:process.env.FEISHU_APP_SECRET??null}));`);
+ Object.assign(f.environment,{VOICE_DEPLOYMENT:'web-feishu',FEISHU_APP_ID:actor.appId,V_OWNER_FEISHU_OPEN_ID:actor.openId,FEISHU_APP_SECRET:'not-in-cli'});
+ const reader=f.reader();
+ assert.equal(await reader.forActor(actor),null);
+ assert.equal(await reader.forActor({...actor,ownerDm:true,appId:'cli_other'}),null);
+ assert.equal(await reader.forActor({...actor,ownerDm:true,openId:'ou_'+'2'.repeat(32)}),null);
+ const owner=await reader.forActor({...actor,ownerDm:true});
+ const result=JSON.parse((await owner.calendar({})).content[0].text);
+ assert.equal(result.profile,f.config);assert.equal(result.secret,null);
+ assert.deepEqual(result.argv,['calendar','+agenda','--as','user','--format','json']);
+ fs.writeFileSync(f.home+'/changed','1');await assert.rejects(owner.calendar({}),/授权不可用/);
+});

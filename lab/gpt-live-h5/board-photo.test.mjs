@@ -13,6 +13,24 @@ const pages = (...list) => ({query: {pages: Object.fromEntries(list.map((page, i
 const thumb = 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/a.jpg/480px-a.jpg';
 const lookup = async host => host.includes('intranet') ? [{address: '10.0.0.8'}] : [{address: '93.184.216.34'}];
 
+test('no hosted image entitlement skips the provider queue, still checks an exact name and never spends a caller search', async () => {
+  let enabled = false, paid = 0, account = 0;
+  const finder = createPhotoFinder({lookup, languages:['en'], canSearchImages:()=>enabled,
+    searchImages:async () => { paid++; return json({results:[]}); },
+    fetchImpl:async url => url === thumb ? image() : json(new URL(url).searchParams.get('titles') === 'Eiffel Tower'
+      ? pages({title:'Eiffel Tower', thumbnail:{source:thumb}}) : pages())});
+  const search = async () => { account++; return []; };
+  const query = 'Eiffel Tower Paris';
+  assert.equal(await finder.find(query),null);
+  const photo = await finder.find(query,{completePrefetch:true,subject:'Eiffel Tower',search});
+  assert.equal(photo?.type,'image/jpeg');
+  assert.equal(await finder.find('unknown',{search}),null);
+  assert.deepEqual([paid,account],[0,0]);
+  enabled = true;
+  await finder.find('unknown',{search});
+  assert.deepEqual([paid,account],[1,0]);
+});
+
 test('the lead picture of the Wikipedia article is used and cached', async () => {
   const calls = [];
   const finder = createPhotoFinder({lookup, fetchImpl: async (url, init) => {

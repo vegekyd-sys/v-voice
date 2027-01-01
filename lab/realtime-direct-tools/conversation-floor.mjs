@@ -37,6 +37,8 @@ const IGNORED_TURN = Object.freeze({
  * Each session owns its own decision and timers, including during handover.
  */
 export function createConversationFloor({floorJudge, now = Date.now, speechYield, nativePlaybackPolicy, traitsOf, current, audit, emit, clearReply}) {
+  const ownsDecision=s=>traitsOf(s).floorOverSpeech===true && s.bridge?.answersFloor===true;
+  const canDecide=s=>Boolean(floorJudge || s.agentFloor && ownsDecision(s));
   function stillPlaying(s) {
     if (!s.playing) return s.playback.intermission?.(s.bridge?.continuingLine?.()) ?? null;
     const position = s.playback.snapshot({chars: Array.from(s.playbackText.text).length});
@@ -98,7 +100,7 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
       s.yieldWait = {responseId: position.responseId, timer: null};
       if (nativePlaybackPolicy === 'assisted' && !s.agentYield) s.playback.paused(true);
     }
-    if (!floorJudge || s.speakerRouting || s.floor && s.floor.state !== 'dropped') return;
+    if (!canDecide(s) || s.speakerRouting || s.floor && s.floor.state !== 'dropped') return;
     s.floor = position ? {state: 'heard', responseId: position.responseId, position, held: []} : null;
   }
 
@@ -256,7 +258,7 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
     }
     // Ultra can answer this from its own conversation. All other providers
     // use the independent judge. Either route has one cancellable deadline.
-    const own = traitsOf(s).floorOverSpeech === true && s.bridge?.answersFloor === true;
+    const own = ownsDecision(s);
     const timeout = speechYield?.judgeMs ?? 3000;
     if (own) {
       const started = Date.now();
@@ -362,7 +364,7 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
           ...(foreground===true && sustained===true && {sustained:true})});
         return true;
       },
-      scriptedPlaying: () => Boolean(floorJudge && current(s) && !s.speakerRouting && stillPlaying(s)),
+      scriptedPlaying: () => Boolean(canDecide(s) && current(s) && !s.speakerRouting && stillPlaying(s)),
       // The bridge receives the client's quiet transition immediately
       // before drained() resets this clock. A cut invalidates its id.
       completedPlayout() {

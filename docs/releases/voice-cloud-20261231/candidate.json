@@ -1,0 +1,24 @@
+{
+  "version": "voice-cloud.20261231.4",
+  "date": "2026-12-31",
+  "status": "candidate-validation",
+  "title": "同一套电话，自选头像与表情",
+  "items": [
+    "站点可以设置助手名称、默认语音和头像。安装表情素材后，可在通话中随对话切换表情。",
+    "动态表情由 V Voice Cloud 判断，按用量计入通话详单。使用静态头像不产生表情费用。",
+    "已开放体验的站点可以在「电话体验」里切换配置，预览示例不拨号、不扣积分。"
+  ],
+  "base": "0fa70b1ef7f89f637a14791e7dc67651a9b3f2a2",
+  "surface": "standalone-portal-and-connector",
+  "productionDeployment": false,
+  "gatewayRestart": false,
+  "ledger": "trial",
+  "connector": "v1",
+  "ultra": "fireworks-nexus",
+  "markup": 2,
+  "tariff": "api-20261231",
+  "creditsPerUsd": 100,
+  "cnyPerUsd": 6.6988,
+  "roleSchema": 1,
+  "reactionService": "deepseek-flash"
+}

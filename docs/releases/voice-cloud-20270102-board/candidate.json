@@ -1,0 +1,22 @@
+{
+  "version": "voice-cloud.20270102.1",
+  "date": "2027-01-02",
+  "status": "candidate-validation",
+  "title": "讲解、搜图和通话总结分别计费",
+  "items": [
+    "实时讲解接入云端图片搜索。找到的照片可以边说边看，重复使用缓存图片不再搜图。",
+    "通话总结单独列账。讲解和总结按实际输入、缓存命中和输出计费，搜图只计有结果的成功请求。",
+    "在用量明细里可以分别查看这三项服务。管理员可以独立开关和试算费用。"
+  ],
+  "base": "16b1a21d5de386257a80710ceb9c58f6d03f0e5e",
+  "surface": "web-feishu-private-candidate",
+  "gatewayRestart": false,
+  "productionDeployment": false,
+  "voice": "cloud-run",
+  "payments": [
+    "simulation",
+    "application"
+  ],
+  "tariff": "api-20261231",
+  "markup": 2
+}
