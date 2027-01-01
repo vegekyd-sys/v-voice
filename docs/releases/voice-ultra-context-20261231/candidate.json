@@ -1,0 +1,27 @@
+{
+  "version": "seed25-context-1231.6",
+  "date": "2026-12-31",
+  "title": "Ultra 多语言连续通话",
+  "status": "candidate-validation",
+  "items": [
+    "只用一路火山 2.5 中档。识别下一句时，最多参考这通电话最近三轮里你说过的话和 V 已播完的回答。",
+    "即使字幕写成了普通话，V 也能参考原声里的上海话、日语等线索，结合你们之前的约定选择回复语言。",
+    "你插话时照常收音和判断停声。更新对话上下文时，电话不用等它确认。",
+    "突然换语言、口音较重或多人同时开口时仍可能听错。"
+  ],
+  "base": "9ec72ea0aa3dce8df0625c10a10a8bd962791de2",
+  "productionReference": "033f64b3634e664d5b3a253e07bbb2ec547b18c1",
+  "surface": "personal-web",
+  "provider": "ultra",
+  "productionDeployment": false,
+  "gatewayRestart": false,
+  "recognizer": "seed-asr-realtime-2.5-261225",
+  "delay": "medium",
+  "validation": "docs/acceptance/ultra-seed25.md",
+  "comparison": "32ec67825efeaa8d31cc19bf673b8ed037f7a10c",
+  "runtimeReference": "c26ba66e51cb7841416e88e8900f95ac2147b3e4",
+  "streams": 1,
+  "contextTurns": 3,
+  "contextTextBytes": 640,
+  "sourceLanguage": "seed-lid"
+}

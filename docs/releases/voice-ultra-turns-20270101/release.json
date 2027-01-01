@@ -1,0 +1,18 @@
+{
+  "version": "voice-ultra-turns.20270101.1",
+  "date": "2027-01-01",
+  "title": "Ultra 插话后接着聊",
+  "status": "release-prepared",
+  "candidate": "d66711465e34140df4416252a30e32006cfc1e4e",
+  "previousRunningCommit": "10381d5272b052633889149e2fd9d83ab15073a6",
+  "gatewayRestartRequired": false,
+  "scope": [
+    "web",
+    "devices"
+  ],
+  "nativeInstall": false,
+  "validationGuide": "docs/acceptance/ultra-turn-context.md",
+  "recognition": "seed-asr-realtime-2.5-261225",
+  "delay": "medium",
+  "streams": 1
+}

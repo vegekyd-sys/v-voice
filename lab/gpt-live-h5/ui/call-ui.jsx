@@ -508,10 +508,11 @@ function SettingsSheet({state, actions, onClose}) {
   return createPortal(<dialog ref={dialog} id="settingsDialog" className="session-dialog access-dialog settings-dialog" aria-labelledby="settingsTitle" onCancel={onClose}>
     <header><div><span className="session-eyebrow">V Voice</span><h2 id="settingsTitle">设置</h2></div><button type="button" aria-label="关闭" onClick={onClose}>×</button></header>
     <div className="session-dialog-body">
+      {!busy && state.canReviewAudio && state.model==='ultra' && state.turnReview && <TurnReview report={state.turnReview}/>}
       {state.canReviewAudio && state.model==='ultra' && <section className="settings-section">
         <label className="record-next">下一通回听插话<input type="checkbox" checked={!!state.localNext} disabled={busy}
           aria-describedby="clipNotice" onChange={event=>actions.armLocalReview(event.target.checked)}/></label>
-        <p id="clipNotice" className="settings-note">通话时可点「记下刚才」，挂断后点「回看打断」分开听话筒和 V。最近 12 段各约 8 秒，只留在本页，重拨、离开或刷新即清空。包含周围声音，请先征得在场人同意。</p>
+        <p id="clipNotice" className="settings-note">通话时可点「记下刚才」，挂断后在设置里点「回看打断」分开听话筒和 V。最近 12 段各约 8 秒，只留在本页，重拨、离开或刷新即清空。包含周围声音，请先征得在场人同意。</p>
       </section>}
       {state.ultraRecording && state.model==='ultra' && <section className="settings-section">
         <label className="record-next">{state.canReviewAudio?'服务器录下一通全程':'仅录下一通电话'}<input type="checkbox" checked={!!state.recordNext} disabled={busy}
@@ -1084,7 +1085,6 @@ function CallPage({view, actions, options}) {
                   <button id="start" className={`dial${state.confirmation?' confirmation-dial':''}`} type="button" disabled={state.confirmation?state.confirmation.phase!=='failed':state.dial.disabled} aria-label={state.confirmation?(state.confirmation.phase==='failed'?'重试身份确认':'等待飞书确认'):state.dial.label} title={state.dial.label} onClick={state.confirmation?actions.connectIdentity:actions.dial}><Icon d={PHONE} /></button>
                   {state.confirmation?<div className="confirmation-actions"><button type="button" disabled={state.confirmation.phase==='cancelling'} onClick={actions.skipConfirmation}>访客通话</button></div>:<>
                   <ModelPicker state={state} actions={actions} />
-                  {state.turnReview && <TurnReview report={state.turnReview}/>}
                   {state.localNext && state.model==='ultra' && <button className="record-armed" type="button" onClick={()=>actions.armLocalReview(false)}>● 下一通本页回听 · 取消</button>}
                   {state.recordNext && state.model==='ultra' && <button className="record-armed" type="button" onClick={()=>actions.armRecording(false)}>● 下一通将录音 · 取消</button>}
                   {/* (Ready to dial is what the dial itself says: the line is kept for when something is not ready.) */}

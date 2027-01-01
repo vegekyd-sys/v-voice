@@ -260,6 +260,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-ultra-turns.20270101.1',date:'2027-01-01',
+    title:'Ultra 插话后接着聊',status:'released',
+    items:[
+      '你叫停后再请 V 继续，它会参考你停顿了多久、上一句播到了哪里，再决定从哪儿接着讲。',
+      '你接连补充几句话时，V 可以分开看前面说过的话和刚补充的内容。多人聊天时，说话人标记只作参考，偶尔仍会认错人。',
+      'Ultra 改用单路火山 2.5 语音识别，参考最近三轮对话和原声语种。突然切换语言或方言时仍可能听错。',
+    ],
+  },
+  {
     version:'voice-minutes-chat.20261231.1',date:'2026-12-31',
     title:'飞书里的电话纪要更紧凑了',status:'released',
     items:[
