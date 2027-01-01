@@ -20,6 +20,23 @@ import {CloudBridge, hostedVoice} from '../lab/realtime-direct-tools/cloud-conne
 import {deliveryMeter, edgeService} from '../cloud/edge.mjs';
 import {ledger} from '../cloud/ledger.mjs';
 import {apiRates, apiTariff} from '../cloud/api-prices.mjs';
+import {runAsr} from '../cloud/run-provider.mjs';
+
+test('hosted Ultra pins one ASR transport per deployment with isolated transcription windows', () => {
+  const key = {VOLCENGINE_REALTIME_API_KEY: 'fixture'};
+  const model = 'seed-asr-realtime-2.5-261225';
+  assert.throws(() => runAsr({VOICE_ULTRA_ASR: model}));
+  assert.throws(() => runAsr({...key, VOICE_ULTRA_ASR: 'unknown'}));
+  assert.equal(runAsr(key).createAsr({}).apiKey, 'fixture');
+  const asr = runAsr({...key, VOICE_ULTRA_ASR: model});
+  const a = asr.createAsr({}),
+    b = asr.createAsr({});
+  assert.equal(a.model, model);
+  assert.equal(a.options.apiKey, 'fixture');
+  assert.equal(a.multilingual, true);
+  assert.ok(a.conversation);
+  assert.notEqual(a.conversation, b.conversation);
+});
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const until = async (fn) => {
   for (let i = 0; i < 600; i++) {

@@ -6,6 +6,25 @@ import {
   ULTRA_ENDPOINT,
 } from '../lab/realtime-direct-tools/ultra-voice-provider.mjs';
 import {planWindows} from '../scripts/relay-usage/nexus.mjs';
+import {seedMedium} from '../lab/realtime-direct-tools/seed-asr.mjs';
+import {VolcAsrStream} from '../lab/volc-speaker/volc-asr.mjs';
+
+// Selected by the worker deployment. The phone never supplies an ASR
+// endpoint, credential, language preference or model-specific settings.
+export function runAsr(env) {
+  const apiKey = env.VOLCENGINE_ASR_API_KEY || env.VOLCENGINE_REALTIME_API_KEY;
+  const model = env.VOICE_ULTRA_ASR || 'volc';
+  if (!apiKey) throw Error('Missing ASR credential');
+  if (model === 'volc') return {model, createAsr: (opts) => new VolcAsrStream({...opts, apiKey})};
+  if (model !== 'seed-asr-realtime-2.5-261225') throw Error('Unsupported Cloud Run ASR');
+  const {createAsr} = seedMedium({
+    VOICE_ULTRA_ASR: model,
+    VOLCENGINE_ASR_API_KEY: apiKey,
+    VOICE_ULTRA_SEED_MULTILINGUAL: '1',
+    VOICE_ULTRA_SEED_CONVERSATION: '1',
+  });
+  return {model, createAsr};
+}
 
 // A successful inference response alone cannot distinguish Nexus from a
 // platform API key. Pin the operator's subscription account and check the

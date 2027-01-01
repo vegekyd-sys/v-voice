@@ -22,7 +22,7 @@ export const sources = Object.freeze({
   reactions: 'https://api-docs.deepseek.com/zh-cn/quick_start/pricing/',
 });
 export const apiItems = Object.freeze({
-  asrSeconds: item('Ultra · 豆包流式识别 2.0', 'CNY', 10000, 3600, '小时', 'volc'),
+  asrSeconds: item('Ultra · 豆包流式识别 2.0 / 2.5', 'CNY', 10000, 3600, '小时', 'volc'),
   ttsChars: item('豆包语音合成 2.0', 'CNY', 30000, 10000, '万字符', 'volc'),
   prompt: item('Ultra · 非缓存输入', 'USD', 3750, 1000000, '百万 token', 'fireworks'),
   cached: item('Ultra · 缓存输入', 'USD', 75, 1000000, '百万 token', 'fireworks'),
