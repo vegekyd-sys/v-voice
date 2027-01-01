@@ -1,4 +1,4 @@
-// A synthetic test operator. Start on the existing Voice provider host only.
+// An isolated trial operator. Start on the existing Voice provider host only.
 // Incoming frames cannot select a key, destination, model or network operation.
 import {WebSocket} from 'ws';
 import {nexusModel, limit, write} from '../../lab/realtime-direct-tools/cloud-wire.mjs';
@@ -12,6 +12,7 @@ export function connectOperator({
   adapter,
   observe = () => {},
   renew = 44 * 60000,
+  retry = 3500,
   Socket = WebSocket,
 }) {
   if (
@@ -22,51 +23,82 @@ export function connectOperator({
     !/^[a-f0-9]{64}$/.test(token)
   )
     throw Error('Guarded provider mismatch');
-  const claims = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url'));
-  if (claims.aud !== origin || !(claims.exp * 1000 > Date.now() + 60000)) throw Error('Invalid invoker');
+  // A fixed ID token is enough for short probes. Longer trials supply a
+  // synchronous reader for the credential refreshed by the identity agent.
+  function readInvoker() {
+    try {
+      const value = typeof jwt === 'function' ? jwt() : jwt;
+      if (typeof value === 'string' && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)) {
+        const {aud, exp} = JSON.parse(Buffer.from(value.split('.')[1], 'base64url'));
+        if (aud === origin && Number.isFinite(exp) && exp * 1000 > Date.now() + 60000) return value;
+      }
+    } catch {}
+    throw Error('Invalid invoker');
+  }
   const validModels = [nexusModel, nexusModel.split('/').at(-1)];
   const sockets = new Set();
   let stopped = false,
     timer,
-    current;
+    current,
+    pending;
   const stop = () => {
     stopped = true;
     clearTimeout(timer);
     for (const ws of sockets) ws.close();
   };
-  function connect() {
-    if (stopped || claims.exp * 1000 <= Date.now() + 15000) return;
+  function schedule(ms) {
+    clearTimeout(timer);
+    if (stopped || pending) return;
+    timer = setTimeout(() => {
+      let next;
+      try {
+        next = readInvoker();
+      } catch {
+        if (typeof jwt === 'function') schedule(retry);
+        return;
+      }
+      connect(next);
+    }, ms);
+  }
+  function connect(invoker) {
+    if (stopped || pending) return;
     const requests = new Map();
     const ws = new Socket(origin.replace('https:', 'wss:') + path, {
       handshakeTimeout: 12000,
       maxPayload: limit,
       perMessageDeflate: false,
       followRedirects: false,
-      headers: {authorization: 'Bearer ' + token, 'x-serverless-authorization': 'Bearer ' + jwt},
+      headers: {authorization: 'Bearer ' + token, 'x-serverless-authorization': 'Bearer ' + invoker},
     });
+    pending = ws;
+    const deadline = setTimeout(() => ws.terminate(), 15000);
     sockets.add(ws);
     ws.on('error', () => ws.terminate());
     ws.on('close', () => {
+      clearTimeout(deadline);
       sockets.delete(ws);
       for (const controller of requests.values()) controller.abort();
-      if (ws === current && !stopped) {
-        clearTimeout(timer);
-        timer = setTimeout(connect, 3500);
-      }
+      if (ws !== pending && ws !== current) return;
+      if (ws === pending) pending = undefined;
+      if (ws === current) current = undefined;
+      schedule(retry);
     });
     ws.on('message', async (data, binary) => {
       let id,
         requestOwner = false;
       try {
-        if (binary) throw Error();
+        if (stopped || binary) throw Error();
         const m = JSON.parse(data);
         if (m.event === 'ready' && m.model === nexusModel) {
+          if (ws !== pending) throw Error();
+          clearTimeout(deadline);
+          pending = undefined;
           current = ws;
-          clearTimeout(timer);
-          timer = setTimeout(connect, renew);
+          schedule(renew);
           observe({event: 'operator.ready', model: nexusModel});
           return;
         }
+        if (ws === pending) throw Error();
         id = m.id;
         if (typeof id !== 'string' || !/^[\da-f-]{36}$/.test(id)) throw Error();
         if (m.cancel === true) {
@@ -157,6 +189,11 @@ export function connectOperator({
       }
     });
   }
-  connect();
-  return {stop};
+  // A credential rotation may preempt the timer. The old socket still owns
+  // its outstanding responses until the server finishes draining them.
+  const refresh = () => {
+    if (!stopped && !pending) connect(readInvoker());
+  };
+  refresh();
+  return {stop, refresh};
 }

@@ -47,7 +47,7 @@ test('only the Cloud Run deployment can opt Seed 2.5 into the lower ASR delay', 
     const wire = new EventEmitter();
     let session;
     wire.send = (data) => { session = JSON.parse(data).session; };
-    wire.close = () => { wire.readyState = 3; };
+    wire.close = wire.terminate = () => { wire.readyState = 3; wire.emit('close'); };
     const asr = createAsr({
       transcriptionDelay: option === 'low' ? 'medium' : 'low',
       createWebSocket: () => wire,
@@ -59,6 +59,7 @@ test('only the Cloud Run deployment can opt Seed 2.5 into the lower ASR delay', 
     await connected;
     assert.deepEqual(session.audio.input.transcription, {model, delay: option || 'medium'});
     asr.close();
+    wire.close();
   }
 });
 const sha = (s) => createHash('sha256').update(s).digest('hex');
