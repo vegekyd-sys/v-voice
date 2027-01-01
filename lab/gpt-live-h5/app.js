@@ -141,7 +141,7 @@ if (document.querySelector) mountCallUi(document, view, {
         view.set({recordNext:value===true,...(value===true && {localNext:false})});
     },
     armLocalReview(value) {
-      if (!call && view.get().canReviewAudio && view.get().model==='ultra')
+      if (!call && view.get().canReviewAudio && modelTraits(view.get().model).transport==='ultra')
         view.set({localNext:value===true,...(value===true && {recordNext:false})});
     },
     discardLocalReview() {
@@ -237,7 +237,7 @@ function primeTvDial(id){
   if(desktopRequest)return desktopRequest.id===id;
   const state=view.get();
   if(!liveReady||call||starting||state.confirmation||state.confirmOnDial||standbySocket?.readyState!==1||
-      !desktopDeviceActions||!['ultra','seeduplex'].includes(state.model)||webDialVersion!==2)return false;
+      !desktopDeviceActions||!(modelTraits(state.model).transport==='ultra'||state.model==='seeduplex')||webDialVersion!==2)return false;
   // The permission-checked Home click owns this dial. Only the socket starts
   // here. Recording and playback still belong to the foreground service.
   const params = callParameters(state.model, desktopDeviceActions);
@@ -647,7 +647,7 @@ function avatarContext(snapshot = presentation.snapshot()) {
     taskOutcome:tasks.size ? 'pending' : tasks.completion ? tasks.completion.ok ? 'success' : 'error' : 'none'});
 }
 function taskState() {
-  view.set({ tasks: tasks.list(), cancelEnabled: tasks.size > 0 });
+  view.set({ tasks: tasks.list(), work: tasks.work, cancelEnabled: tasks.size > 0 });
   void avatar?.show(tasks.pose, tasks.completion);
   document.body.dataset.avatarState = tasks.size > 1 ? "very-busy" : tasks.size ? "busy" : "idle";
   avatarContext();
@@ -911,7 +911,7 @@ async function stopCall({failure}={}) {
     for(const clip of active.recordings?.values()??[])if(clip.recording)URL.revokeObjectURL(clip.recording);
     active.avatarTelemetry?.close();
     active.avatarReactions?.dispose();
-    active.board?.dispose(); active.boardAssets?.dispose(); clearInterval(active.boardFocusTimer); view.set({ board: null, boardCanvas: null, boardSpoken: null, boardAssets: null });
+    active.board?.dispose(); active.boardAssets?.dispose(); clearInterval(active.boardFocusTimer); view.set({ boardApp:null, board: null, boardCanvas: null, boardSpoken: null, boardAssets: null });
     active.lessonFeed?.close(); view.set({lessonState: null, voiceSessionId: null});
     for (const pending of active.boardPhotos?.values() ?? []) void pending.then(url => { if (url) URL.revokeObjectURL(url); });
     active.relay?.dispose();
@@ -1106,9 +1106,9 @@ async function startCall(options = {}) {
   view.get().turnReview?.audition?.discard();
   resetTranscript();view.set({failureCode:null,turnReview:null});
   const chosenModel = options.lessonFrom || lessonRequest ? 'ultra' : view.get().model;
-  const recordOnConnect = options.manual===true && chosenModel==='ultra' && view.get().ultraRecording===true && view.get().recordNext===true;
+  const recordOnConnect = options.manual===true && modelTraits(chosenModel).transport==='ultra' && view.get().ultraRecording===true && view.get().recordNext===true;
   const localAudio=options.manual===true && !options.redial && !options.resumed && !recordOnConnect &&
-    chosenModel==='ultra' && view.get().canReviewAudio===true && view.get().localNext===true;
+    modelTraits(chosenModel).transport==='ultra' && view.get().canReviewAudio===true && view.get().localNext===true;
   view.set({recordNext:false,localNext:false});
   const active = { redial:options.redial ?? null, resumed:options.resumed ?? null, directVision:view.get().models.some(m=>m.id===chosenModel && m.directVision), pc:tvHost&&tvArraySupportsModel(chosenModel)?null:new RTCPeerConnection(), captureAbort: new AbortController(), dialStartedAt:performance.now() }; call = active; starting = active;
   if(tvHost)console.info('VTVAudio stats '+JSON.stringify({standby:standbyStats,transportState:standbySocket?.readyState??null,claimed:desktopRequest?.id===options.homeRequest}));
@@ -1317,7 +1317,7 @@ async function startCall(options = {}) {
       await active.contextResume;
       if(call!==active)return;
       const review=!tvHost && !lessonRequest && reservation.agentYield && reviewEnabled(document)
-        ? createTurnReview(active.dialStartedAt,{localAudio:localAudio && reservation.provider==='ultra'}) : undefined;
+        ? createTurnReview(active.dialStartedAt,{localAudio:localAudio && modelTraits(reservation.provider).transport==='ultra'}) : undefined;
       if (review?.clips) {
         active.reviewClips=review.clips;
         active.bookmarkLocalReview=review.bookmark;
@@ -1340,13 +1340,35 @@ async function startCall(options = {}) {
         onPlaybackActivity:speaking=>{if(call===active){active.improv?.setHostSpeaking(speaking);setVoiceState(speaking?'speaking':'listening');if(speakerCandidate())speakerEvent({type:'playback.activity',speaking});}},
         onEvent:value=>{
           if(call!==active)return;
+          if(value.type==='work.activity'){
+            if(value.voiceSessionId!==active.voiceSessionId)return;
+            tasks.consume(value);
+            view.set({work:tasks.work});
+            return;
+          }
+          if (value.type === 'board.app') {
+            if (value.asset && value.action==='open') {
+              const {id,mime}=value.asset;
+              value.loadAsset=async signal=>{
+                const response=await fetch(apiUrl('project-asset'),{method:'POST',signal,
+                  headers:{'content-type':'application/json'},body:JSON.stringify({voiceSessionId:active.voiceSessionId,id})});
+                if (!response.ok || call!==active || response.headers.get('content-type')!==mime) throw Error('媒体不可用');
+                return response.blob();
+              };
+            }
+            const receipt=result=>{
+              if (call===active) active.relay.sendDeviceResult({...result,type:'board.app.receipt',id:value.id});
+            };
+            view.boardEvent(value, receipt, performance.now());
+            return;
+          }
           if (value.type === 'lesson.transfer' && value.from === active.voiceSessionId) {
             const muted = view.get().muted;
             void stopCall().then(() => startCall({lessonFrom:value.from, muted}));
             return;
           }
           if(value.type==='listening.state'||value.type==='listening.excerpt'){
-            if(active.provider!=='ultra'||value.voiceSessionId!==active.voiceSessionId)return;
+            if(modelTraits(active.provider).transport!=='ultra'||value.voiceSessionId!==active.voiceSessionId)return;
             if(value.type==='listening.state'){
               view.listening(value);
               if(['participant','waiting','used'].includes(value.kind)||value.kind==='room'||value.reason==='context'&&value.turnId){
@@ -1392,7 +1414,14 @@ async function startCall(options = {}) {
           if(speakerCandidate()&&(value.type.startsWith('speaker.')||value.type.startsWith('end.')||value.type==='transcript'&&value.final||['audio.done','audio.clear','error','upload.backpressure'].includes(value.type)))speakerEvent(value);
           if (value.type === 'avatar.expression') { avatar?.expression(value.expression); return; }
       tasks.consume(value);
-          if(value.type==='backend.result')receiveDocument(active,value);
+          if(value.type==='backend.result'){
+            receiveDocument(active,value);
+            if(value.boardDocument && value.voiceSessionId===active.voiceSessionId){
+              view.boardEvent({action:'document',id:value.callId,markdown:value.text},result=>{
+                if(result.shown && call===active)documentShown(value.callId);
+              },performance.now(),renderMarkdown);
+            }
+          }
           if(value.type.startsWith('tool.'))taskState();
           if(value.type==='tool.result')active.board?.evidence();
           if(value.type.startsWith('tool.')||value.type==='backend.result')active.boardAssets?.poke();
@@ -1406,10 +1435,14 @@ async function startCall(options = {}) {
           if(value.type==='transcript'&&value.role==='assistant')active.vSpoke=true;
           if(value.type==='transcript'&&!(reservation.speakerRouting&&value.role==='user')) {
             active.relayTurns??={};
-            const id=active.relayTurns[value.role]??=crypto.randomUUID();
+            // Speech can close the row before its paced final arrives.
+            // A late final updates that same response, even across a newer one.
+            const id=value.role==='assistant' && value.responseId ?
+              'relay:'+value.responseId : active.relayTurns[value.role]??crypto.randomUUID();
+            if(!value.final)active.relayTurns[value.role]=id;
             renderTranscript(presentation.consume(value.final?{type:'turn.done',turn:{id,role:value.role,transcript:value.text,...(value.role==='user'&&typeof value.turnId==='string'?{sourceTurnId:value.turnId}:{}),...(value.role==='assistant'&&value.source==='V-backend-summary'?{spoken:true}:{})}}:
               {type:'output_transcript.delta',turn_id:id,delta:value.text}));
-            if(value.final)delete active.relayTurns[value.role];
+            if(value.final&&active.relayTurns[value.role]===id)delete active.relayTurns[value.role];
             if(value.final&&value.role==='user')view.thinking();
           }
           // Side talk the floor judge heard as not said to V: its line quietly steps back.
@@ -1647,7 +1680,10 @@ function applyEntryStatus(status) {
     improvAvailable = status.improvLive === true && !tvHost && typeof RTCPeerConnection === 'function';
     view.set({directVision:status.directVision===true && !tvHost,referenceUpload:status.referenceUpload === true && !tvHost});
     boardAvailable = status.board === true;
-    const phoneOptions = phoneModelOptions(status, view.get().model);
+    // The trial link is a UI preference only. It cannot add a route to the
+    // authenticated catalogue or change the default for another visit.
+    const requested = !tvHost && new URLSearchParams(window.location.search).get('model');
+    const phoneOptions = phoneModelOptions(status, view.get().model, requested);
     const models = phoneOptions.models.map(choice => ({...choice, available:choice.available&&(!tvHost||!hasTvArrayCapture()||tvArraySupportsModel(choice.id))}));
     const model = lessonRequest ? 'ultra' : tvHost ? tvDefaultModel(models).model : phoneOptions.model;
     if(tvHost&&!lessonRequest&&!tvDefaultModel(models).available){liveReady=false;entryError='电视语音暂不可用，请稍后重试。';}

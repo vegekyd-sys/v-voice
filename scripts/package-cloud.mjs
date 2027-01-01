@@ -26,6 +26,10 @@ const output=await build({
   // adapter, private configuration or local path is bundled into either entry.
   external:['/opt/*'],metafile:true,outdir:target,outExtension:{'.js':'.mjs'},
   plugins:[{name:'hosted-identity',setup(builder){
+    // The personal X workspace SDK must never be part of the cloud engine.
+    builder.onLoad({filter:/\/voice-harness\.mjs$/},()=>({
+      contents:"export function createPhoneHarness(){throw Error('Personal workspace unavailable');}",
+    }));
     // Remove fleet-specific names from provider defaults before bundling.
     // The installed site's per-call instructions and greeting supply its identity.
     builder.onLoad({filter:/\/(?:ultra-voice|seeduplex-realtime|grok)-provider\.mjs$/},async({path})=>({

@@ -296,6 +296,78 @@ test('one Ultra session can revise French, withdraw a draft and switch to Japane
   assert.equal(wire.socket.closed,true);
 });
 
+test('a D call retries one lost opening link on the same model, never a rejection or an established session',async t=>{
+  for (const mode of ['reset','dropped','twice','cancel','ordinary','auth','configuration','unexpected','provider']) {
+    const wires=[],notices=[];
+    const call=new LiveCall(callbacks=>{
+      const wire=live(callbacks);
+      wires.push(wire);
+      return wire.stream;
+    },{speechEvidence:{at:()=>0},retryOpening:mode!=='ordinary',onDiagnostic:e=>notices.push(e)});
+    t.after(()=>call.close());
+    const ready=call.connect();
+    assert.equal(ready,call.connect());
+    const reset=w=>w.socket.emit('error',Object.assign(Error('do not log'),{code:'ECONNRESET'}));
+    if(mode==='configuration')wires[0].send('session.created',{session:{model:LIVE_TRANSLATE}});
+    if(mode==='dropped')wires[0].socket.emit('close',1006);
+    else if(mode==='auth')wires[0].socket.emit('error',Error('Unexpected server response: 403'));
+    else if(mode==='provider')wires[0].send('error',{message:'do not log'});
+    else if(mode==='unexpected')wires[0].send('session.created',{session:{model:'other'}});
+    else reset(wires[0]);
+    if(mode==='cancel')call.close();
+    if(['reset','dropped','twice'].includes(mode)){
+      await Promise.resolve();
+      assert.equal(wires.length,2);
+      assert.equal(wires[0].socket.closed,true);
+      assert.equal(wires[0].sent.length,0);
+      assert.deepEqual(notices,[{stage:'ultra-asr-qwen',kind:'opening-retry',
+        category: mode==='dropped'?'ws-1006':'transport'}]);
+      if(mode==='twice'){
+        reset(wires[1]);
+        await assert.rejects(ready,/connection failed/);
+      }else{
+        await wires[1].start();
+        assert.equal(await ready,call);
+        assert.equal(wires[0].connection().url,wires[1].connection().url);
+      }
+      assert.equal(wires.length,2);
+    }else{
+      await assert.rejects(ready,/Qwen ASR/);
+      assert.equal(wires.length,1,mode);
+      const category={auth:'http-403',configuration:'transport',unexpected:'unexpected-model',provider:'rejected'}[mode];
+      assert.deepEqual(notices,category?[{stage:'ultra-asr-qwen',kind:'opening-failed',category}]:[]);
+    }
+  }
+});
+
+test('only a transport close before session creation gets a second link, never policy, overload or hangup',async t=>{
+  for (const code of [1000,1001,1005,1006,1011,1012,1002,1007,1008,1013,4001]) {
+    for (const configured of [false,true]) {
+      const wires=[], events=[];
+      const call=new LiveCall(callbacks=>{
+        const wire=live(callbacks);
+        wires.push(wire);
+        return wire.stream;
+      },{speechEvidence:{at:()=>0},retryOpening:true,onDiagnostic:e=>events.push(e)});
+      t.after(()=>call.close());
+      const ready=call.connect();
+      if (configured) wires[0].send('session.created',{session:{model:LIVE_TRANSLATE}});
+      wires[0].socket.emit('close',code,Buffer.from('Requests rate limit exceeded PRIVATE-CLOSE-REASON'));
+      const retry=!configured && [1000,1001,1005,1006,1011,1012].includes(code);
+      if (retry) {
+        await Promise.resolve();
+        assert.equal(wires[0].sent.length,0);
+        await wires[1].start();
+        assert.equal(await ready,call);
+      } else await assert.rejects(ready,/closed before setup/);
+      assert.equal(wires.length,retry?2:1);
+      assert.equal(events[0].kind,retry?'opening-retry':'opening-failed');
+      assert.equal(events[0].category,(configured?'setup-ws-':'ws-')+(code>=4000?'other':code===1007?'1007-quota':code));
+      assert(!JSON.stringify(events).includes('PRIVATE'));
+    }
+  }
+});
+
 function live(options={}) {
   const x=harness({...options,model:LIVE_TRANSLATE});
   const send=(type,data={})=>x.socket.emit('message',Buffer.from(JSON.stringify({type,...data})));
@@ -1078,4 +1150,45 @@ test('remote finish does not retain input across camera ownership or hangup',asy
       assert.equal(notices.includes('closed'),action==='finish');
     }
   }
+});
+
+test('D limits optional rotations across calls and offers a fresh Volc recognizer only on confirmed quota',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'voice-quota-'));
+  t.after(()=>rm(dir,{force:true,recursive:true}));
+  const path=join(dir,'fixture');
+  await writeFile(path,JSON.stringify(workspace));
+  const env={VOICE_ULTRA_ASR:LIVE_TRANSLATE,VOICE_QWEN_ASR_CONFIG:path,VOICE_ULTRA_WORD_TIMING:'volc',
+    VOLCENGINE_ASR_API_KEY:workspace.apiKey,VOICE_LAB_NAME:'voice-d-test',VOICE_LAB_ASR_QUOTA_FALLBACK:'volc'};
+  const options={speechEvidence:{},retryOpening:true,speakerInfo:true};
+  for(const disabled of [{VOICE_LAB_NAME:''},{VOICE_LAB_ASR_QUOTA_FALLBACK:''},{VOICE_ULTRA_WORD_TIMING:''},{VOLCENGINE_ASR_API_KEY:''}]) {
+    const asr=(await ultraAsrFromEnv({...env,...disabled})).createAsr(options);
+    assert.equal(asr.fallbackOnQuota,undefined);asr.close();
+  }
+  const factory=await ultraAsrFromEnv(env);
+  const ordinary=factory.createAsr({...options,retryOpening:false});
+  assert.equal(ordinary.fallbackOnQuota,undefined);ordinary.close();
+  for (let i=1;i<=6;i++){
+    const asr=factory.createAsr(options);
+    assert.equal(asr.options.allowStandby(),i<5);
+    for(const openingCategory of ['http-401','auth','ws-1007-auth','setup-ws-1007-invalid','socket','server','rejected'])
+      assert.equal(asr.fallbackOnQuota({openingCategory}),null);
+    for(const openingCategory of ['quota','http-429','setup-ws-1007-quota','ws-1007-quota']){
+      const secondary=asr.fallbackOnQuota({openingCategory});
+      assert.equal(secondary.nonstream,true);assert.equal(secondary.speakerInfo,true);
+      secondary.close();
+    }
+    asr.close();
+  }
+});
+
+test('skipping a standby keeps the microphone on the live recognizer without losing speech',async t=>{
+  const {call,sockets,push,phrase,checkAudio}=await liveCall(t);
+  call.options.allowStandby=()=>false;
+  push(5000,true);phrase(sockets[0]);push(7000);push(5000);
+  assert.equal(sockets.length,1);
+  checkAudio();
+  call.options.allowStandby=()=>true;
+  push(40);
+  assert.equal(sockets.length,2);
+  await sockets[1].start();checkAudio();
 });

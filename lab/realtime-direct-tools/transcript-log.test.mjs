@@ -489,8 +489,19 @@ test('Ultra model receipts contain only model, timing and cumulative counts, nev
  assert.deepEqual(rows.slice(6).map(e=>e.kind),['renewed','renewal-failed','drain-failed']);
 });
 
-test('context receipts contain only status and latency, never dialogue',async t=>{
+test('ASR opening diagnostics accept a status or a fixed label without server errors or addresses',async t=>{
  const f=await fixture(t); f.created('v1','ultra');
+ const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-asr-qwen',kind:'opening-failed',error:'SECRET'};
+ for(const category of ['http-429','http-503','transport','http-403 SECRET','http-401\nSECRET',['auth']])
+   assert(f.log.audit({...row,category}));
+ await f.log.close();
+ const rows=await f.rows();
+ assert(!JSON.stringify(rows).includes('SECRET'));
+ assert.deepEqual(rows.slice(1).map(r=>r.category),['http-429','http-503','transport',undefined,undefined,undefined]);
+});
+
+for (const provider of ['ultra','x']) test(provider+' context receipts contain only status and latency, never dialogue',async t=>{
+ const f=await fixture(t); f.created('v1',provider);
  const row={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-asr-seed-context',
    text:'SECRET',alternative:'SECRET',raw:'SECRET',language:'SECRET'};
  for(const kind of ['sent','applied','disabled']) assert(f.log.audit({...row,kind,ms:510}));
@@ -734,6 +745,34 @@ test('Ultra clause flow admits only bounded timings, counts and codec, never aud
  assert.equal(rows[6].maxJsonlSpanMs,undefined);
 });
 
+test('on-demand catalog records hit counts and approved identifiers, no queries or results',async t=>{
+ const f=await fixture(t);f.created();
+ for(const [operation,ok,name] of [['search',true,'SECRET'],['guide',true,'project-skill'],['invoke',false,'SECRET']])
+   assert(f.log.audit({type:'tool.library',voiceSessionId:'v1',callId:'demo',operation,ok,name,ms:36,matchCount:0,localCount:1,query:'SECRET',args:{key:'SECRET'},result:'SECRET'}));
+ for(const [ok,program,status] of [[false,'SECRET','denied'],[true,'printer','SECRET'],[true,'/path/SECRET','SECRET'],[true,'printer','running']])
+   assert(f.log.audit({type:'tool.library',voiceSessionId:'v1',callId:'demo',operation:'invoke',name:'exec',ok,program,status,route:ok?'rpc':'SECRET'}));
+ await f.log.close();
+ const rows=(await f.rows()).filter(row=>row.type==='tool.library');
+ assert.equal(rows[0].matchCount,0);
+ assert.equal(rows[0].localCount,1);
+ assert(rows.slice(1).every(r=>r.localCount===undefined && r.matchCount===undefined));
+ assert.deepEqual(rows.map(r=>r.name),[undefined,'project-skill',undefined,undefined,'exec','exec','exec']);
+ assert.deepEqual(rows.slice(-4).map(r=>r.route),[undefined,'rpc','rpc','rpc']);
+ assert.deepEqual(rows.slice(-4).map(r=>[r.status,r.program]),[['denied',undefined],[undefined,'printer'],[undefined,undefined],['running','printer']]);
+ assert(!JSON.stringify(rows).includes('SECRET'));
+});
+
+test('catalog failures keep a bounded reason only, never the query, selector or raw error',async t=>{
+ const f=await fixture(t);f.created();
+ for (const status of ['invalid-input','mixed-query','mixed-guide','not-found','unavailable','SECRET'])
+   assert(f.log.audit({type:'tool.library',voiceSessionId:'v1',callId:'demo',operation:status==='mixed-query'?'search':'guide',
+     status,ok:false,name:'SECRET',query:'SECRET',error:'SECRET'}));
+ await f.log.close();
+ const rows=(await f.rows()).filter(row=>row.type==='tool.library');
+ assert.deepEqual(rows.map(r=>r.status),['invalid-input','mixed-query','mixed-guide','not-found','unavailable',undefined]);
+ assert(!JSON.stringify(rows).includes('SECRET'));
+});
+
 test('acoustic offers expose aggregate timing only on Ultra',async t=>{
  const f=await fixture(t); f.created('v1','ultra');f.created('v2');
  const event={type:'call.provider-status',stage:'ultra-acoustic',voiceSessionId:'v1',ms:570,
@@ -746,6 +785,16 @@ test('acoustic offers expose aggregate timing only on Ultra',async t=>{
  const rows=await f.rows();
  assert.equal(rows.at(-1).ms,570);
  assert(!JSON.stringify(rows).includes('SECRET'));
+});
+
+test('program receipts retain dimensions without code, filename, button labels or page text',async t=>{
+ const f=await fixture(t);f.created();
+ for (const shown of [true,false]) assert(f.log.audit({type:'tool.app',voiceSessionId:'v1',action:'open',mode:'file',
+   shown,canvas:{width:640,height:360,html:'SECRET'},path:'SECRET',text:'SECRET',error:'SECRET',buttons:['SECRET']}));
+ await f.log.close();
+ const rows=(await f.rows()).filter(r=>r.type==='tool.app');
+ assert.deepEqual(rows.map(r=>[r.shown,r.width,r.height]),[[true,640,360],[false,undefined,undefined]]);
+ assert.doesNotMatch(JSON.stringify(rows),/SECRET/);
 });
 
 test('speaker review keeps only the bounded result, never local voice evidence',async t=>{

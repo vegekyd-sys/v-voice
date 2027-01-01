@@ -9,7 +9,7 @@
     "Ultra 说话时会根据正在识别的插话尝试提前暂停，听完再决定回答或续讲。",
     "Ultra 忽略旁聊且没有对外回答时，账单不会因为缺少这次回答的回执而进入核对。"
   ],
-  "base": "36ec9997fa88f5c61865c01bf0f35e9e46276e82",
+  "base": "fd2494b8f9c6e89b1cb10ebe7c501b82f93cf151",
   "surface": "cloud-run-and-trial-edge",
   "productionDeployment": false,
   "gatewayRestart": false,

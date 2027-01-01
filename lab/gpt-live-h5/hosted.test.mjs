@@ -1,3 +1,5 @@
+import {scriptedUltra} from '../../scripts/candidate/scripted-ultra.mjs';
+import {createUltraChat} from '../realtime-direct-tools/ultra-voice-provider.mjs';
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHmac } from "node:crypto";
@@ -13,7 +15,7 @@ async function fixture(t, options = {}) {
   const calls = [];
   let id = 0;
   const bridge = createLiveH5Server({ basePath: "/voice", publicOrigin: origin, accessToken: token,
-    ...options, gateway: { request: async (method, params) => {
+    ...options, gateway: { ownerWorkspace:options.ownerWorkspace, labTools:options.labTools, request: async (method, params) => {
       calls.push({ method, params });
       if (options.request) return options.request(method, params);
       return method === "talk.client.create" ? { voiceSessionId: `voice-${++id}`, model: "gpt-live-1-codex", transport: "webrtc", offerUrl: "/plugins/openai/realtime/calls", clientSecret: "server-only" } : { ok: true };
@@ -575,6 +577,86 @@ test('a public catalog alone does not enable the standalone Public phone',async 
   assert.equal((await f.request('/voice/?phone=public')).status,401);
 });
 
+test('a trial link cannot turn a regular service into X or confer a workspace',async t=>{
+  const directVoice={
+    models:()=>['ultra','x'].map(id=>({id,label:id,available:true,nativeTransport:'gateway-relay'})),
+    reserve(){assert.fail('an ineligible request reached the project');},dispose(){}
+  };
+  assert.throws(()=>createLiveH5Server({directVoice,defaultModel:'x',gateway:{}}),/Invalid default/);
+  const f=await fixture(t,{directVoice,defaultModel:'ultra'});
+  const cookie=await f.visitor();
+  const status=await (await f.request('/voice/api/status?model=x',cookie)).json();
+  assert.equal(status.defaultModel,'ultra');
+  assert.equal(status.models.some(m=>m.id==='x'),false);
+  assert.equal((await f.request('/voice/api/session',cookie,{model:'x',workspaceOwner:true})).status,403);
+});
+
+test('the authenticated X phone can dial audio-only on a host with no camera provider',async t=>{
+  const {createDirectVoiceService}=await import('../realtime-direct-tools/session.mjs');
+  const directVoice=createDirectVoiceService({wsModule:await import('ws'),apiKeys:{},gateway:{request:async()=>({groups:[]})},
+    ultra:{workspaceSocket:'/tmp/no-workspace-in-this-test.sock',asrKey:'fixture',chat:async function*(){},speak:async()=>{}}});
+  const f=await fixture(t,{directVoice,defaultModel:'ultra',candidateRelease:{label:'X'}});
+  const cookie=await f.visitor();
+  const status=await (await f.request('/voice/api/status',cookie)).json();
+  assert.equal(status.directVision,undefined);
+  assert.equal(status.models.some(m=>m.id==='x'&&m.available&&!m.directVision),true);
+  const dial=await f.request('/voice/api/session?entry=tianyi',cookie,{model:'x'});
+  assert.equal(dial.status,200);
+  const {voiceSessionId,provider}=await dial.json();
+  assert.equal(provider,'x');
+  assert.equal((await f.request('/voice/api/close',cookie,{voiceSessionId})).status,200);
+});
+
+test('the personal H5 dial offers X beside default Ultra and keeps workspace tools when the browser supports live video', async t => {
+  const wsModule=await import('ws');
+  const {createDirectVoiceService}=await import('../realtime-direct-tools/session.mjs');
+  const requests=[], frames=[];
+  let reservation;
+  const directVoice=createDirectVoiceService({wsModule,apiKeys:{seedrealtime:'fixture'},gateway:{request:async()=>({groups:[]})},
+    loadContext:async()=>'',ultra:{workspaceSocket:'/tmp/voice-no-server-for-tool-list.sock',asrKey:'fixture',speculateMs:0,
+      createAsr(){return {connect:async()=>{},append(){},close(){}};},
+      chat:scriptedUltra(createUltraChat,async function* (req){requests.push(req);
+        yield requests.length===1 ? {type:'tools',calls:[{id:'widget',name:'show_app',args:{action:'open',title:'互动',html:'<button>试试</button>'}}]} : {type:'text',text:'好。'};}),
+      async speak(_, {onPcm}){onPcm(Buffer.alloc(4800,1));}}});
+  const f=await fixture(t,{directVoice,director:async()=>assert.fail('video must not start'),defaultModel:'ultra',candidateRelease:{label:'test'}});
+  const cookie=await f.visitor();
+  const status=await (await f.request('/voice/api/status',cookie)).json();
+  assert.equal(status.improvLive,true);
+  assert.equal(status.defaultModel,'ultra');
+  assert.equal(status.webDialVersion,2);
+  assert.deepEqual(status.models.filter(m=>['ultra','x'].includes(m.id)&&m.available).map(m=>m.label),['Ultra','X']);
+  assert.equal((await f.request('/voice/api/session',cookie,{model:'x',nativeRuntimeVersion:1})).status,403);
+  const query=new URLSearchParams({model:'x',dialVersion:status.webDialVersion,improvLive:'1'});
+  const socket=new wsModule.WebSocket('ws://127.0.0.1:'+f.bridge.server.address().port+'/voice/api/dial?'+query,
+    {origin,headers:{host:new URL(origin).host,cookie}});
+  t.after(()=>socket.terminate());
+  await new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>reject(Error('no authenticated Ultra answer')),5000);
+    t.after(()=>clearTimeout(timeout));
+    socket.on('error',reject);
+    socket.on('message',(raw,binary)=>{
+      if(binary)return;
+      const e=JSON.parse(raw);
+      if(e.type==='reservation')reservation=e.voiceSessionId;
+      if(e.type==='board.app'){
+        // The browser drops anything not addressed to this reservation.
+        if(!reservation || e.voiceSessionId!==reservation)return reject(Error('missing live call envelope'));
+        frames.push(e);
+        if(e.action==='open')socket.send(JSON.stringify({type:'board.app.receipt',id:e.id,shown:true,text:'试试'}));
+      }
+      if(e.type==='ready')socket.send(JSON.stringify({type:'text',text:'给我做一个能运行的网页。'}));
+      if(e.type==='dial.error'||e.type==='error')reject(Error(JSON.stringify(e)));
+      if(requests.length===2)resolve();
+    });
+  });
+  assert.deepEqual(frames.map(e=>e.action),['preparing','open']);
+  assert.equal(frames[1].saved,false);
+  assert.equal(JSON.parse(requests[1].messages.at(-1).content).shown,true);
+  const names=requests[0].tools.map(t=>t.function.name);
+  for(const name of ['improv_live','show_app','write_file','bash'])assert.ok(names.includes(name),name+' missing');
+  for(const name of ['exec','process','openclaw_tool'])assert.ok(!names.includes(name),name+' must be absent');
+});
+
 test('Google bases are scoped to the active call and its server-created maps on both Web and the inline iOS bridge', async t => {
   const {createBoardDirector} = await import('./board-director.mjs');
   const {placeBlocks} = await import('./board-places.mjs');
@@ -626,4 +708,58 @@ test('an authenticated call can fetch each of 24 album photos but not another ca
   for (const {query} of items) assert.equal(await (await ask(cookie,query)).text(),query);
   assert.equal((await ask(other,'花1')).status,409);
   assert.equal((await ask(cookie,'花99')).status,404);
+});
+
+test('only the active VLab call can re-use image search for a board correction',async t=>{
+  const {createBoardDirector}=await import('./board-director.mjs');
+  const board=createBoardDirector({complete:async function*(){yield '{"op":"put","block":{"id":"p","t":"photo","query":"云雀 照片","caption":"云雀"}}\n';}});
+  let capability;
+  const boardPhotos={find:async()=>({bytes:Buffer.from([255,216,255]),type:'image/jpeg'})};
+  const boardAssets={found:(_,item)=>{capability=item.search;}};
+  const f=await fixture(t,{board,boardAssets,boardPhotos,labTools:new Set(['web_search'])});
+  const cookie=await f.visitor();
+  const call=await (await f.request('/voice/api/session?entry=tianyi',cookie,{})).json();
+  await (await f.request('/voice/api/board?entry=tianyi',cookie,{voiceSessionId:call.voiceSessionId,trigger:'user',rev:0,
+    turns:[{role:'user',text:'看云雀'}]})).text();
+  const resp=await f.request('/voice/api/board-image?entry=tianyi',cookie,{voiceSessionId:call.voiceSessionId,query:'云雀 照片'});
+  assert.equal(resp.status,200);
+  await capability('云雀');
+  assert.equal((await f.request('/voice/api/close?entry=tianyi',cookie,call)).status,200);
+  assert.throws(()=>capability('云雀'),/通话已结束/);
+});
+
+test('deployed X requires the authenticated personal web binding and a live matching owner connection',async t=>{
+  const {createDirectVoiceService}=await import('../realtime-direct-tools/session.mjs');
+  const ownerWorkspace={projectSession:GPT_LIVE_PERSONAL_SESSION_KEY,ready:true,request:async()=>({groups:[]})};
+  const gateway={ownerWorkspace,request:async()=>({groups:[]})};
+  const directVoice=createDirectVoiceService({gateway,wsModule:await import('ws'),apiKeys:{},
+    ultra:{nativeWorkspace:true,asrKey:'fixture',chat:async function*(){},speak:async()=>{}}});
+  const other={id:'other-phone',agentId:'makaron',accountId:'fixture',callerId:'tianyi',permissionProfile:'personal-tianyi',
+    sessionKey:GPT_LIVE_PERSONAL_SESSION_KEY,kind:'group',accessToken:'another-private-test-token-at-least-32-characters'};
+  const f=await fixture(t,{directVoice,ownerWorkspace,defaultModel:'ultra',conversationEntries:[other]});
+  const cookie=await f.visitor();
+  const status=async(k=cookie,q='?model=x')=>(await f.request('/voice/api/status'+q,k)).json();
+  const observed=await status();
+  assert.equal(observed.defaultModel,'ultra');
+  assert.ok(observed.models.some(m=>m.id==='x'&&m.available));
+  assert.ok(!JSON.stringify(observed).includes(GPT_LIVE_PERSONAL_SESSION_KEY));
+  const dial=await f.request('/voice/api/session',cookie,{model:'x'});
+  assert.equal(dial.status,200);
+  const {voiceSessionId,provider}=await dial.json();
+  assert.equal(provider,'x');
+  await f.request('/voice/api/close',cookie,{voiceSessionId});
+  assert.equal((await f.request('/voice/api/session',cookie,{model:'x',nativeRuntimeVersion:1})).status,403);
+  const q='?phone=other-phone&entry=tianyi&model=x';
+  const login=await f.request('/voice/api/access'+q,'',{access:other.accessToken});
+  assert.equal(login.status,200);
+  const alt=login.headers.get('set-cookie').split(';')[0];
+  assert.ok(!(await status(alt,q)).models.some(m=>m.id==='x'));
+  assert.equal((await f.request('/voice/api/session'+q,alt,{model:'x',workspaceOwner:true})).status,403);
+  for(const bad of [{ready:false},{ready:true,projectSession:other.sessionKey+'-wrong'}]){
+    Object.assign(ownerWorkspace,bad);
+    const rejected=await status();
+    assert.ok(!rejected.models.some(m=>m.id==='x'));
+    assert.equal(rejected.defaultModel,'ultra');
+    assert.equal((await f.request('/voice/api/session',cookie,{model:'x'})).status,403);
+  }
 });

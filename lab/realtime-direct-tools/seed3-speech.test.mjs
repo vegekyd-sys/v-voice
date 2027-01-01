@@ -2077,6 +2077,53 @@ test('revised turn does not lose its open, unbound reserve to two pending handsh
   }
 });
 
+test('a lab HTTP rescue may advance after a validated Opus end when the outer stream stalls',async()=>{
+  const pages=opusFixture(), full=audio(...Buffer.concat(pages));
+  let count=0, cancelled=0;
+  const a=trial({opus:true,retryHttp:true,recoverOpusTail:true,fetchImpl:async()=>{
+    if (++count>1) return body(full,final('CLOSED'));
+    return new Response(new ReadableStream({
+      start(c){c.enqueue(Buffer.from(JSON.stringify(full)+'\n'));},
+      cancel(){cancelled++;}
+    }));
+  }});
+  const r=a.start();
+  const first=r.send('First.');
+  a.sockets[0].emit('error',Error('unavailable'));
+  await first;
+  await r.send('Next.');
+  r.close();a.release();
+  assert.equal(count,2);
+  assert.equal(cancelled,1);
+  assert.deepEqual(a.pcm.map(b=>b.length),[2328,2328]);
+  assert.deepEqual(a.old,[]);
+  const flow=a.reports.find(e=>e.stage==='ultra-tts-flow');
+  assert.equal(flow.completed,true);
+  assert(flow.finalWaitMs<2000);
+});
+
+test('a late error, caller cancellation, partial page or missing EOS cannot be recovered as complete',async()=>{
+  const pages=opusFixture();
+  for (const mode of ['reject','abort','missing','truncated','ordinary']) {
+    let stream;
+    const encoded=Buffer.concat(mode==='missing'?pages.slice(0,3):pages);
+    const sent=mode==='truncated'?Buffer.concat([encoded,Buffer.from('Ogg')]):encoded;
+    const a=trial({opus:true,retryHttp:true,recoverOpusTail:mode!=='ordinary',fetchImpl:async()=>new Response(
+      new ReadableStream({start(c){stream=c;c.enqueue(Buffer.from(JSON.stringify(audio(...sent))+'\n'));}}))});
+    const r=a.start();
+    const first=r.send('First.');
+    a.sockets[0].emit('error',Error('unavailable'));
+    await tick();
+    if(mode==='abort')r.abort();
+    if(mode==='reject')stream.enqueue(Buffer.from('{"event":"error"}\n'));
+    stream.close();
+    await assert.rejects(first);
+    r.close();a.release();
+    assert.equal(a.pcm.length,1);
+    assert.deepEqual(a.old,[]);
+  }
+});
+
 test('a WS setup failure must not expand the rest of a compressed reply to raw PCM',async()=>{
   for (const language of ['zh','fr','auto']) {
     const requests=[];

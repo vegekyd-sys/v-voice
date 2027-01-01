@@ -15,6 +15,8 @@ const h5='lab/gpt-live-h5/';
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const offline=`const disabled=()=>{throw Error('This release is for web and Feishu only');};
 export const createIosBindings=disabled, iosAppDownload=disabled, createConversationEntries=disabled;
+export const personalSessionKey=disabled, createOwnerWorkspace=disabled, createPhoneHarness=disabled;
+export const PROJECT_RULES='',WORKSPACE_RULES='',voiceWorkspace=disabled,workspaceActivity=disabled,workspaceDisplay=disabled;
 export class IosBindingAuthorizationError extends Error {}
 `;
 function excluded(name) {
@@ -137,6 +139,7 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
     build.onLoad({filter:/\/changelog\.mjs$/},()=>({contents:compileText(h5+'changelog.mjs',changelog,{browser:true})}));
   }};
   const session=(await source('lab/realtime-direct-tools/session.mjs'))
+    .replace('./voice-workspace.mjs','../../lib/fleet-adapters.mjs')
     .replace('./tv-control-policy.mjs','./tool-write-policy.mjs')
     .replace("import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';","const ROBOT_PRESENTATION_INSTRUCTIONS='';");
   const overrides=new Map([
@@ -165,6 +168,10 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
     [h5+'phone-codec.mjs',await source(h5+'tv-opus.mjs')],
     [h5+'server.mjs',singlePortraitServer(await source(h5+'server.mjs'),connector).replaceAll('tv-opus.mjs','phone-codec.mjs').replaceAll('assets/tv-aec/','assets/phone-aec/')],
   ]);
+  if (!connector) {
+    const provider='lab/realtime-direct-tools/ultra-voice-provider.mjs';
+    overrides.set(provider,(await source(provider)).replace('./voice-harness.mjs','../../lib/fleet-adapters.mjs'));
+  }
   if (connector) {
     // No engine or local fallback in the hosted distribution.
     const server=overrides.get(h5+'server.mjs');

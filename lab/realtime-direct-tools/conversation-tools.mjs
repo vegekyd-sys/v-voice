@@ -37,7 +37,11 @@ export class ConversationTools {
     return job;
   }
   get running() { return this.#jobs.size; }
-  clear() { this.#jobs.clear(); this.#pending.clear(); }
+  clear() {
+    for (const item of this.#pending.values()) item.resolve?.({ignored:true});
+    this.#jobs.clear();
+    this.#pending.clear();
+  }
 
   get size() { return this.#pending.size; }
   get(id) { return this.#pending.get(id); }

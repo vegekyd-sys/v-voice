@@ -1,0 +1,81 @@
+{
+  "version": "voice-x.20270101.2",
+  "date": "2027-01-01",
+  "title": "选 X，边聊边做",
+  "status": "released",
+  "previousRunningCommit": "36ec9997fa88f5c61865c01bf0f35e9e46276e82",
+  "validationGuide": "docs/acceptance/voice-x-owner.md",
+  "gatewayRestartRequired": false,
+  "gatewayPrerequisite": "vegekyd-sys/v-openclaw-platform#884",
+  "scope": [
+    "web",
+    "devices"
+  ],
+  "enablement": "Personal web owner only, VOICE_X_OWNER=1. Ultra stays the default.",
+  "nativeInstall": false,
+  "candidate": "bdff794253a26dba500778bff6fc93a2ba73ec05",
+  "sourceCommit": "6fd1c09c6ca4c07966fec4ede1f1f20c3f92993a",
+  "mergePRs": [
+    511
+  ],
+  "filesSha256": "814b7d6e5f959ed2c14e0d5b9bc7d3284b9d7537c13af1889b17b12b9c9da541",
+  "iosShellRevision": "a3b206318aa9c6c42ba52f9fef44dc11437e43a7be98e2bd467a2c0669cc57ea",
+  "verifiedAt": "2027-01-01T14:58:47+08:00",
+  "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/53102453479",
+  "gatewayIdentityPreserved": true,
+  "platformPreparation": {
+    "prerequisite": "vegekyd-sys/v-openclaw-platform#884",
+    "capture": "vegekyd-sys/v-openclaw-platform#885",
+    "jointRestartWith": "vegekyd-sys/v-openclaw-platform#882",
+    "note": "平台在电话发布前共用一次 Gateway 重启。放行至原版电话重新就绪约 628 秒。单独切换电话和设备服务时 Gateway 身份与配置保持不变。"
+  },
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2027-01-01 14:52:21 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2027-01-01 14:53:00 CST"
+    }
+  },
+  "recognition": "seed-asr-realtime-2.5-261225",
+  "streams": 1,
+  "validation": [
+    "个人网页入口手动选择 X，默认 Ultra。未登录、公共入口、失效的临时入口均不能取得 X，设备服务未启用个人开关。",
+    "共享 VLab 的双人合成语音验证了后台写入、X 直接读取和追加一次、旁人插话后继续及原结果回读。该通发生在合入 #516 前。",
+    "合入 #516 后，生产机隔离网页电话使用真实个人 OpenClaw 工具、技能和工作区。读取指南、运行 CLI、版本回读与追问通过，未出现后台委派。工具调用中有一次未成功，随后自主完成。",
+    "生产试拨在讲解中保存互动网页，重新拨号后打开同一份，文件哈希不变。远端跨框架自动点击坐标偏移，交互通过内置浏览器原文件与正式讲解组件在普通、宽屏下的回放核验。",
+    "本地 3592 项通过。正式包逐项复核 417 份文件，除标注来源提交的元数据外与试拨运行文件一致。"
+  ],
+  "delay": {
+    "measurement": "毫秒，从最后一个合成的麦克风采样到浏览器回放首个有声帧",
+    "pairedUltraMs": [
+      1680,
+      2132
+    ],
+    "pairedXMs": [
+      1963,
+      2103
+    ],
+    "xLibraryMs": [
+      1972,
+      1567
+    ],
+    "vlabMultiSpeakerMs": [
+      2862,
+      5981
+    ]
+  },
+  "postSwitch": [
+    "网页服务等待 Gateway 超过发布程序的 30 秒启动窗口，第一次检查时仍在暂停接听。补验产物、身份、空闲状态及配置后按原控制接口恢复接听。同一产物复核时两端进程均未变化。",
+    "正式入口复核本人身份可选 X，未登录无法访问。通过正式服务的 OpenClaw 绑定读回已存网页，内容哈希一致。"
+  ],
+  "notVerified": [
+    "Gateway 曾出现飞书未就绪和请求延迟，网页就绪不保证工具始终及时返回。",
+    "小样本不能证明整体延迟不变。重启后一次命令在 Gateway 端耗时约 61 秒，探针先超时，原操作通过回执和文件核对，未重发。",
+    "没有逐个执行全部工具或技能，也没有用正式用户入口发送消息或触发付费媒体创作。未重新验收原生客户端、固件和物理麦克风。"
+  ]
+}

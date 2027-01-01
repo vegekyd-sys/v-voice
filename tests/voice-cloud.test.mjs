@@ -156,6 +156,20 @@ test('Real TLS, PCM, Ultra and local tool roundtrip with synthetic providers, no
   db.close();
 });
 
+test('private hosted phones never admit X even with a permissive catalog and owner flags',async t=>{
+  const {createDirectVoiceService}=await import('../lab/realtime-direct-tools/session.mjs');
+  let checked=false;
+  const gateway={request:async()=>{throw Error('Unexpected call to the workspace');}};
+  const ultra={bridge(){throw Error('Unexpected bridge');},nativeWorkspace:true,
+    supports:()=>true,check:()=>{checked=true;}};
+  const service=createDirectVoiceService({gateway,wsModule:{WebSocketServer:class {close(){}}},ultra});
+  t.after(()=>service.dispose());
+  assert.equal(service.models().some(m=>m.id==='x'),false);
+  await assert.rejects(service.reserve({model:'x',sessionBound:true,actorScoped:true,toolIdentity:{openId:'ou_fixture'},
+    sessionKey:'agent:fixture:feishu:direct:ou_fixture',ownerMedia:true,workspaceOwner:true}),/没有这个语音模型/);
+  assert.equal(checked,false);
+});
+
 test('site catalog, native media, scoped image search, live repricing and key revocation share a single TLS boundary',{timeout:12000},async t=>{
   const {hostedVoice,siteRequest}=await import('../lab/realtime-direct-tools/cloud-connector.mjs');
   const {nexusModel}=await import('../lab/realtime-direct-tools/cloud-wire.mjs');

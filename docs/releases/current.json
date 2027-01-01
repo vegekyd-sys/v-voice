@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-turns-20270101",
-  "version": "voice-ultra-turns.20270101.1",
-  "entryCommit": "9c06622efa58257e4fdd005fbdad28fee96a955c",
-  "deviceEntryCommit": "9c06622efa58257e4fdd005fbdad28fee96a955c",
-  "filesSha256": "0e2d350b594055e9cee8eb79914319774799d4c59a6dc94412e708610fdee469",
-  "registration": "voice-ultra-turns-20270101/release.json",
-  "previousEntryCommit": "10381d5272b052633889149e2fd9d83ab15073a6",
+  "release": "voice-x-20270101",
+  "version": "voice-x.20270101.2",
+  "entryCommit": "6fd1c09c6ca4c07966fec4ede1f1f20c3f92993a",
+  "deviceEntryCommit": "6fd1c09c6ca4c07966fec4ede1f1f20c3f92993a",
+  "filesSha256": "814b7d6e5f959ed2c14e0d5b9bc7d3284b9d7537c13af1889b17b12b9c9da541",
+  "registration": "voice-x-20270101/release.json",
+  "previousEntryCommit": "36ec9997fa88f5c61865c01bf0f35e9e46276e82",
   "gatewayRestartRequired": false,
-  "validatedAt": "2027-01-01T10:11:35+08:00",
-  "runtimeDifference": "Ultra 改用单路火山 2.5 中档，携带本通最近对话并参考播放位置、间隔和说话人线索决定接话。首页移除打断回看入口。设备节点沿用原模型。"
+  "validatedAt": "2027-01-01T14:58:47+08:00",
+  "runtimeDifference": "本人网页电话可选择 X，按需使用 OpenClaw 的工具、技能和工作区，支持多步任务和可保留的互动讲解。默认 Ultra、单路识别和其他入口原模型保持不变。"
 }

@@ -73,13 +73,13 @@ export function pagePicture(html, base, query) {
 const SMALL_PICTURE = 400 * 1024;
 // A result none of whose files arrived (timed out, the network or their server failed).
 const UNREACHABLE = Symbol('unreachable');
-const firstPicture = (ways, graceMs = 1200) => new Promise(resolve => {
+const firstPicture = (ways, graceMs = 1200, preferred = null) => new Promise(resolve => {
   let left = ways.length, best = null, timer = null;
   if (!left) return resolve(null);
   const done = value => { clearTimeout(timer); resolve(value); };
   const settle = () => { if (--left === 0) done(best); };
   for (const way of ways) way.then(found => {
-    if (found && found.bytes.length <= SMALL_PICTURE) return done(found);
+    if (found && (preferred ? preferred(found) : found.bytes.length <= SMALL_PICTURE)) return done(found);
     if (found && (!best || found.bytes.length < best.bytes.length)) { best = found; timer ??= setTimeout(() => done(best), graceMs); }
     settle();
   }, settle);
@@ -416,27 +416,112 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     if (failed) throw Error('photo source unavailable');
     return null;
   }
-  async function web(query, signal, searchNow) {
+  // A board caption is independent of word order in the image query. Match
+  // only a complete, delimited name, not part of another subject's name.
+  const namedIn=(query,subject)=>subject?.length>=2 && query!==subject &&
+    (' '+query+' ').includes(' '+subject+' ');
+  // In a numbered reference catalogue the social preview can be the
+  // site's background. Only accept an unlabelled figure when the article
+  // URL, its own title and the file all agree on the item number.
+  function figure(html,address,title) {
+    const id=/\/(\d{1,12})\/?$/u.exec(address.pathname)?.[1];
+    if (!id || !title.match(/\d+/gu)?.some(n=>Number(n)===Number(id))) return '';
+    for (const tag of html.match(/<img\b[^>]*>/giu)??[]) {
+      if (attribute(tag,'alt') || attribute(tag,'title')) continue;
+      const src=attribute(tag,'data-src') || attribute(tag,'src');
+      if (!src) continue;
+      try {
+        const img=new URL(src,address);
+        const file=/\/(\d{1,12})\.(?:png|webp|jpe?g|avif)$/iu.exec(img.pathname)?.[1];
+        if (file && Number(file)===Number(id)) return img.href;
+      } catch {}
+    }
+    return '';
+  }
+  // Two editions of an article can rank together while only one is
+  // reachable. Never follow a canonical link. Use it as evidence only
+  // when search independently listed the same reference and path, and
+  // the named share image is also the first image in this edition.
+  function alternatePicture(html,address,subject,pages) {
+    const links=(html.match(/<link\b[^>]*>/giu)??[]).filter(t=>attribute(t,'rel').toLowerCase()==='canonical');
+    if (links.length!==1) return '';
+    const url=new URL(attribute(links[0],'href'),address);
+    if (url.protocol!=='https:' || url.username || url.password || url.search || url.hash ||
+        url.pathname==='/' || url.pathname!==address.pathname || !REFERENCE.test(url.hostname)) return '';
+    const [, ...parent]=url.hostname.split('.');
+    if (parent.length<2 || url.hostname===address.hostname || !address.hostname.endsWith('.'+parent.join('.'))) return '';
+    const pathOf = href => href.split(/[?#]/u,1)[0];
+    if (!pages.some(p=>pathOf(p)===url.href)) return '';
+    const titles=(html.match(/<meta\b[^>]*>/giu)??[]).filter(t=>attribute(t,'property')==='og:title');
+    if (titles.length!==1 || squeeze(attribute(titles[0],'content'))!==squeeze(subject)) return '';
+    const share=sharePicture(html,address);
+    const first=attribute(/<img\b[^>]*>/iu.exec(html)?.[0]??'','src');
+    return share && first && pathOf(new URL(first,address).href)===pathOf(share) ? share : '';
+  }
+  async function web(query, signal, searchNow, subject, begin) {
     if (!searchNow) return null;
-    const pages = urlsIn(await searchNow(query)).slice(0, 5);
+    // A web page labels the subject. Keep the full identifying context
+    // for search. Drop only stand-alone picture-type words after a verified
+    // caption, never descriptive words from the caption itself.
+    const named = namedIn(query,subject);
+    const words = named ? [subject,...(' '+query+' ').replace(' '+subject+' ',' ').trim().split(/\s+/u)
+      .filter(w=>!KIND_WORDS.has(w.toLowerCase()) && w.replace(KIND,''))].join(' ') : query;
+    const pages = urlsIn(await searchNow(words)).slice(0, 5);
+    if (signal.aborted) return null;
+    // A call-scoped search and its parallel downloads are separate sources.
+    // Never spend the downloads' entire allowance waiting for search results.
+    if (subject && pages.length) begin();
     // Every page is tried at once; the best-ranked one that has a usable picture wins.
     // Each attempt settles to a picture or null: one that fails after another
     // has already won must not become an unhandled rejection (that ended the
     // Voice process on the Candidate).
-    const tried = pages.map(page => (async () => {
+    const stop = new AbortController(), downloading = AbortSignal.any([signal,stop.signal]);
+    const load = page => (async () => {
       const address = await publicHttps(page, {lookup});
-      if (!address) return null;
-      const response = await get(address.href, signal, 'text/html');
+      if (!address || downloading.aborted) return null;
+      const response = await get(address.href, downloading, 'text/html');
       if (!/html/iu.test(response.headers.get('content-type') ?? '')) return null;
-      const found = pagePicture((await response.text()).slice(0, 600000), address.href, query);
-      const image = found && await publicHttps(found, {lookup});
-      const result = image ? await picture(image.href, signal, address.hostname, query) : null;
-      return result && !refused(query, result) && own(result, query) ? {...result, host: address.hostname} : null;
-    })().catch(() => null));
-    for (const attempt of tried) { const found = await attempt; if (found) return found; }
-    return null;
+      const html = (await response.text()).slice(0, 600000);
+      // A reference article may name its subject without repeating the
+      // category used to look it up. Require both the page's own title
+      // and the board's exact subject before trying the shorter caption.
+      const title = /<title[^>]*>([^<]*)<\/title>/iu.exec(html)?.[1]??'';
+      const matches = named && squeeze(title).includes(squeeze(subject));
+      const article = matches && REFERENCE.test(address.hostname);
+      let found = pagePicture(html,address.href,words) || (article && pagePicture(html,address.href,subject));
+      if (article && (!found || /(?:^|[\/_.-])(?:bg|background)(?:[_.-]|$)/iu.test(new URL(found).pathname)))
+        found = figure(html,address,title);
+      const alternate = !found && matches && !article && alternatePicture(html,address,subject,pages);
+      if (!found && !alternate) return null;
+      const image = await publicHttps(found || alternate, {lookup});
+      const result = image ? await picture(image.href, downloading, address.hostname, query) : null;
+      const owner = article || alternate ? subject : query;
+      return result && !downloading.aborted && !refused(query, result) && own(result,owner) ? {...result, host: address.hostname} : null;
+    })().catch(() => null);
+    const tried = pages.map(load);
+    let timer;
+    try {
+      if (!named) {
+        for (const attempt of tried) { const found = await attempt; if (found) return found; }
+        return null;
+      }
+      const preferred = p => REFERENCE.test(p.host);
+      const primary = firstPicture(tried,650,preferred);
+      if (query===words || !pages.length) return await primary;
+      // A slow site can monopolize every retry of the same search. Give
+      // the full board caption one chance at other sources, using this
+      // call's search grant and the time left on the original download.
+      const slow = new Promise(resolve => { timer=setTimeout(resolve,pictureTimeoutMs); });
+      const found = await Promise.race([primary,slow]);
+      if (found!==undefined || signal.aborted) return found ?? null;
+      const extra = async () => {
+        const addresses=urlsIn(await searchNow(query)).filter(p=>!pages.includes(p)).slice(0,5);
+        return downloading.aborted ? null : firstPicture(addresses.map(load),650,preferred);
+      };
+      return await firstPicture([primary,extra()],0);
+    } finally { clearTimeout(timer); stop.abort(); }
   }
-  async function find(key, signal, searchNow, begin) {
+  async function find(key, signal, searchNow, begin, prefetched, subject) {
     const started = now();
     await loadJudged();
     let value = await kept(key), failed = false, why = '';
@@ -447,21 +532,37 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     const encyclopedia = async () => { try { value = await wikipedia(key, signal); } catch { failed = true; } };
     const crowded = imageSearchEnabled && bravePerSecond < 5 && braveQueue.length + (bravePumping ? 1 : 0) >= 2;
     if (crowded) { begin(); await encyclopedia(); }
-    if (!value) {
+    if (!value && !prefetched) {
       try { const got = await brave(key, signal, begin); value = got.value; if (!value) { why = got.why; if (got.transient) failed = true; } }
       catch (error) { failed = true; why = String(error?.message ?? error).slice(0, 80); }
     }
     begin();
-    if (!value && !crowded) await encyclopedia();
+    if (!value && !crowded && !prefetched) await encyclopedia();
+    // The board has a display name as well as a descriptive image query.
+    // Ask for an exact article only if the on-screen name is that query's
+    // subject. Never substitute a guess or a previously rejected picture.
+    if (!value && namedIn(key,subject)) {
+      try {
+        const named = await wikipedia(subject, signal);
+        if (named && !refused(key, named)) value = named;
+      } catch { failed = true; }
+    }
     // Scraping the pages V's search finds is the last resort of a service without an image search:
     // it is slow, and it is where site logos and unrelated pictures came from.
-    if (!value && !imageSearchEnabled) { try { value = await web(key, signal, searchNow); } catch { failed = true; } }
+    if (!value && !imageSearchEnabled) { try { value = await web(key, signal, searchNow, subject, begin); } catch { failed = true; } }
     // (`why` and `settled`: why there is none, and whether that is the answer or only "not just now".)
-    if (!value && failed && !why) why = signal.aborted ? 'timeout' : 'unavailable';
+    // Page attempts settle to null even on cancellation. A timeout cannot
+    // answer whether a picture exists or populate the negative cache.
+    if (!value && signal.aborted) { failed = true; why = 'timeout'; }
+    if (!value && failed && !why) why = 'unavailable';
     observe({type: 'board.photo', query: key, found: Boolean(value), ...(!value ? {why: why || 'none', settled: !failed} : {}), source: value?.source ?? null, bytes: value?.bytes.length ?? 0, durationMs: now() - started});
     // "No such picture" is worth remembering; "could not ask" is not. On disk only what was looked at (`confirm`).
     if (value && keepUnchecked) { sweep(); keep(key, value); }
-    if (value || !failed) { cache.delete(key); cache.set(key, {at: now(), value}); while (cache.size > maxEntries) cache.delete(cache.keys().next().value); }
+    if (value || !failed) {
+      cache.delete(key);
+      cache.set(key, {at: now(), value, partial: !value && !braveKey && !searchNow});
+      while (cache.size > maxEntries) cache.delete(cache.keys().next().value);
+    }
     return value;
   }
   // The picture now held for a name, wherever it is (in memory, or kept on disk).
@@ -493,7 +594,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
      * (then "none" is the answer for this name for a while, and the page takes the picture away).
      * `why`: 'check' or 'asked', for the record. `look: false`: only dropped, nothing more is looked for.
      */
-    async again(query, {signal, search: searchNow = search, why = 'check', look = true} = {}) {
+    async again(query, {signal, search: searchNow = search, subject, why = 'check', look = true} = {}) {
       const key = clean(query);
       if (!key) return null;
       const value = await held(key);
@@ -506,9 +607,9 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       }
       cache.delete(key); unkeep(key);
       observe({type: 'board.photo-judged', query: key, fits: false, why, host: value?.host || null, held: Boolean(value)});
-      const next = look ? await api.find(key, {signal, search: searchNow}) : null;
-      // (Nothing else could be found, or not just now: either way this name has no picture for a while.)
-      if (!next) { cache.delete(key); cache.set(key, {at: now(), value: null}); }
+      const next = look ? await api.find(key, {signal, search: searchNow, subject, completePrefetch:Boolean(subject)}) : null;
+      // For an authorized replacement let find() cache only a settled miss.
+      if (!next && (!look || !subject)) { cache.delete(key); cache.set(key, {at: now(), value: null}); }
       return next;
     },
     /** Whether "no picture" for this query is an answer worth keeping, not a lookup that could
@@ -528,11 +629,22 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     /** The picture already held for a query (in memory or kept on disk), without looking for one: null when there is none. */
     async cached(query) { const key = clean(query); return key ? await held(key).catch(() => null) ?? null : null; },
     /** The picture for a query, or null when nothing suitable is found. */
-    async find(query, {signal, search: searchNow = search} = {}) {
+    async find(query, {signal, search: searchNow = search, completePrefetch = false, subject} = {}) {
       const key = clean(query);
       if (!key) return null;
+      // A speculative encyclopedia miss does not answer a later, authorized
+      // page request with web search. Never give prefetch an account callback.
+      const complete = completePrefetch && searchNow && !braveKey && !pinned.has(key);
+      if (complete && signal?.aborted) return null;
+      if (complete && flights.has(key)) {
+        const found = await flights.get(key);
+        if (found || signal?.aborted) return found;
+        if (!cache.get(key)?.partial) return flights.get(key) ?? null;
+      }
       const hit = cache.get(key);
-      if (hit && now() - hit.at < ttlMs) return hit.value;
+      const prefetched = complete && hit?.partial && now() - hit.at < ttlMs;
+      if (prefetched) cache.delete(key);
+      else if (hit && now() - hit.at < ttlMs) return hit.value;
       if (pinned.has(key)) {
         if (!flights.has(key)) flights.set(key, (async () => {
           const url = await publicHttps(pinned.get(key), {lookup});
@@ -551,7 +663,8 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
         const begin = () => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), timeoutMs); };
         begin.stop = () => clearTimeout(timer);
         signal?.addEventListener('abort', () => controller.abort(), {once: true});
-        flights.set(key, find(key, controller.signal, searchNow, begin).catch(() => null).finally(() => { clearTimeout(timer); flights.delete(key); }));
+        const title = complete && subject ? clean(subject) : null;
+        flights.set(key, find(key, controller.signal, searchNow, begin, prefetched, title).catch(() => null).finally(() => { clearTimeout(timer); flights.delete(key); }));
       }
       return flights.get(key);
     },

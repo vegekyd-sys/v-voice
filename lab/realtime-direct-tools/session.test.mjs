@@ -1,3 +1,6 @@
+import {scriptedUltra} from '../../scripts/candidate/scripted-ultra.mjs';
+import {createUltraChat} from './ultra-voice-provider.mjs';
+import {mediaArgv} from './media-cli.mjs';
 import {VOICE_OPERATION_CONSENT_POLICY,VOICE_CALENDAR_SERVICE_POLICY} from '../../lib/voice-operation-policy.mjs';
 import {conversationReplyText} from '../../lib/conversation-replies.mjs';
 import {test} from 'node:test';
@@ -27,7 +30,7 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
   send(raw){const value=JSON.parse(raw);this.sent.push(value);if(value.type==='session.update')queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.updated'})),false));if(value.type==='session.create'){const complete=()=>this.emit('message',Buffer.from(JSON.stringify({type:'session.created',session:{id:value.session.id??'fixture-dialog'}})),false);if(options.providerSetup)options.providerSetup(complete);else queueMicrotask(complete);}}
   close(){this.readyState=3;this.emit('close');}}
  class Server {handleUpgrade(req,socket,head,done){done(socket);}close(){}}
- const gateway={request:async(method,args)=>{
+ const gateway={projectReceipt:options.projectReceipt,request:async(method,args)=>{
   if(method==='tools.catalog')return {groups:[{tools:(options.catalog??['memory_search','web_search','web_fetch','exec','process']).map(id=>({id}))}]};
   invocations.push(args);
   if(method==='voice.product.task.start'){sdkTask={taskId:'sdk-fixture-task',runId:'sdk-fixture-run',runs:['sdk-fixture-run'],status:'running',progress:[]};return {taskId:sdkTask.taskId,runId:sdkTask.runId};}
@@ -36,7 +39,7 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
   return invoke(args,method);
  }};
  const service=createDirectVoiceService({gateway,iphone:options.iphone,...(options.relayPingMs?{relayPingMs:options.relayPingMs}:{}),...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:options.contentAckTimeoutMs??20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
- const reservation=await service.reserve({model,resumeScope:options.resumeScope,openClass:options.openClass,transferClass:options.transferClass,improv:options.improv,ownerMedia:options.ownerMedia,registeredPhone:options.registeredPhone,groupPhone:options.groupPhone,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter,terminalKind:options.terminalKind});
+ const reservation=await service.reserve({model,resumeScope:options.resumeScope,openClass:options.openClass,transferClass:options.transferClass,improv:options.improv,ownerMedia:options.ownerMedia,workspaceOwner:options.workspaceOwner,registeredPhone:options.registeredPhone,groupPhone:options.groupPhone,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter,terminalKind:options.terminalKind});
  const client=new EventEmitter();client.readyState=1;client.sent=[];if(options.pings)client.ping=()=>{client.pings=(client.pings??0)+1;};client.send=raw=>{const value=JSON.parse(raw);client.sent.push(value);if(value.type==='backend.result'&&options.autoContentAck!==false)queueMicrotask(()=>service.contentShown(value.voiceSessionId,value.callId));};client.close=()=>{client.readyState=3;client.emit('close');};
  if(options.beforeAttach)await options.beforeAttach({service,reservation,client,peers});
  service.upgrade({},client,Buffer.alloc(0),reservation.voiceSessionId,reservation.relayTicket);
@@ -4732,6 +4735,35 @@ test('live delivery replaces pacing cues while leaving identity and account boun
  for(const model of ['seeduplex','grok'])assert(directInstructions([], '', model).startsWith(V_FRONTEND_PERSONA));
 });
 
+for (const shown of [true,false]) test('D reports the interactive display receipt without a second card, shown='+shown,async t=>{
+ const messages=[], receipts=[];
+ const f=await fixture(undefined,'x',{
+  workspaceOwner:true,ownerMedia:true,
+  projectReceipt:ids=>{receipts.push(ids);return {shown};},
+  ultra:{workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,
+   createAsr(){return {connect:async()=>{},append(){},close(){}};},
+   chat:scriptedUltra(createUltraChat,async function*(r){
+    messages.push(r.messages);
+    if(messages.length===1){
+     yield {type:'tools',calls:[{id:'app-1',name:'delegate_to_v',args:{voice:'我去改。',question:'改节拍练习。'}}]};
+     return;
+    }
+    yield {type:'text',text:'改好了。'};
+   }),
+   async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}},
+ });
+ t.after(()=>f.service.dispose());
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'请后台改节拍练习。'})),false);
+ await until(()=>f.audit.some(e=>e.type==='backend.started'));
+ const text=shown?'已改好。':'已保存。'+'练习说明。'.repeat(40);
+ f.completeBackend(text);
+ const terminal=()=>messages.flat().find(m=>m.tool_call_id==='app-1'&&JSON.parse(m.content).status==='completed');
+ await until(()=>terminal());
+ assert.deepEqual(receipts,[{voiceSessionId:f.reservation.voiceSessionId,callId:'app-1',runId:'sdk-fixture-run'}]);
+ assert.equal(JSON.parse(terminal().content).shown,shown);
+ assert.equal(f.client.sent.filter(e=>e.type==='backend.result').length,0);
+});
+
 test('Ultra speaks the completed task after showing the full report, with one backend run',async t=>{
  const report='## 评审记录\n周四下午三点，松林厅，十七人。\n'+'- 测试议题，待确认。\n'.repeat(14);
  const conclusion='周四下午三点在松林厅开会，共十七人。',speech=[],requests=[];
@@ -4923,6 +4955,56 @@ for (const model of ['grok','seeduplex']) test(model + ' passes a named lesson t
  } else f.call('play_lesson',{name:'太阳'});
  await until(()=>f.client.sent.some(e=>e.type==='lesson.transfer'));
  assert.equal(f.client.sent.filter(e=>e.type==='lesson.transfer'&&e.from===f.reservation.voiceSessionId).length,1);
+});
+
+for (const [profile,options,allowed,ultraOnly] of [
+ ['fixed',{ownerMedia:true, workspaceOwner:true}, true],
+ ['Ultra on the same owner entry',{ownerMedia:true,workspaceOwner:true}, false,true],
+ ['media only',{ownerMedia:true}, false],
+ ['other entry',{ownerMedia:true, workspaceOwner:true,sessionBound:true}, false],
+ ['actor',{ownerMedia:true,workspaceOwner:true,sessionBound:true,actorScoped:true}, false],
+ ['unidentified',{ownerMedia:true,workspaceOwner:true,unidentified:true}, false],
+]) test('only an authenticated owner gets a workspace: '+profile, async t=>{
+ const requests=[];
+ const f=await fixture(undefined,allowed?'x':'ultra',{...options,ultra:{
+   workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,
+   createAsr(){return {connect:async()=>{},append(){},close(){}};},
+   chat:scriptedUltra(createUltraChat, async function* (r){requests.push(r);yield {type:'text',text:'你好。'};}),
+   async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));},
+ }});
+ t.after(()=>f.service.dispose());
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'你好。'})),false);
+ await until(()=>requests.length>0);
+ if (!allowed && !ultraOnly) {
+   await assert.rejects(f.service.reserve({model:'x',sessionKey:'test',...options}),/未开放 X/);
+ }
+ const names=requests[0].tools.map(tool=>tool.function.name);
+ assert.equal(names.includes('bash'),allowed);
+ assert.equal(names.includes('write_file'),allowed);
+ assert.equal(names.includes('show_app'),allowed);
+ assert.equal(requests[0].messages[0].content.includes('/workspace'),allowed);
+ if(allowed) {
+   for (const t of ['read','exec','process','openclaw_tool']) assert(!names.includes(t));
+   for (const t of ['web_search','memory_search','delegate_to_v','end_call']) assert(names.includes(t));
+ }
+});
+
+test('the shared OpenClaw project describes its own authority and leaves normal account policy alone',()=>{
+  const normal=directInstructions([], '', 'ultra');
+  const test=directInstructions([], '', 'x',{workspace:true,sharedProject:true});
+  assert.match(normal,/feishu_calendar/);
+  assert.doesNotMatch(normal,/VLab|show_app|\/workspace/);
+  assert.doesNotMatch(test,/feishu_calendar|lark_read|openclaw_agent_control|send_task_updates|飞书日程/);
+  assert.ok(normal.includes(VOICE_OPERATION_CONSENT_POLICY));
+  assert.match(test,/询问、假设.*不授权/);
+  assert.match(test,/OpenClaw 会话权限/);
+  assert.doesNotMatch(test,/VLab/);
+  for(const key of ['OpenClaw','旁人','openclaw','Skill','3D','show_app','shown=true','cancel_task','end_call']) assert.ok(test.includes(key),key);
+  assert.ok(test.length < normal.length);
+  const read=directInstructions([], '最近项目回执', 'x',{workspace:true,sharedProject:true});
+  assert.match(read,/最近项目回执/);
+  for(const opt of [{sessionBound:true,workspace:true},{unidentified:true,workspace:true},{}])
+    assert.doesNotMatch(directInstructions([], '', 'ultra',{...opt,sharedProject:true}),/VLab/);
 });
 
 test('a video call using a direct edit with only V still supplies the real camera frame just like create_visual',async t=>{
@@ -5492,4 +5574,165 @@ test('camera shutter is a one-shot live edit cue, never a frame tick, still uplo
  frame(true);phoneTurn(f,'改上传的照片','still');await edit('still');
  assert.equal(cues().length,2);
  assert.equal(commands.length,4);
+});
+
+test('the D project sends a single static sheet, retaining history and waiting for the live display',async t=>{
+ const requests=[], focused=[];
+ const gateway={
+  openProject:()=>({attach(){},list:async()=>[],close(){},focus:v=>focused.push(v)}),
+  async request(method){
+   if(method==='tools.catalog')return {groups:[]};
+   if(method==='chat.history')return {messages:[]};
+   throw Error('unexpected RPC '+method);
+  }
+ };
+ const markdown='# 产量报告\n\n|日期|产量|\n|---|---|\n|周二|8|';
+ const f=await fixture(undefined,'x',{gateway,workspaceOwner:true,ownerMedia:true,autoContentAck:false,
+  ultra:{workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,
+   createAsr(){return {connect:async()=>{},append(){},close(){}};},
+   chat:scriptedUltra(createUltraChat,async function*(r){
+    requests.push(r);
+    if(requests.length===1)yield {type:'tools',calls:[{id:'doc',name:'show_content',args:{voice:'',markdown}}]};
+    else yield {type:'text',text:'已显示。'};
+   }),async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}}
+ });
+ t.after(()=>f.service.dispose());
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'请展示产量。'})),false);
+ const documents=()=>f.client.sent.filter(e=>e.type==='backend.result');
+ await until(()=>documents().length);
+ const [doc]=documents();
+ assert.equal(doc.boardDocument,true);
+ assert.equal(doc.text,markdown);
+ assert.deepEqual(focused,[null]);
+ assert.equal(f.service.contentShown('foreign',doc.callId),false);
+ assert.equal(requests.length,1);
+ assert.equal(f.service.contentShown(doc.voiceSessionId,doc.callId),true);
+ await until(()=>requests.length===2);
+ assert.equal(documents().length,1);
+ assert.match(requests[1].messages.find(m=>m.tool_call_id==='doc').content,/"shown":true/u);
+});
+
+test('D reports ongoing call work ahead of a stale backend snapshot and only resumes the submitting run',async t=>{
+ const requests=[],spoken=[],job=Promise.withResolvers();
+ const sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
+ let asr,started=0;
+ const gateway={
+  labSession:sessionKey,projectStatus:()=>({ok:true,active:false,status:'completed',summary:'old job'}),
+  openProject:()=>({project:'projects/voice-d-test',attach(){},list:async()=>[],close(){}}),
+  openLibrary:()=>Object.assign(({args})=>{
+   if(args.command.endsWith('--help'))return {ok:true,result:'long manual '.repeat(150)};
+   started++;return job.promise;
+  },{native:true}),
+  async request(method){
+   if(method==='tools.catalog')return {groups:[]};
+   if(method==='chat.history')return {messages:[]};
+   throw Error('unexpected RPC '+method);
+  }
+ };
+ const f=await fixture(undefined,'x',{gateway,sessionKey,workspaceOwner:true,ownerMedia:true,ultra:{
+  nativeWorkspace:true,asrKey:'fixture',speculateMs:0,toolWaitMs:5,
+  createAsr(o){asr=o;return {connect:async()=>{},append(){},close(){}};},
+  chat:scriptedUltra(createUltraChat,async function*(r){
+   requests.push(r);
+   if(requests.length===1)yield {type:'tools',calls:[{id:'help',name:'openclaw',args:{voice:'',tool:'exec',args:{command:'printer --help'}}}]};
+   else if(requests.length===2)yield {type:'tools',calls:[{id:'write',name:'openclaw',args:{voice:'',tool:'exec',args:{command:'printer make'}}}]};
+   else if(requests.length===3)yield {type:'tools',calls:[{id:'where',name:'openclaw_agent_control',args:{voice:'',mode:'status',text:'做完了吗'}}]};
+   else yield {type:'text',text:requests.length===4?'还在做。':'做好了。'};
+  }),async speak(text,{onPcm}){spoken.push(text);onPcm(Buffer.alloc(4800,1));}
+ }});
+ t.after(()=>{job.resolve({ignored:true});return f.service.dispose();});
+ const tone=Buffer.alloc(960);
+ for(let i=0;i<480;i++)tone.writeInt16LE(Math.round(6000*Math.sin(2*Math.PI*i/120)),i*2);
+ const say=(text,start_time)=>{
+  for(let i=0;i<60;i++)f.client.emit('message',tone,true);
+  asr.onResult({body:{result:{utterances:[{text,start_time,end_time:start_time+1200,definite:true}]}}});
+ };
+ say('请做好表格。',0);
+ assert(await until(()=>started===1));
+ assert.match(JSON.stringify(requests[1].messages),/long manual/);
+ const prompt=requests[0].messages.filter(m=>m.role==='system').map(m=>m.content).join('\n');
+ assert.match(prompt,/长任务也自己用 openclaw/);
+ assert.doesNotMatch(prompt,/多步调研）才交给|生成图片的工具或交给/);
+ assert.match(requests[0].tools.find(t=>t.function.name==='delegate_to_v').function.description,/明确指定后台/);
+ assert(!requests[0].tools.some(t=>['bash','stop_command','read_file','write_file'].includes(t.function.name)));
+ say('做完了吗？',1200);
+ assert(await until(()=>spoken.length));
+ const status=requests[3];
+ assert(status.tools.some(t=>t.function.name==='openclaw'));
+ assert(status.tools.some(t=>t.function.name==='openclaw_agent_control'));
+ assert.doesNotMatch(JSON.stringify(status.messages),/long manual/);
+ const receipt=JSON.parse(status.messages.find(m=>m.tool_call_id==='where').content);
+ assert.equal(receipt.source,'call');
+ assert.equal(receipt.active,true);
+ assert.deepEqual(receipt.steps,['run']);
+ assert.doesNotMatch(JSON.stringify(receipt),/old job/);
+ job.resolve({ok:true,proof:{text:true}});
+ assert(await until(()=>spoken.length===2));
+ assert.deepEqual(spoken,['还在做。','做好了。']);
+ assert.equal(started,1);
+ assert.equal(requests.length,5);
+ assert(requests.at(-1).tools.some(t=>t.function.name==='openclaw'));
+});
+
+for (const state of ['image','video','revoked','foreign']) test('X canvas keeps references on the bound call and respects Gateway refusal: '+state, async t=>{
+ const requests=[],commands=[],checks=[];
+ const assets=state==='image'?(await import('../gpt-live-h5/board-assets.mjs')).createAssetShelf():undefined;
+ if(assets)assets.share=async()=>({url:'https://example.test/fox.jpg'});
+ const sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
+ const gateway={
+  projectSession:state==='foreign'?'other':sessionKey,
+  openLibrary(){},
+  async request(method){
+   if(method==='tools.catalog')return {groups:[]};
+   if(method==='chat.history')return {messages:[]};
+   throw Error('unexpected RPC '+method);
+  }
+ };
+ gateway.projectMedia={sessionAccounts:true,forCall:async({scope})=>{
+   assert.equal(scope.owner,true);
+   return {execute:async (command,signal,options)=>{
+     checks.push(sessionKey);
+     if(state==='revoked')throw Error('OpenClaw 已撤回');
+     commands.push(command);return {isError:false,media:{kind:state,url:'https://example.test/art'}};
+   }};
+  }};
+ const f=await fixture(undefined,'x',{gateway,sessionKey,workspaceOwner:true,ownerMedia:true,assets,
+  mediaCli:{sessionAccounts:true,forCall:()=>assert.fail('X must not use the local account executor')},
+  ultra:{workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,
+   createAsr(){return {connect:async()=>{},append(){},close(){}};},
+   chat:scriptedUltra(createUltraChat,async function*(r){
+    requests.push(r);
+    if(requests.length===1 && state!=='foreign'){
+     yield {type:'tools',calls:[{id:'art',name:'create_visual',args:{voice:'',kind:state==='video'?'video':'image',prompt:'纸雕红狐狸',...(assets&&{images:['p1']})}}]};
+    }else yield {type:'text',text:'收到。'};
+   }),async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}}
+ });
+ t.after(()=>f.service.dispose());
+ if(assets){
+  assets.found(f.reservation.voiceSessionId,{query:'狐狸'});
+  assets.visible(f.reservation.voiceSessionId,['p1']);
+ }
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:assets?'请把这张图改成纸雕狐狸。':'请给我做一个纸雕狐狸。'})),false);
+ await until(()=>requests.length>(state==='foreign'?0:1));
+ const names=requests[0].tools.map(tool=>tool.function.name);
+ assert.equal(names.includes('create_visual'),state!=='foreign');
+ assert(!names.includes('exec') && !names.includes('process'));
+ if(state==='foreign')return assert.deepEqual(checks,[]);
+ const visual=requests[0].tools.find(tool=>tool.function.name==='create_visual').function;
+ assert.match(visual.description,/积分/u);
+ assert.ok(visual.description.length<120);
+ assert.deepEqual(checks,[sessionKey]);
+ const answer=requests[1].messages.find(m=>m.tool_call_id==='art').content;
+ if(state==='revoked'){
+  assert.match(answer,/已撤回/);
+  assert.deepEqual(commands,[]);
+ }else{
+  assert.equal(commands.length,1);
+  assert.match(commands[0],state==='video'?/fal-h3-max/:/gpt-image-2\.6-flare/);
+  if(assets){
+   assert.match(requests[0].messages[0].content,/讲解页已显示的原图.*p1「狐狸」/u);
+   assert.match(commands[0],/example\.test\/fox\.jpg/);
+  }
+  assert.match(answer,/example\.test/);
+ }
 });
