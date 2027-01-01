@@ -210,6 +210,14 @@ export function createNativeRuntime({voiceSessionId,duplex=false,replaceResponse
         }
         break;
       }
+      // Existing App versions carry live task deltas. Keep program source
+      // out of the audio stream, transcripts, diagnostics and the task list.
+      case 'work.activity':case 'board.signal':{
+        const id=text(value.callId,160);
+        if(value.stage==='end')push('task.remove',{id});
+        else push('task.upsert',{id,activity:value.type==='work.activity'?'workspace':'boardApp',stage:text(value.stage,28)});
+        break;
+      }
       case 'tool.call':case 'tool.progress':
         push('task.upsert',{id:text(value.callId,160),activity:text(value.activity??'background',80),stage:value.stage?plain(value.stage,28):value.type==='tool.call'?(descriptor.taskLabels?.[value.activity]??descriptor.taskLabels?.background??TASK_LABELS.background):null,step:value.step});
         push('surface.phase',{phase:'thinking'});break;

@@ -73,24 +73,31 @@ function frameDocument(html) {
 
 function Program({app,visible,onState,interactive,media}) {
   const frame=useRef(null), ready=useRef(false), handled=useRef(null), sent=useRef(null);
-  const measured=useRef(0);
-  const src=React.useMemo(()=>frameDocument(app.html),[app.html]);
+  const measured=useRef(0), mounted=useRef(false);
+  const native=globalThis.location?.protocol==='vvoice-h5:';
+  const src=React.useMemo(()=>native?null:frameDocument(app.html),[app.html,native]);
   useLayoutEffect(()=>{
     const paper=frame.current.parentElement;
     return ()=>{paper.style.minHeight='';};
   },[]);
   useLayoutEffect(()=>{
+    const program=()=>native?frame.current.contentWindow:frame.current.contentWindow?.[0];
     const ask=()=>{
       if(!ready.current || !visible || sent.current===app.id)return;
       if (app.button && performance.now() > app.until) return;
-      const child=frame.current.contentWindow?.[0];
+      const child=program();
       if (!child) return;
       sent.current=app.id;
       child.postMessage({type:'voice-control',id:app.id,button:app.button},'*');
     };
     const receive=e=>{
       const el=frame.current;
-      if(!e.source || e.source!==el.contentWindow?.[0] || e.origin!=='null')return;
+      if(!el || !e.source || e.source!==program() || e.origin!=='null')return;
+      if(native && e.data?.type==='program-ready' && !mounted.current) {
+        mounted.current=true;
+        e.source.postMessage({type:'program',source:bootstrap+app.html},'*');
+        return;
+      }
       const data=e.data;
       if(data?.type==='app-size' && visible && Number.isFinite(data.need) && Number.isFinite(data.width)) {
         if(data.need>0 || measured.current!==data.width) {
@@ -119,7 +126,7 @@ function Program({app,visible,onState,interactive,media}) {
   },[app,visible,onState]);
   return <iframe ref={frame} inert={interactive ? undefined : ''} title={app.title} sandbox="allow-scripts" referrerPolicy="no-referrer"
     allow="camera 'none'; microphone 'none'; geolocation 'none'; fullscreen 'none'; autoplay 'none'; clipboard-write 'none'; clipboard-read 'none'"
-    srcDoc={src}/>;
+    {...(native?{src:'vvoice-h5://app/index.html?program'}:{srcDoc:src})}/>;
 }
 
 // Keep playback outside the untrusted iframe. Attaching a track to a live
@@ -146,6 +153,7 @@ function ProjectMedia({app,visible,media}) {
     },()=>{if(!stop.signal.aborted)update('failed');});
     return ()=>{
       stop.abort();
+      app.film?.off(el);
       el.pause?.();
       el.removeAttribute('src');
       if (url) URL.revokeObjectURL(url);
@@ -160,12 +168,20 @@ function ProjectMedia({app,visible,media}) {
     document.addEventListener('visibilitychange',sync);
     return ()=>document.removeEventListener('visibilitychange',sync);
   },[visible]);
-  const events={ref:player,onPlaying:()=>update('playing'),onError:()=>update('failed'),
+  const events={ref:player,'data-program-track':app.film?app.asset.id:undefined,onPlaying:async()=>{
+      const el=player.current;
+      if(kind==='audio' && app.film) {
+        const heard=await app.film.on(el,{lost:()=>el.pause()});
+        if(el!==player.current || el.paused)return;
+        if(!heard){update('failed');return;}
+      }
+      update('playing');
+    },onError:()=>update('failed'),
     onPause:()=>{if(player.current?.paused)update('paused');}};
   if (kind==='image') return <img ref={player} className="program-visual" alt="" onLoad={()=>update('ready')} onError={events.onError}/>;
   if (kind==='video') return <video {...events} controls playsInline className="program-visual" onLoadedData={()=>update('ready')}/>;
   const playing=status==='playing';
-  return <><audio {...events} loop preload="auto" onCanPlay={()=>{if(player.current?.paused)play();}}/>
+  return <><audio {...events} muted={!!app.film} loop preload="auto" onCanPlay={()=>{if(player.current?.paused)play();}}/>
     <button type="button" className="program-audio" disabled={status==='failed'}
       aria-label={playing?'暂停配乐':'播放配乐'} onClick={()=>{
         paused.current=playing;

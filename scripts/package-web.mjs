@@ -18,6 +18,7 @@ const offline=`const disabled=()=>{throw Error('This release is for web and Feis
 export const createIosBindings=disabled, iosAppDownload=disabled, createConversationEntries=disabled;
 export const personalSessionKey=disabled, createOwnerWorkspace=disabled, createPhoneHarness=disabled;
 export const PROJECT_RULES='',WORKSPACE_RULES='',voiceWorkspace=disabled,workspaceActivity=disabled,workspaceDisplay=disabled;
+export const nativeWorkspaceDisplay=disabled,programSound=disabled;
 export class IosBindingAuthorizationError extends Error {}
 `;
 function excluded(name) {

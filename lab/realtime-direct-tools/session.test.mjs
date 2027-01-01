@@ -4959,6 +4959,8 @@ for (const model of ['grok','seeduplex']) test(model + ' passes a named lesson t
 
 for (const [profile,options,allowed,ultraOnly] of [
  ['fixed',{ownerMedia:true, workspaceOwner:true}, true],
+ ['native owner',{ownerMedia:true,workspaceOwner:true,nativeRuntimeVersion:1}, true],
+ ['native without owner',{nativeRuntimeVersion:1,ownerMedia:true}, false],
  ['Ultra on the same owner entry',{ownerMedia:true,workspaceOwner:true}, false,true],
  ['media only',{ownerMedia:true}, false],
  ['other entry',{ownerMedia:true, workspaceOwner:true,sessionBound:true}, false],

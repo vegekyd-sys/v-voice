@@ -113,7 +113,7 @@ import {SeedRealtimeBridge, SEED_REALTIME_MODEL, SEED_REALTIME_VOICE, SEED_REALT
 import {handoffFacts} from './call-handoff.mjs';
 import {createCallContext,keepsLookup,lookupQuery} from './call-context.mjs';
 import {GeminiLiveBridge, GEMINI_LIVE_MODEL, GEMINI_LIVE_VOICE, GEMINI_LIVE_VOICES, geminiLiveVoice} from './gemini-live-provider.mjs';
-import {PROJECT_RULES,WORKSPACE_RULES,voiceWorkspace,workspaceActivity,workspaceDisplay} from './voice-workspace.mjs';
+import {PROJECT_RULES,WORKSPACE_RULES,voiceWorkspace,workspaceActivity,workspaceDisplay,nativeWorkspaceDisplay} from './voice-workspace.mjs';
 import {UltraVoiceBridge, ULTRA_MODEL} from './ultra-voice-provider.mjs';
 
 const isUltra=id=>modelTraits(id).transport==='ultra';
@@ -825,7 +825,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       sessionBound=true;actorScoped=true;replyTarget=null;callReportFactory=null;inputPolicy='native';
       if(!publicVoice)callGateway={async request(){throw Error('当前通话没有账号工具权限');}};
     }
-    const workspace=workspaceOwner&&ownerMedia&&surface==='phone'&&modelTraits(model).workspace&&!registeredPhone&&!groupPhone&&!speaker&&!unidentified&&!actorScoped&&!publicVoice&&!nativeRuntimeVersion&&!sessionBound&&!teachLesson&&!lessonGuest?workspaceSource:undefined;
+    const workspace=workspaceOwner&&ownerMedia&&surface==='phone'&&modelTraits(model).workspace&&!registeredPhone&&!groupPhone&&!speaker&&!unidentified&&!actorScoped&&!publicVoice&&!sessionBound&&!teachLesson&&!lessonGuest?workspaceSource:undefined;
     // An unavailable or ineligible X dial never degrades to a different model.
     if (modelTraits(model).workspace && !workspace) throw Error('这个入口未开放 X');
     if (workspace && gateway?.ownerWorkspace) {
@@ -2296,7 +2296,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe};
       if(ultra.bridge)return ultra.bridge(owned,voiceOptions);
       if (s.workspace) {
-        s.appDisplay=workspaceDisplay(event=>{
+        s.appDisplay=s.nativeRuntime ? nativeWorkspaceDisplay((callId,stage)=>emit(s,{type:'board.signal',callId,stage})) : workspaceDisplay(event=>{
           if (!current(s) || s.client?.readyState!==1) throw Error('No live screen');
           // Same call envelope as relay-audio requires, but keep source
           // out of emit()'s transcript/session event observers.
@@ -2484,7 +2484,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         return;
       }
       try{const e=JSON.parse(data.toString());
-      if(e.type==='board.app.receipt'){s.appDisplay?.receive(e);return;}
+      if(e.type==='board.app.receipt'){if(!s.nativeRuntime)s.appDisplay?.receive(e);return;}
       if(e.type==='device.capabilities' ||e.type==='device.result'){receiveDeviceFrame(s,e);return;}if(e.type==='greeting'){if(s.teachLesson)return;if(s.readyAnnounced)greet();else s.greetingWanted=true;}
       else if(e.type==='output.codec' && e.codec==='opus24-v1' && s.surface==='phone' && !s.nativeRuntime){s.outputEncoder ??= createOpusDownlink();}
       else if(e.type==='input.codec' && e.codec==='opus24-v1' && s.surface==='phone' && !s.nativeRuntime){
@@ -2681,6 +2681,10 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       const next=(await s.bridge.setProactive(on===true))===true;
       if(current(s)){s.proactiveOn=next;audit({type:'call.proactive',voiceSessionId:s.id,on:next});}
       return next;
+    },
+    workspacePage(id,params){
+      const s=sessions.get(id);
+      return current(s) && s.nativeRuntime && s.workspace ? s.appDisplay?.page?.(params) : null;
     },
     presentation(id,after=0){const s=sessions.get(id);if(!current(s))return null;return {voiceSessionId:s.id,revision:s.presentation.revision,pending:[...s.presentation.pending.values()],documents:[...s.presentation.documents.values()].filter(x=>x.revision>after),controls:[]};},
     contentShown(id,callId){const s=sessions.get(id);if(!current(s)||!s.presentation.documents.has(callId))return false;s.contentWaiters.get(callId)?.(true);return true;},

@@ -272,7 +272,8 @@ test('local browser uses an isolated conversation, exposes no private tools or n
   assert.equal(s.ultraRecording,undefined);assert.ok(!s.models.some(m=>m.id==='seedrealtime'));
   assert.equal(s.unidentified,true);assert.equal(s.iosBindingAvailable,false);
   assert.deepEqual(s.accessContext.capabilities,['conversation','show_content']);
-  for(const path of ['/?tv=1','/tv-entry.bundle.mjs','/assets/tv-aec/license.js','/ios-shell-release.json','/api/ios-binding','/api/ios-public','/api/page-version'])
+  for(const path of ['/?tv=1','/tv-entry.bundle.mjs','/assets/tv-aec/license.js','/ios-shell-release.json','/api/ios-binding','/api/ios-public','/api/page-version',
+    '/api/native-board-app','/api/native-board-media','/board-shared/'+'a'.repeat(48)+'.mp4'])
     assert.equal((await f.send(path)).status,404,path);
   assert.equal((await f.send('/',null,'other.example')).status,403);
   assert.equal((await f.send('/api/session?phone=public',{model:'seeduplex'})).status,200);
