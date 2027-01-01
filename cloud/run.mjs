@@ -41,6 +41,7 @@ if (guard || env.VOICE_RUN_NEXUS_KEY || env.VOICE_RUN_NEXUS_ACCOUNT_SHA256) {
   Object.assign(providers, {
     turnContext: true,
     ultraModel: route.model,
+    ultraReady: route.ready,
     chat: route.chat,
     speak,
     createAsr: asr.createAsr,

@@ -231,6 +231,8 @@ test('a customer cannot inject internal renewal messages or a checkpoint', async
 
 test('Nexus preflight rejects mismatched accounts and exhausted plans without an inference call', async () => {
   let calls = 0,
+    checks = 0,
+    responseModel = nexusModel.split('/').at(-1),
     usedPercent = 100;
   const account = 'account-1',
     endTime = new Date(Date.now() + 3600000).toISOString();
@@ -246,12 +248,17 @@ test('Nexus preflight rejects mismatched accounts and exhausted plans without an
       });
     if (url.includes('/users?'))
       return Response.json({users: [{name: 'accounts/' + account + '/users/example'}]});
-    if (url.endsWith('/nexusPlanUsage'))
+    if (url.endsWith('/nexusPlanUsage')) {
+      checks++;
       return Response.json({monthly: {usedPercent, endTime}, rollingWindow: {usedPercent, endTime}});
+    }
     calls++;
     assert.equal(JSON.parse(init.body).model, nexusModel);
     assert.equal(JSON.parse(init.body).reasoning_effort, 'low');
-    return new Response('data: [DONE]\n\n');
+    const chunk = {model: responseModel, choices: [{delta: {content: 'ok'}}]};
+    return new Response(
+      (responseModel === null ? '' : 'data: ' + JSON.stringify(chunk) + '\n\n') + 'data: [DONE]\n\n'
+    );
   };
   const route = (accountHash) => runNexus({apiKey: 'example', accountHash, fetchImpl});
   await assert.rejects(route(sha('other')).check(), /account/);
@@ -259,8 +266,19 @@ test('Nexus preflight rejects mismatched accounts and exhausted plans without an
   await assert.rejects(run.chat({messages: []}).next(), /allowance/);
   assert.equal(calls, 0);
   usedPercent = 8;
-  await run.chat({messages: []}).next();
+  await Promise.all([run.ready(), run.ready()]);
+  assert.equal(checks, 2);
+  assert.equal((await Array.fromAsync(run.chat({messages: []})))[0].text, 'ok');
   assert.equal(calls, 1);
+  assert.equal(checks, 2);
+  for (const id of ['unrelated', undefined, null]) {
+    responseModel = id;
+    await assert.rejects(run.chat({messages: []}).next(), /response/);
+  }
+  usedPercent = 100;
+  await assert.rejects(run.check(), /allowance/);
+  await assert.rejects(run.ready(), /allowance/);
+  assert.equal(calls, 4);
 });
 
 test('the TLS phone can hang up after a renewal without the synchronous worker close creating a review', async (t) => {

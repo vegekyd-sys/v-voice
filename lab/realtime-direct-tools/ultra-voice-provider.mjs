@@ -338,7 +338,7 @@ export async function ultraChatFromNexus({standard = false, load = () => import(
  * One streamed answer from Ultra: yields {type:'text', text}, {type:'reasoning'} (never said), {type:'tools', calls}
  * at the end when it called any, and {type:'usage', usage}.
  */
-export function createUltraChat({model = ULTRA_MODEL, effort = 'low', fetchImpl, timeoutMs = 30000, maxTokens} = {}) {
+export function createUltraChat({model = ULTRA_MODEL, effort = 'low', fetchImpl, timeoutMs = 30000, maxTokens, confirmModel} = {}) {
   if (typeof fetchImpl !== 'function') return null;
   return async function* chat({messages, tools = [], signal, maxTokens: budget = maxTokens, temperature = 0.6, dispatcher, disposition=false}) {
     const controller = new AbortController(), abort = () => controller.abort();
@@ -355,7 +355,7 @@ export function createUltraChat({model = ULTRA_MODEL, effort = 'low', fetchImpl,
         throw error;
       }
       const decoder = new TextDecoder(), calls = new Map();
-      let buffer = '';
+      let buffer = '', confirmed = false;
       for await (const bytes of response.body) {
         buffer += decoder.decode(bytes, {stream: true});
         let at;
@@ -364,7 +364,14 @@ export function createUltraChat({model = ULTRA_MODEL, effort = 'low', fetchImpl,
           if (!line.startsWith('data:')) continue;
           const data = line.slice(5).trim();
           if (data === '[DONE]') continue;
-          let event; try { event = JSON.parse(data); } catch { continue; }
+          let event; try { event = JSON.parse(data); } catch {
+            if (confirmModel) throw Error('Malformed Ultra response');
+            continue;
+          }
+          if (confirmModel) {
+            if (!confirmModel(event?.model)) throw Error('Unexpected Ultra response model');
+            confirmed = true;
+          }
           if (event.usage) yield {type: 'usage', usage: event.usage};
           const delta = event.choices?.[0]?.delta ?? {};
           if (delta.reasoning || delta.reasoning_content) yield {type: 'reasoning'};
@@ -378,6 +385,7 @@ export function createUltraChat({model = ULTRA_MODEL, effort = 'low', fetchImpl,
           if (typeof delta.content === 'string' && delta.content) yield {type: 'text', text: delta.content};
         }
       }
+      if (confirmModel && !confirmed) throw Error('Unverified Ultra response');
       if (calls.size) yield {type: 'tools', calls: [...calls.values()].filter(call => call.name).map(call => ({...call, id: call.id || `call_${randomUUID()}`}))};
     } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
   };

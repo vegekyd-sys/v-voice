@@ -36,6 +36,8 @@ export function runNexus({apiKey, accountHash, fetchImpl = fetch, now = Date.now
   let validUntil = 0,
     loading;
   async function verify() {
+    // A failed explicit refresh must invalidate even a previously cached result.
+    validUntil = 0;
     const windows = await planWindows(async (path) => {
       const response = await fetchImpl('https://api.fireworks.ai' + path, {
         method: 'GET',
@@ -57,9 +59,14 @@ export function runNexus({apiKey, accountHash, fetchImpl = fetch, now = Date.now
     return windows;
   }
   const check = () => (loading ??= verify().finally(() => (loading = null)));
+  async function ready() {
+    if (!(validUntil > now())) await check();
+    if (!(validUntil > now())) throw Error('Nexus allowance expired');
+  }
   const chat = createUltraChat({
     model: nexusModel,
     effort: 'low',
+    confirmModel: (id) => id === nexusModel || id === nexusModel.split('/').at(-1),
     fetchImpl: async (url, options) => {
       const body = JSON.parse(options.body);
       if (
@@ -70,7 +77,7 @@ export function runNexus({apiKey, accountHash, fetchImpl = fetch, now = Date.now
         !['low', 'none'].includes(body.reasoning_effort)
       )
         throw Error('Invalid inference route');
-      if (!(validUntil > now())) await check();
+      await ready();
       const response = await fetchImpl(ULTRA_ENDPOINT, {
         method: 'POST',
         headers: {...headers, 'content-type': 'application/json'},
@@ -86,5 +93,5 @@ export function runNexus({apiKey, accountHash, fetchImpl = fetch, now = Date.now
       return response;
     },
   });
-  return {model: nexusModel, chat, check};
+  return {model: nexusModel, chat, check, ready};
 }

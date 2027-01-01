@@ -82,6 +82,10 @@ export function voiceService({tls,accounts,providers,ledger,run}) {
       const send=(op,args)=>write(ws,{op,args,active:bridge?.replyOpen?.(),responseId:bridge?.audioResponseId,
         ...(op==='onReady'&&reactions?{reactions:1}:{})});
       async function start(m) {
+        if (run && model==='ultra' && providers.ultraReady) {
+          await providers.ultraReady();
+          if(closing || ws.readyState!==1)return;
+        }
         // Warmup may straddle a key rotation, repricing or concurrency change.
         const current=identify(ledger,req);
         if (!current || current.tenant!==tenant || !permitted(current,providers).includes(model) ||

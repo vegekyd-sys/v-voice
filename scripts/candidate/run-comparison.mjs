@@ -102,5 +102,8 @@ export function guardedComparison(digest, record) {
       return new Response(stream);
     },
   });
-  return {model: nexusModel, chat, validation};
+  async function ready() {
+    if (active?.readyState !== 1) throw Error('Comparison unavailable');
+  }
+  return {model: nexusModel, chat, validation, ready};
 }
