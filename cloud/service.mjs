@@ -55,7 +55,8 @@ export function voiceService({tls,accounts,providers,ledger,run}) {
         try{
           const current=identify(ledger,req);
           if(!current?.enabled)return stop('revoked',4003);
-          if(call&&!call.checkpoint())stop('balance',4002);
+          if(call&&!call.checkpoint())return stop('balance',4002);
+          if(run && model==='ultra' && started && !closing && ws.readyState===1) providers.ultraMaintain?.();
         }catch{stop('accounting');}
       },1000);
       const heartbeat=setInterval(()=>{

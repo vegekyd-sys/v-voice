@@ -65,6 +65,17 @@ test "${actual##*@}" = "$IMAGE_DIGEST"
 
 ## 连接站点
 
+### Ultra 订阅直连
+
+为候选单独签发 Nexus 密钥。独立核对订阅账号，将密钥通过标准输入存为新的 Secret Manager 版本。引擎只引用固定版本，只有此候选的运行身份需要读取该版本所在的机密。不要给对照服务或站点授予读取权限。签发时核对到期时间。使用 [Nexus CLI](https://docs.fireworks.ai/nexus/cli-reference) 时需要在七天有效期内安排轮换。校验用量不会续签密钥。
+
+1. 将新版本部署为没有默认流量的私有修订版。检查 IAM、编译产物的摘要和服务账号。只在引擎配置订阅凭据，清除对照通道的设置。确认启动日志中 `voice.nexus` 的 `planVerified` 为真、`comparison` 为假。核对模型与识别档位。原生语音和 Ultra 共用进程，订阅校验失败会阻止这个修订版启动。
+2. 先验证目录与回声，再经授权使用下方 `refresh` 样本，核对声音、模型、回执与独立测试账本。通过后仅在试用电话空闲、无待结算或待核对账单时切换。保留上一版的访问权限和回退路径。
+3. `voice.nexus.check` 仅记录校验阶段、成功与否和耗时。启动、接听、通话间提前复核和推理时补查分别记为 `startup`、`admission`、`advance`、`inference`。有 Ultra 电话接通时，进程共享一次提前复核，通常在上次成功约 45 秒后发起。旧结果最多使用 60 秒，且不越过任何套餐窗口。提前复核失败立即失效。额度耗尽时不会换供应商。
+4. 适配器只对拨号时两秒内返回的 500、502、503、504 握手拒绝重试一次。此时还没有发送通话初始化信息。已建立的连接使用下方的续接机制。
+
+### 试用适配器
+
 保留[试用适配器](voice-cloud.md#沿用现有语音接口的试用站点)的 `site`、`account` 和 `edge` 配置，新增 `edge.worker`，值为 `cloud-run`。已有账本只允许一个进程负责恢复和结算。站点连接器依旧只连接本机回环服务。
 
 网站进程使用 `VOICE_RUN_ORIGIN` 指向受信服务的根地址，`VOICE_RUN_TOKEN` 保存上面的随机文本，`VOICE_RUN_FEDERATION` 指向私有 JSON 文件。浏览器和站点安装包均不携带这些值。
@@ -103,10 +114,11 @@ node scripts/candidate/run-trial-call.mjs "$PACK_ROOT" "$TLS_DIR" "$PCM" --paid-
 
 同样需要付费合成测试授权。`scripts/candidate/run-phone-probe.mjs` 只接回环测试站和选定的 Cloud Run 服务。用空白内存账本、固定的合成人员身份和拒绝真实任务的 Gateway。它运行安装包的接听逻辑、播放队列和实际 AudioWorklet 代码。用 48 kHz 模拟音频设备时钟，每 20 毫秒送一帧 24 kHz 麦克风输入。此测试不验证手机权限、扬声器回声、飞书真实登录或任务执行。
 
-从运行本次验收的干净源码目录执行。先验证安装包的摘要和来源。传入的素材目录只包含获准的合成语音，格式为单声道 24 kHz、16 位小端 PCM，每条最多 15 秒。`first`、`interrupt`、`long` 是三通独立测试，不自动重试。
+从运行本次验收的干净源码目录执行。先验证安装包的摘要和来源。传入的素材目录只包含获准的合成语音，格式为单声道 24 kHz、16 位小端 PCM，每条最多 15 秒。每个场景单独拨一次，测试程序不会自动重拨。
 
 ```sh
 node scripts/candidate/run-phone-probe.mjs "$PACK_ROOT" "$TLS_DIR" "$PCM_DIR" --paid-synthetic seedrealtime first
+node scripts/candidate/run-phone-probe.mjs "$PACK_ROOT" "$TLS_DIR" "$PCM_DIR" --paid-synthetic ultra refresh
 node scripts/candidate/run-phone-probe.mjs "$PACK_ROOT" "$TLS_DIR" "$PCM_DIR" --paid-synthetic ultra interrupt
 node scripts/candidate/run-phone-probe.mjs "$PACK_ROOT" "$TLS_DIR" "$PCM_DIR" --paid-synthetic ultra long
 ```
@@ -114,6 +126,7 @@ node scripts/candidate/run-phone-probe.mjs "$PACK_ROOT" "$TLS_DIR" "$PCM_DIR" --
 | 场景 | 需要的 .pcm 文件 | 验收内容 |
 | --- | --- | --- |
 | first | sky | 问白天天空为什么是蓝色的。分别计时到接通和到播放器首次出声。可选三个模型中任意一个 |
+| refresh | sky、math | 在接通后 0.5 秒询问天空，20 秒和 58.5 秒各问一次 1 + 8。检查三次实际播放、三张回执、一笔结算。对照 `timing` 和同一实例的套餐校验事件，确认复核是否与回答重叠。用新实例或等待前次校验超过一分钟后再开始 |
 | interrupt | long、aside、cut、more | Ultra 讲一个较长的狐狸故事。第二人请身边的人拿水杯。第一人要求停下、改答 3 + 4、只说答案，随后要求续讲。检查旁话未暂停、确实停声、回答 7 和重新出声。故事衔接仍需听录音 |
 | long | mark、recall、sky、math、sun、ice、china、cat、check | 约定暗号「白云765」并询问，穿插天空、1 + 8、太阳升起方向、融冰、中国首都、猫叫和简短应答。第 45、60 分钟附近及结束前复述并再问暗号，测试本通对话内衔接。共 62 个问题，运行 75 分 4 秒 |
 

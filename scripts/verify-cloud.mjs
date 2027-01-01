@@ -56,7 +56,9 @@ if(!comparison){
   assert.match(recipe,/^USER 1000:1000$/m);
   assert.match(recipe,/^CMD \["node", "\/app\/run\.mjs"\]$/m);
   assert.deepEqual([...recipe.matchAll(/^COPY (\S+)/gm)].map(m=>m[1]).sort(),
-    ['node_modules/opencc-js','node_modules/pinyin-pro','node_modules/ws','run.mjs']);
+    ['node_modules/opencc-js','node_modules/pinyin-pro','node_modules/undici','node_modules/ws','run.mjs']);
+  assert.match(ignore,/^!node_modules\/undici\/\*\*$/m);
+  assert.ok(service.files.some(f=>f.path==='node_modules/undici/index.js'));
   assert.ok(ignore.startsWith('**\n'));
   assert.doesNotMatch(ignore,/stripe|portal|main\.mjs|nexus-broker|admin/);
 }

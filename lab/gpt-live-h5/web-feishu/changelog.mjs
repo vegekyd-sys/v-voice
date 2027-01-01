@@ -1,4 +1,12 @@
 // Only the hosted connector installs these entries into its customer feed.
+const NEXUS_UPDATE = {
+  version:'voice-cloud.20270101.2',date:'2027-01-01',status:'candidate-validation',
+  title:'Ultra 直连和长通话响应',
+  items:[
+    'Ultra 可以从云端语音引擎直连 Fireworks 订阅。电话接通后会提前核对可用额度，减少回答前的等待。',
+    '刚拨号时，如果云端暂时无法建立连接，电话会在发送语音前再试一次。已经开始的对话不会重播。',
+  ],
+};
 const RUN_UPDATE = {
   version:'voice-cloud.20270101.1',date:'2027-01-01',status:'candidate-validation',
   title:'长通话续接与 Ultra 插话处理',
@@ -47,7 +55,7 @@ const VOICE_PORTAL_CANDIDATE_UPDATE = {
   ],
 };
 // The standalone build displays only updates relevant to installed customers.
-export const CLOUD_UPDATES = [RUN_UPDATE,ROLE_UPDATE,API_RATES_UPDATE,FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
+export const CLOUD_UPDATES = [NEXUS_UPDATE,RUN_UPDATE,ROLE_UPDATE,API_RATES_UPDATE,FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
   version:'voice-cloud.20261226.1', date:'2026-12-26', title:'语音服务与讲解配图',
   items:[
     '可以在设置里选择本站开通的语音模型。Ultra、豆包、Gemini Live 和 Grok Voice 由语音云提供，GPT Live 使用本站自己的登录。',

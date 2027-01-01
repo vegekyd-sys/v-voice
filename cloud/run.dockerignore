@@ -4,6 +4,8 @@
 node_modules/*
 !node_modules/ws/
 !node_modules/ws/**
+!node_modules/undici/
+!node_modules/undici/**
 !node_modules/pinyin-pro/
 !node_modules/pinyin-pro/**
 !node_modules/opencc-js/

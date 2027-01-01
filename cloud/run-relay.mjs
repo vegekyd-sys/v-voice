@@ -23,7 +23,7 @@ export class RunCall extends EventEmitter {
     this.retryMs = retryMs;
     this.readyState = 0;
     this.reset();
-    this.current = this.open();
+    this.current = this.open({firstAttempt: true});
   }
   reset() {
     this.holding = false;
@@ -64,7 +64,7 @@ export class RunCall extends EventEmitter {
   renew() {
     if (this.readyState !== 1 || this.next || !this.initial || !this.ready) return;
     try {
-      this.next = this.open(this.current.id, this.current.cookie);
+      this.next = this.open({renew: this.current.id, cookie: this.current.cookie});
       this.timeout = setTimeout(() => this.retry(), 11000);
     } catch {
       this.retry();
@@ -114,9 +114,20 @@ export class RunCall extends EventEmitter {
   terminate() {
     this.end(1006, true);
   }
-  open(renew, cookie) {
+  open({renew, cookie, firstAttempt = false} = {}) {
     const ws = this.connect(renew, cookie);
     const link = {ws};
+    // Cloud Run can reject the first upgrade just after a cold catalog GET.
+    // Only retry a fast HTTP failure before a link (and before any call data).
+    // A lost 101, auth rejection, renewal or second failure is never replayed.
+    if (firstAttempt) {
+      const began = performance.now();
+      ws.once('unexpected-response', (_request, response) => {
+        if ([500, 502, 503, 504].includes(response.statusCode) && performance.now() - began < 2000)
+          link.retryStatus = response.statusCode;
+        ws.terminate();
+      });
+    }
     ws.on('upgrade', (res) => {
       // Google sends GAESA on the WebSocket upgrade. Keep only that
       // affinity hint for this call, never the complete Set-Cookie header.
@@ -131,6 +142,15 @@ export class RunCall extends EventEmitter {
     ws.on('error', () => ws.terminate());
     ws.on('close', (code) => {
       if (this.readyState >= 2) return;
+      if (this.current === link && link.retryStatus && this.readyState === 0 && !link.id && !this.initial) {
+        this.observe({event: 'handshake-retry', status: link.retryStatus});
+        try {
+          this.current = this.open();
+        } catch {
+          this.end(code, true);
+        }
+        return;
+      }
       if (this.current === link && !link.sealed) this.end(code, true);
       else if (this.next === link) this.retry();
     });

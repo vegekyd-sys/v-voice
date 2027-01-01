@@ -1,0 +1,25 @@
+{
+  "version": "voice-cloud.20270101.2",
+  "date": "2027-01-01",
+  "status": "candidate-validation",
+  "title": "Ultra 直连和长通话响应",
+  "items": [
+    "Ultra 可以从云端语音引擎直连 Fireworks 订阅。电话接通后会提前核对可用额度，减少回答前的等待。",
+    "刚拨号时，如果云端暂时无法建立连接，电话会在发送语音前再试一次。已经开始的对话不会重播。"
+  ],
+  "base": "638003be12154158ef72e246722aad0028670c71",
+  "surface": "cloud-run-and-trial-edge",
+  "productionDeployment": false,
+  "gatewayRestart": false,
+  "ledger": "trial",
+  "connector": "v1",
+  "ultra": "fireworks-nexus",
+  "markup": 2,
+  "tariff": "api-20261231",
+  "creditsPerUsd": 100,
+  "cnyPerUsd": 6.6988,
+  "roleSchema": 1,
+  "reactionService": "deepseek-flash",
+  "region": "asia-northeast3",
+  "renewalMinutes": 45
+}

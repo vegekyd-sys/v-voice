@@ -15,6 +15,8 @@ test('real model phone probe rejects incomplete consent and unsupported modes be
     ['--synthetic', 'ultra', 'long'],
     ['--paid-synthetic', 'other', 'first'],
     ['--paid-synthetic', 'seeduplex', 'interrupt'],
+    ['--paid-synthetic', 'seedrealtime', 'refresh'],
+    ['--synthetic', 'ultra', 'refresh'],
   ]) {
     const child = spawnSync(
       process.execPath,

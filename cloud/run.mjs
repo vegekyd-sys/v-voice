@@ -35,13 +35,27 @@ if (guard || env.VOICE_RUN_NEXUS_KEY || env.VOICE_RUN_NEXUS_ACCOUNT_SHA256) {
   const asr = runAsr(env);
   const speak = createUltraSpeech({apiKey: env.VOLCENGINE_REALTIME_API_KEY});
   if (!speak) throw Error('Missing speech credentials');
-  const route =
-    guard ?? runNexus({apiKey: env.VOICE_RUN_NEXUS_KEY, accountHash: env.VOICE_RUN_NEXUS_ACCOUNT_SHA256});
-  if (!guard) await route.check();
+  let route = guard;
+  if (!guard) {
+    const {Pool, fetch} = await import('undici');
+    // Preserve warm TLS connections between questions without sending any
+    // keepalive inference. This dispatcher is scoped to the one Nexus origin.
+    const pool = new Pool('https://api.fireworks.ai', {
+      keepAliveTimeout: 65000, keepAliveMaxTimeout: 65000, connections: 16,
+    });
+    route = runNexus({
+      apiKey: env.VOICE_RUN_NEXUS_KEY,
+      accountHash: env.VOICE_RUN_NEXUS_ACCOUNT_SHA256,
+      fetchImpl: (url, options) => fetch(url, {...options, dispatcher: pool}),
+      record,
+    });
+    await route.check();
+  }
   Object.assign(providers, {
     turnContext: true,
     ultraModel: route.model,
     ultraReady: route.ready,
+    ultraMaintain: route.maintain,
     chat: route.chat,
     speak,
     createAsr: asr.createAsr,

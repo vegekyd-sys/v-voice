@@ -15,7 +15,7 @@ if(!process.argv[2])throw Error('Specify a new directory for the private service
 if(git('status','--porcelain'))throw Error('Commit and test the exact source before packaging');
 const commit=git('rev-parse','HEAD'),target=resolve(process.argv[2]);
 await mkdir(target,{recursive:false});
-const dependencies=['ws','pinyin-pro','opencc-js','stripe'];
+const dependencies=['ws','pinyin-pro','opencc-js','stripe','undici'];
 const compare=process.argv[3]==='--guarded-comparison';
 if(process.argv[3]&&!compare)throw Error('Unknown service build profile');
 const output=await build({

@@ -23,11 +23,11 @@ if (
   consent !== '--paid-synthetic' ||
   process.argv.length > 9 ||
   !['seedrealtime', 'seeduplex', 'ultra'].includes(model) ||
-  !['first', 'interrupt', 'long'].includes(scenario) ||
-  (scenario === 'interrupt' && model !== 'ultra')
+  !['first', 'interrupt', 'long', 'refresh'].includes(scenario) ||
+  (['interrupt', 'refresh'].includes(scenario) && model !== 'ultra')
 )
   throw Error(
-    'Expected pack root, TLS directory, synthetic PCM directory, --paid-synthetic, model, first|interrupt|long and optional new stereo file'
+    'Expected pack root, TLS directory, synthetic PCM directory, --paid-synthetic, model, first|interrupt|long|refresh and optional new stereo file'
   );
 process.umask(0o077);
 const now = () => performance.now(),
@@ -36,8 +36,13 @@ function log(event, data = {}) {
   console.log(JSON.stringify({t: Math.round(now() - start), event, ...data}));
 }
 const long = scenario === 'long',
+  refresh = scenario === 'refresh',
   interrupt = scenario === 'interrupt';
-const schedule = long ? longSchedule() : [[0.5, interrupt ? 'long' : 'sky']];
+// Use the same math question before and just across the one-minute check.
+const schedule = long ? longSchedule() : refresh
+  ? [[0.5, 'sky'], [20, 'math'], [58.5, 'math']]
+  : [[0.5, interrupt ? 'long' : 'sky']];
+const expected = interrupt ? 3 : schedule.length;
 const clips = Object.fromEntries(
   [...new Set(schedule.map((t) => t[1]).concat(interrupt ? ['aside', 'cut', 'more'] : []))].map((name) => [
     name,
@@ -98,7 +103,22 @@ async function dial() {
     ledger: db,
     tenant,
     request: relay.request,
-    dial: relay.dial,
+    dial(...args) {
+      const upstream = relay.dial(...args);
+      if (refresh) upstream.on('message', (data, binary) => {
+        if (binary) return;
+        const frame = JSON.parse(data);
+        if (frame.op !== 'onDiagnostic') return;
+        const event = frame.args?.[0];
+        if (event?.stage !== 'ultra-turn') return;
+        const metrics = {};
+        for (const k of ['asrTailMs','firstTextMs','finalToSynthesisMs','synthesisToPcmMs',
+          'inputEndToFirstAudioMs','speculatedBeforeEndMs'])
+          if (Number.isFinite(event[k])) metrics[k] = event[k];
+        log('timing', metrics);
+      });
+      return upstream;
+    },
   });
   if (!edge.services.includes(model)) throw Error('Provider unavailable');
   edge.server.listen(0, '127.0.0.1');
@@ -362,7 +382,7 @@ try {
   const pump = nodes.find((n) => n.name === 'v-direct-speaker').processor;
   const samples = [],
     stereo = Buffer.alloc(packet * 2);
-  const total = (long ? lengthSeconds : interrupt ? 47 : 21) * 50;
+  const total = (long ? lengthSeconds : interrupt ? 47 : refresh ? 74 : 21) * 50;
   stage = 'stream';
   while (!failed && frames < total) {
     const target = connected + frames * 20;
@@ -381,7 +401,8 @@ try {
       );
       void refreshed.then((ok) => log('catalog-after-hour', {ok}));
     }
-    if (!long && !interrupt && first && now() - first > 9000 && !playing) break;
+    if (refresh && !schedule.length && replies === expected && now() - askAt > 7950 && !playing) break;
+    if (scenario === 'first' && first && now() - first > 9000 && !playing) break;
   }
   const {inputFrames, droppedInputFrames, underflows, nativePauses} = relayAudio.stats;
   stats = {inputFrames, droppedInputFrames, underflows, nativePauses};
@@ -417,7 +438,6 @@ try {
   }
   const probes = questions.filter((q) => q.requiresMatch);
   const mismatches = probes.filter((q) => !q.matched).map((q) => q.name);
-  const expected = long ? longSchedule().length : interrupt ? 3 : 1;
   const ok =
     !failed &&
     !!first &&
@@ -428,6 +448,7 @@ try {
     !stats?.droppedInputFrames &&
     !stats?.underflows &&
     replies === expected &&
+    (!refresh || bill?.receipts === expected) &&
     (!long || (renewals === 1 && frames === lengthSeconds * 50 && (await refreshed) === true)) &&
     (!interrupt || (asideIgnored && !asideHeld && stopped && cleared && question === 'more' && quietAt > 0));
   log('result', {

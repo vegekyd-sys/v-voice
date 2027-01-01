@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter, once} from 'node:events';
+import {createServer} from 'node:http';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
@@ -154,6 +155,60 @@ test('Cloud Run rejects an untrusted relay before upgrade and never exposes a wa
   );
 });
 
+test('one transient rejection before upgrade can recover without a second voice session', async (t) => {
+  const service = await setup(t);
+  const reject = createServer((_req, res) => res.writeHead(500).end());
+  reject.listen(0, '127.0.0.1');
+  await once(reject, 'listening');
+  t.after(() => reject.close());
+  let attempts = 0;
+  const seen = [];
+  const call = new RunCall({
+    model: 'ultra',
+    connect: () => ++attempts === 1
+      ? new WebSocket('ws://127.0.0.1:' + reject.address().port)
+      : new WebSocket(service.workers[0] + '/v1/ultra', {headers: {authorization: 'Bearer ' + service.token}}),
+    observe: entry => seen.push(entry),
+  });
+  t.after(() => call.close());
+  const bridge = new CloudBridge(
+    {instructions: '测试', inputSampleRate: 16000, tools: [], onAudio() {}},
+    {speaker: SEEDUPLEX_VOICES.xiaohe},
+    () => call
+  );
+  await bridge.connect();
+  assert.deepEqual(seen, [{event: 'handshake-retry', status: 500}]);
+  assert.equal(attempts, 2);
+  assert.equal(service.opens(), 1);
+  bridge.close();
+  await until(() => service.traces.length === 1);
+});
+
+test('an auth rejection, closed link, or persistent failure cannot trigger another call', async (t) => {
+  const reject = createServer((req, res) => res.writeHead(Number(req.url.slice(1))).end());
+  reject.listen(0, '127.0.0.1');
+  await once(reject, 'listening');
+  t.after(() => reject.close());
+  for (const status of [301, 401, 403, 429, 500, 502, 503, 504]) {
+    let attempts = 0;
+    const call = new RunCall({
+      model: 'ultra',
+      connect: () => {
+        attempts++;
+        return new WebSocket('ws://127.0.0.1:' + reject.address().port + '/' + status);
+      },
+    });
+    await once(call, 'close');
+    assert.equal(attempts, status >= 500 ? 2 : 1);
+  }
+  const a = await setup(t);
+  await a.bridge.connect();
+  a.bridge.ws.current.ws.terminate();
+  await until(() => a.traces.length === 1);
+  assert.equal(a.opens(), 1);
+  assert.deepEqual(a.events, []);
+});
+
 test('relay keeps only the current call’s Cloud Run affinity value across upgrades', async (t) => {
   const a = await setup(t),
     b = await setup(t);
@@ -304,6 +359,109 @@ test('Nexus preflight rejects mismatched accounts and exhausted plans without an
   await assert.rejects(run.check(), /allowance/);
   await assert.rejects(run.ready(), /allowance/);
   assert.equal(calls, 4);
+});
+
+function planFixture() {
+  const log = [];
+  const start = Date.parse('2027-01-01T00:00:00Z');
+  const mock = {time: 0, until: 3600000, reads: 0, inference: 0, usedPercent: 5};
+  const route = runNexus({
+    apiKey: 'fixture-only',
+    accountHash: sha('example'),
+    now: () => start + mock.time,
+    record: event => log.push(event),
+    fetchImpl: async (url, init) => {
+      assert.equal(init.redirect, 'error');
+      assert.equal(new URL(url).origin, 'https://api.fireworks.ai');
+      if (url.endsWith('/verifyApiKey')) {
+        mock.reads++;
+        await mock.block;
+        return new Response('verified', {headers: {
+          'x-fireworks-account-id': 'accounts/example',
+          'x-fireworks-developer-email': 'fixture@example.org',
+        }});
+      }
+      if (url.includes('/users?'))
+        return Response.json({users: [{name: 'accounts/example/users/one'}]});
+      if (url.endsWith('/nexusPlanUsage')) {
+        const period = {usedPercent: mock.usedPercent, endTime: new Date(start + mock.until).toISOString()};
+        return Response.json({monthly: period, rollingWindow: period});
+      }
+      assert.equal(init.method, 'POST');
+      mock.inference++;
+      return new Response(null, {status: 401});
+    },
+  });
+  return {route, mock, log};
+}
+
+test('Ultra refreshes once off the reply path and coalesces waiting calls at the hard deadline', async () => {
+  const {route, mock, log} = planFixture();
+  await route.check();
+  mock.time = 44000;
+  route.maintain();
+  assert.equal(mock.reads, 1);
+  const pause = Promise.withResolvers();
+  mock.time = 45000;
+  mock.block = pause.promise;
+  route.maintain();
+  route.maintain();
+  assert.equal(mock.reads, 2);
+  await route.ready();
+  mock.time = 60000;
+  let ready = false;
+  const waiting = Promise.all([route.ready(), route.ready()]).then(() => {ready = true;});
+  await new Promise(r => setImmediate(r));
+  assert.equal(ready, false);
+  pause.resolve();
+  await waiting;
+  assert.equal(mock.reads, 2);
+  assert.equal(mock.inference, 0);
+  assert.deepEqual(log, [
+    {event:'voice.nexus.check', phase:'startup', ok:true, ms:0},
+    {event:'voice.nexus.check', phase:'advance', ok:true, ms:15000},
+  ]);
+});
+
+test('failed or expired plan checks cannot be concealed by a previous valid result', async () => {
+  const {route, mock, log} = planFixture();
+  mock.until = 48000;
+  await route.check();
+  mock.time = 46000;
+  route.maintain();
+  assert.equal(mock.reads, 1);
+  mock.time = mock.until;
+  await assert.rejects(route.ready(), /active Nexus period/);
+  mock.until = 3600000;
+  await route.ready();
+  mock.time += 45000;
+  mock.usedPercent = 100;
+  route.maintain();
+  await until(() => log.at(-1)?.phase === 'advance');
+  assert.equal(log.at(-1).ok, false);
+  const reads = mock.reads;
+  route.maintain();
+  assert.equal(mock.reads, reads);
+  await assert.rejects(route.chat({messages: []}).next(), /allowance/);
+  assert.equal(mock.inference, 0);
+  assert.equal(log.at(-1).phase, 'inference');
+});
+
+test('a concurrent subscription refresh cannot restore a rejected credential', async () => {
+  const {route, mock, log} = planFixture();
+  await route.check();
+  const pause = Promise.withResolvers();
+  mock.time = 45000;
+  mock.block = pause.promise;
+  route.maintain();
+  await assert.rejects(route.chat({messages: []}).next(), /Nexus request failed/);
+  pause.resolve();
+  await until(() => log.length === 2);
+  assert.equal(log[1].ok, false);
+  mock.usedPercent = 100;
+  await assert.rejects(route.ready(), /allowance/);
+  assert.equal(mock.reads, 3);
+  assert.equal(mock.inference, 1);
 });
 
 test('the TLS phone can hang up after a renewal without the synchronous worker close creating a review', async (t) => {

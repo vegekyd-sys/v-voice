@@ -36,15 +36,21 @@ export function runAsr(env) {
 // A successful inference response alone cannot distinguish Nexus from a
 // platform API key. Pin the operator's subscription account and check the
 // user-specific plan windows through Fireworks, without logging identity.
-export function runNexus({apiKey, accountHash, fetchImpl = fetch, now = Date.now}) {
+export function runNexus({apiKey, accountHash, fetchImpl = fetch, now = Date.now, record = () => {}}) {
   if (ULTRA_MODEL !== nexusModel || !apiKey || !/^[a-f0-9]{64}$/.test(accountHash))
     throw Error('Nexus subscription identity required');
   const headers = {authorization: 'Bearer ' + apiKey};
   let validUntil = 0,
+    refreshAt = Infinity,
+    generation = 0,
     loading;
-  async function verify() {
-    // A failed explicit refresh must invalidate even a previously cached result.
+  function invalidate() {
     validUntil = 0;
+    refreshAt = Infinity;
+    generation++;
+  }
+  async function verify() {
+    const revision = generation;
     const windows = await planWindows(async (path) => {
       const response = await fetchImpl('https://api.fireworks.ai' + path, {
         method: 'GET',
@@ -52,9 +58,15 @@ export function runNexus({apiKey, accountHash, fetchImpl = fetch, now = Date.now
         redirect: 'error',
         signal: AbortSignal.timeout(5000),
       });
-      if (!response.ok) throw Error('Nexus plan unavailable');
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw Error('Nexus plan unavailable');
+      }
       if (path === '/verifyApiKey') {
         const account = response.headers.get('x-fireworks-account-id')?.replace(/^accounts\//, '');
+        // Only the verified response headers carry the identity. Finish this
+        // small body so the same connection can be reused for the plan reads.
+        await response.arrayBuffer();
         if (!account || createHash('sha256').update(account).digest('hex') !== accountHash)
           throw Error('Unexpected Nexus account');
       }
@@ -62,12 +74,41 @@ export function runNexus({apiKey, accountHash, fetchImpl = fetch, now = Date.now
     }, now());
     if (windows.length !== 2 || windows.some((w) => w.used >= 100))
       throw Error('Nexus allowance unavailable');
-    validUntil = Math.min(now() + 60000, ...windows.map((w) => w.reset * 1000));
+    const checked = now();
+    const boundary = Math.min(...windows.map((w) => w.reset * 1000));
+    if (revision !== generation || boundary <= checked) throw Error('Nexus allowance expired');
+    validUntil = Math.min(checked + 60000, boundary);
+    // No polling at the end of a period. Re-check at the actual boundary.
+    refreshAt = boundary <= checked + 60000 ? boundary : checked + 45000;
     return windows;
   }
-  const check = () => (loading ??= verify().finally(() => (loading = null)));
-  async function ready() {
-    if (!(validUntil > now())) await check();
+  function refresh(phase) {
+    if (loading) return loading;
+    const started = now();
+    let ok = false;
+    loading = verify().then((windows) => {
+      ok = true;
+      return windows;
+    }).finally(() => {
+      if (!ok) invalidate();
+      loading = null;
+      record({event: 'voice.nexus.check', phase, ok, ms: Math.round(now() - started)});
+    });
+    return loading;
+  }
+  function check() {
+    // An explicit check never reuses a cached result.
+    validUntil = 0;
+    return refresh('startup');
+  }
+  // Called only by connected Ultra sessions. A successful, still-current
+  // check remains usable while its replacement is in flight. Never extend
+  // either the 60 s deadline or the provider's own reset time on failure.
+  function maintain() {
+    if (!loading && now() >= refreshAt) void refresh('advance').catch(() => {});
+  }
+  async function ready(phase = 'admission') {
+    if (!(validUntil > now())) await refresh(phase);
     if (!(validUntil > now())) throw Error('Nexus allowance expired');
   }
   const chat = createUltraChat({
@@ -84,7 +125,7 @@ export function runNexus({apiKey, accountHash, fetchImpl = fetch, now = Date.now
         !['low', 'none'].includes(body.reasoning_effort)
       )
         throw Error('Invalid inference route');
-      await ready();
+      await ready('inference');
       const response = await fetchImpl(ULTRA_ENDPOINT, {
         method: 'POST',
         headers: {...headers, 'content-type': 'application/json'},
@@ -93,12 +134,12 @@ export function runNexus({apiKey, accountHash, fetchImpl = fetch, now = Date.now
         redirect: 'error',
       });
       if (!response.ok) {
-        validUntil = 0;
+        invalidate();
         await response.body?.cancel();
         throw Error('Nexus request failed');
       }
       return response;
     },
   });
-  return {model: nexusModel, chat, check, ready};
+  return {model: nexusModel, chat, check, ready, maintain};
 }
