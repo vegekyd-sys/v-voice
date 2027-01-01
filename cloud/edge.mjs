@@ -190,12 +190,16 @@ export async function edgeService({tls, ledger, tenant, request, dial, reactions
       ws.once('close', code => {
         clearInterval(progress);
         clearTimeout(setup);
+        // A logical Cloud Run socket can acknowledge close synchronously.
+        // Freeze the phone's outcome before closing the upstream, otherwise
+        // a clean hangup is reclassified as a failed provider receipt.
+        outcome ??= !ready ? 'setup-failed' : code === 1006 ? 'interrupted' : 'complete';
         if (!probe) active--;
         channel?.close();
         if (upstream?.readyState < 2) upstream.close();
         try {
           meter?.close();
-          call?.settle(outcome ?? (!ready ? 'setup-failed' : code === 1006 ? 'interrupted' : 'complete'));
+          call?.settle(outcome);
         } catch {
           console.error('Trial settlement pending', call?.id);
         }

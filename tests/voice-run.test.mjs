@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
 import {randomBytes, createHash} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {WebSocket} from 'ws';
@@ -9,8 +13,8 @@ import {RunCall, runRelay} from '../cloud/run-relay.mjs';
 import {runNexus} from '../cloud/run-provider.mjs';
 import {nexusModel, write} from '../lab/realtime-direct-tools/cloud-wire.mjs';
 import {SEEDUPLEX_VOICES} from '../lab/seeduplex-realtime-provider.mjs';
-import {CloudBridge} from '../lab/realtime-direct-tools/cloud-connector.mjs';
-import {deliveryMeter} from '../cloud/edge.mjs';
+import {CloudBridge, hostedVoice} from '../lab/realtime-direct-tools/cloud-connector.mjs';
+import {deliveryMeter, edgeService} from '../cloud/edge.mjs';
 import {ledger} from '../cloud/ledger.mjs';
 import {apiRates, apiTariff} from '../cloud/api-prices.mjs';
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -75,6 +79,7 @@ async function setup(t) {
   t.after(() => bridge.close());
   return {
     workers,
+    dial,
     token,
     bridge,
     traces,
@@ -210,4 +215,91 @@ test('Nexus preflight rejects mismatched accounts and exhausted plans without an
   usedPercent = 8;
   await run.chat({messages: []}).next();
   assert.equal(calls, 1);
+});
+
+test('the TLS phone can hang up after a renewal without the synchronous worker close creating a review', async (t) => {
+  const a = await setup(t);
+  const dir = mkdtempSync(join(tmpdir(), 'run-edge-'));
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-nodes',
+      '-newkey',
+      'rsa:2048',
+      '-subj',
+      '/CN=localhost',
+      '-addext',
+      'subjectAltName=IP:127.0.0.1',
+      '-keyout',
+      'key',
+      '-out',
+      'cert',
+      '-days',
+      '1',
+    ],
+    {cwd: dir, stdio: 'ignore'}
+  );
+  const cert = join(dir, 'cert');
+  const db = ledger(':memory:');
+  const tenant = 'edge';
+  const {token} = db.create({
+    tenant,
+    name: tenant,
+    enabled: true,
+    models: ['ultra'],
+    tariff: apiTariff,
+    concurrency: 1,
+  });
+  db.credit(tenant, 'trial', 1e7);
+  let socket;
+  const edge = await edgeService({
+    tls: {cert: readFileSync(cert), key: readFileSync(join(dir, 'key'))},
+    ledger: db,
+    tenant,
+    request: async () => ({
+      status: 200,
+      data: {trial: true, enabled: true, funded: true, models: ['ultra'], ultraModel: nexusModel},
+    }),
+    dial: () => (socket = a.dial()),
+  });
+  edge.server.listen(0, '127.0.0.1');
+  await once(edge.server, 'listening');
+  t.after(() => {
+    edge.server.closeAllConnections();
+    edge.server.close();
+    db.close();
+    rmSync(dir, {recursive: true, force: true});
+  });
+  const voice = await hostedVoice({
+    VOICE_CLOUD_URL: 'wss://127.0.0.1:' + edge.server.address().port + '/v1/ultra',
+    VOICE_CLOUD_TOKEN: token,
+    VOICE_CLOUD_CA: cert,
+  });
+  let audio = 0;
+  const bridge = voice.bridge(
+    {instructions: 'test', inputSampleRate: 16000, tools: [], onAudio: () => audio++},
+    {speaker: SEEDUPLEX_VOICES.xiaohe}
+  );
+  await bridge.connect();
+  bridge.sendAudio(Buffer.alloc(3200));
+  bridge.sendUserMessage('测试');
+  await until(() => audio === 1 && !bridge.replyOpen());
+  socket.renew();
+  await until(() => a.events.length === 1);
+  bridge.sendAudio(Buffer.alloc(3200));
+  bridge.sendUserMessage('继续');
+  await until(() => audio === 2 && !bridge.replyOpen());
+  bridge.close();
+  await until(() => !db.pending(tenant).length);
+  const entries = db.statement(tenant).entries.filter((r) => r.kind === 'ultra');
+  assert.equal(entries.length, 1);
+  const [{detail, delta}] = entries;
+  assert.equal(detail.status, 'complete');
+  assert.equal(detail.usage.receipts, 2);
+  assert.equal(detail.qty.asrSeconds, 0.2);
+  assert.equal(db.held(tenant), 0);
+  assert.equal(delta, -2 * detail.cost);
+  assert.ok(delta < 0);
 });
