@@ -14,6 +14,7 @@ import {
 test('real model phone probe rejects incomplete consent and unsupported modes before opening a site', () => {
   for (const args of [
     ['--synthetic', 'ultra', 'long'],
+    ['--synthetic', 'ultra', 'photo'],
     ['--paid-synthetic', 'other', 'first'],
     ['--paid-synthetic', 'seeduplex', 'interrupt'],
     ['--paid-synthetic', 'seedrealtime', 'refresh'],
@@ -57,6 +58,8 @@ test('the 75 minute plan exercises live input at renewal, over one hour, and bef
       [3598, 'math'],
     ]
   );
+  assert.ok(checkProbe('eiffel','这是巴黎的埃菲尔铁塔。'));
+  assert.ok(!checkProbe('eiffel','稍等，我去找张图。'));
   assert.ok(checkProbe('recall', '暗号是白云七六五。'));
   assert.ok(!checkProbe('recall', '白云七六六'));
   assert.ok(!checkProbe('cut', '刚才讲到七个朋友'));

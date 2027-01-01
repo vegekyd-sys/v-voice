@@ -37,6 +37,9 @@ export function database(connection, role) {
     ...connection,
     prepare: false,
     fetch_types: false,
+    // Supavisor's transaction endpoint can lose pipelined replies. Keep
+    // concurrency across connections, never multiplex a single socket.
+    max_pipeline: 1,
     max: role === 'voice_meter' ? 3 : 2,
     connect_timeout: 5,
     query_timeout: 6,

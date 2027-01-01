@@ -7,7 +7,7 @@ import {once} from 'node:events';
 import {readFileSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve, join} from 'node:path';
-import {database} from '../cloud/hosted/database.mjs';
+import {connect, database} from '../cloud/hosted/database.mjs';
 import {billing} from '../cloud/hosted/billing.mjs';
 import {siteMeter} from '../cloud/hosted/meter.mjs';
 import {preview} from '../cloud/hosted/vercel.mjs';
@@ -30,6 +30,26 @@ const profile = {
   enabled: true,
   tariff: apiTariff,
 };
+test('the portal and meter pool concurrent requests without pipelining through Supavisor', async () => {
+  for (const role of ['voice_web', 'voice_meter']) {
+    // Construction is lazy. Do not open a socket or use an environment credential.
+    const db = connect({
+      host: 'aws-0-ap-northeast-2.pooler.supabase.com',
+      ref: 'x'.repeat(20),
+      password: 'x'.repeat(32),
+      ca: '-----BEGIN CERTIFICATE-----',
+    }, role);
+    try {
+      assert.equal(db.options.port[0], 6543);
+      assert.equal(db.options.max_pipeline, 1);
+      assert.equal(db.options.prepare, false);
+      assert.equal(db.options.max, role === 'voice_web' ? 2 : 3);
+    } finally {
+      await db.end();
+    }
+  }
+});
+
 test('only the portal cookies may cross the site bridge', () => {
   const customer = '__Secure-vv_customer=' + credentials.token();
   assert.equal(sessionCookies('app=private; ' + customer + '; unrelated=skip'), customer);

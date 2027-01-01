@@ -45,6 +45,7 @@ export function longSchedule() {
 export function checkProbe(name, text) {
   const answer = String(text).replace(/[\s，。？！、,.!?]/gu, '');
   if (name === 'recall') return /白云(?:七六五|765)/u.test(answer);
+  if (name === 'eiffel') return /埃菲尔|艾菲尔|巴黎铁塔|Eiffel/iu.test(answer);
   if (name === 'sky') return /散射|蓝光|蓝色光/u.test(answer);
   if (name === 'cut') return /^(?:等于|答案是)?(?:七|7)$/u.test(answer);
   if (name === 'math') return /九|9/u.test(answer);

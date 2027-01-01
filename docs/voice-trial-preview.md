@@ -21,6 +21,8 @@
 
 ## 导入与绑定
 
+网站和计量端通过事务池访问数据库时，单条连接只允许一条在途查询（`max_pipeline: 1`）。并发靠不同连接处理。复验时同时查账和刷新概览，逐项核对带编号的应答，不能只看请求是否返回成功。网络错误后只允许自动重试读取，写操作须按原流水号核对。
+
 `scripts/voice-trial-operator.mjs` 只供离线操作，禁止部署到网站。操作端设置 `VOICE_TRIAL_PROJECT` 为刚创建的目标项目标识、`VOICE_TRIAL_CA` 为根证书路径、`VOICE_TRIAL_ADMIN_FILE` 为对应项目的私有环境文件（权限 0600，仅需 `SUPABASE_PROJECT_REF` 和 `POSTGRES_URL_NON_POOLING`）。`VOICE_OPERATOR` 使用独立的操作人标识。数据库管理凭据不下发到站点。
 
 ```sh

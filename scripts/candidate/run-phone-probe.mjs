@@ -26,11 +26,11 @@ if (
   consent !== '--paid-synthetic' ||
   process.argv.length > 9 ||
   !['seedrealtime', 'seeduplex', 'ultra'].includes(model) ||
-  !['first', 'interrupt', 'long', 'refresh', 'board'].includes(scenario) ||
+  !['first', 'interrupt', 'long', 'refresh', 'board', 'photo'].includes(scenario) ||
   (['interrupt', 'refresh'].includes(scenario) && model !== 'ultra')
 )
   throw Error(
-    'Expected pack root, TLS directory, synthetic PCM directory, --paid-synthetic, model, first|interrupt|long|refresh|board and optional new stereo file'
+    'Expected pack root, TLS directory, synthetic PCM directory, --paid-synthetic, model, first|interrupt|long|refresh|board|photo and optional new stereo file'
   );
 process.umask(0o077);
 const now = () => performance.now(),
@@ -38,13 +38,14 @@ const now = () => performance.now(),
 function log(event, data = {}) {
   console.log(JSON.stringify({t: Math.round(now() - start), event, ...data}));
 }
-const long = scenario === 'long',
+const photo = scenario === 'photo',
+  long = scenario === 'long',
   refresh = scenario === 'refresh',
   interrupt = scenario === 'interrupt';
 // Use the same math question before and just across the one-minute check.
 const schedule = long ? longSchedule() : refresh
   ? [[0.5, 'sky'], [20, 'math'], [58.5, 'math']]
-  : [[0.5, interrupt ? 'long' : 'sky']];
+  : [[0.5, interrupt ? 'long' : photo ? 'eiffel' : 'sky']];
 const expected = interrupt ? 3 : schedule.length;
 const clips = Object.fromEntries(
   [...new Set(schedule.map((t) => t[1]).concat(interrupt ? ['aside', 'cut', 'more'] : []))].map((name) => [
@@ -78,7 +79,7 @@ const {token} = qa ?? db.create({
   tenant,
   name: 'Synthetic trial',
   enabled: true,
-  models: scenario==='board'?[model,'board','deepseek-images','summary']:[model],
+  models: (photo||scenario==='board')?[model,'board','deepseek-images','summary']:[model],
   concurrency: 1,
   tariff: apiTariff,
 });
@@ -154,7 +155,7 @@ async function dial() {
     VOICE_CLOUD_TOKEN: token,
   });
   await voice.check(model);
-  if(scenario==='board')board=await phoneBoard({load,voice,now,playing:()=>playing,log});
+  if(photo||scenario==='board')board=await phoneBoard({load,voice,now,playing:()=>playing,log,photosOnly:photo});
   if (model === 'ultra' && voice.model !== nexusModel) throw Error('Unexpected model');
   session = createDirectVoiceService({
     ...board?.services,
@@ -453,7 +454,7 @@ try {
   await session?.dispose();
   await sleep(300);
   if(board&&!failed){
-    try{extras=await managedExtras({load,voice,now});}
+    try{extras=photo?await board.summarizePhotoCall():await managedExtras({load,voice,now});}
     catch{failed=true;log('probe-failed',{stage:'managed-extras'});}
   }
   let rows=[], held;
@@ -509,6 +510,7 @@ try {
   const ok =
     !failed &&
     (!board || (visual.updates > 0 && visual.failures === 0)) &&
+    (!photo || (visual?.managedPictures>0 && extras?.summary)) &&
     !!first &&
     !schedule.length &&
     !mismatches.length &&

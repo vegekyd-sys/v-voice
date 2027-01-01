@@ -1,12 +1,13 @@
 // Exercise an installed phone's transcript and live board with synthetic audio.
 // A visible change must reach the client, not just the server's scene. Do not
 // persist words, requests, pictures or provider replies in the probe result.
-export async function phoneBoard({load, voice, now, playing, log}) {
+export async function phoneBoard({load, voice, now, playing, log, photosOnly = false}) {
   for(const feature of ['board','deepseek-images','summary'])await voice.check(feature);
   const {createTranscriptPresentation} = await load('gpt-live-h5/transcript-presentation');
   const {createBoardClient} = await load('gpt-live-h5/board-client');
   const {namedThings, scenePictures} = await load('gpt-live-h5/board-scene');
-  const {createPhotoFinder} = await load('gpt-live-h5/board-photo');
+  const {createPhotoFinder,createPhotoGallery} = await load('gpt-live-h5/board-photo');
+  const {createBoardEye} = await load('gpt-live-h5/board-eye');
   const {boardDirectorFromEnv, boundedBoardRequest} = await load('gpt-live-h5/board-director');
   const {CANVAS_CUE_INSTRUCTIONS, CANVAS_SCRIPT_INSTRUCTIONS, cueTurns, refineCueOp} = await load('gpt-live-h5/board-cue');
   const {ASSET_NOTES, ASSET_MAKE_NOTES, ASSET_SCRIPT_NOTES, pictureName} = await load('gpt-live-h5/board-assets');
@@ -16,6 +17,7 @@ export async function phoneBoard({load, voice, now, playing, log}) {
   const photos = createPhotoFinder({searchImages: voice.searchImages,canSearchImages:()=>voice.supports('deepseek-images')});
   const board = boardDirectorFromEnv(env, {
     complete,
+    ...(photosOnly && {eye:writer=>createBoardEye({complete:writer,find:query=>photos.find(query)})}),
     defer: false,
     illustrate: args => lesson.illustrate(args),
     prefetch: query => photos.find(query),
@@ -27,6 +29,7 @@ export async function phoneBoard({load, voice, now, playing, log}) {
   let hints = 0;
   const lesson = createLessonWriter({
     director: board, complete,
+    ...(photosOnly && {photoGallery:createPhotoGallery({complete,find:(query,options)=>photos.find(query,options),director:board})}),
     scriptInstructions: CANVAS_SCRIPT_INSTRUCTIONS + ASSET_SCRIPT_NOTES,
     record: e => { if (e.type === 'board.lesson' && e.writer === 'voice') hints++; },
     early: 2,
@@ -37,7 +40,8 @@ export async function phoneBoard({load, voice, now, playing, log}) {
   lesson.results = true;
   const transcript = createTranscriptPresentation(), ids = {};
   let session, owner, firstAt, duringAudio = false, updates = 0, requests = 0, failures = 0;
-  let tools = 0, pictures = 0, closed = false;
+  let tools = 0, pictures = 0, closed = false, managedPictures = 0, firstPhotoAt, photoDuringAudio = false;
+  const turns=[];
   const types = new Set(), pending = new Map();
   function content(count) {
     if (closed) return;
@@ -62,6 +66,11 @@ export async function phoneBoard({load, voice, now, playing, log}) {
         }).then(photo => {
           if (closed || !photo?.bytes?.length || !photo.type?.startsWith('image/')) return;
           pictures++;
+          if(photo.from?.some(url=>new URL(url).origin==='https://search-image.deepseeksvc.com')){
+            managedPictures++;
+            firstPhotoAt??=now();
+            if(playing())photoDuringAudio=true;
+          }
           content(1);
         }).catch(() => {}));
       }
@@ -83,12 +92,22 @@ export async function phoneBoard({load, voice, now, playing, log}) {
       if (e.type === 'tool.call' && e.name === 'explain_on_board') tools++;
       board.observe(e);
     }},
-    get visible() { return updates > 0; },
+    get visible() { return photosOnly ? managedPictures > 0 : updates > 0; },
+    async summarizePhotoCall(){
+      if(!turns.some(t=>t.role==='user')||!turns.some(t=>t.role==='assistant'))throw Error('Missing synthetic turns');
+      const {callSummarizerFromEnv}=await load('../lib/conversation-calls');
+      const write=callSummarizerFromEnv({VOICE_CALL_SUMMARY_MODEL:'deepseek-flash'},{complete:voice.summarize});
+      const start=now(),result=await write({turns,pendingTasks:0});
+      if(!result.title||!/(菲尔|铁塔|巴黎|Eiffel)/iu.test(JSON.stringify(result)))throw Error('Off-topic summary');
+      return {summary:true,syntheticTurns:turns.length,summaryMs:Math.round(now()-start)};
+    },
     attach(service, id) { session = service; owner = id; },
     event(e) {
       if (e.type === 'tool.result') client.evidence();
       if (e.type !== 'transcript') return;
       const {role, text, final, responseId} = e;
+      if (photosOnly && final && typeof text==='string' && text.trim() && ['user','assistant'].includes(role))
+        turns.push({role,text});
       const id = role === 'assistant' && responseId ? 'relay:' + responseId : (ids[role] ??= crypto.randomUUID());
       const snapshot = transcript.consume(final
         ? {type: 'turn.done', turn: {id, role, transcript: text}}
@@ -102,6 +121,7 @@ export async function phoneBoard({load, voice, now, playing, log}) {
       if (owner) board.forget(owner);
       return {requests, updates, failures, hints, tools, pictures, requestedPictures: pending.size,
         types: [...types], duringAudio,
+        ...(photosOnly && {managedPictures,photoDuringAudio,firstPhotoMs:firstPhotoAt==null?null:Math.round(firstPhotoAt-endOfSpeech)}),
         firstContentMs: firstAt == null ? null : Math.round(firstAt - endOfSpeech)};
     },
   };

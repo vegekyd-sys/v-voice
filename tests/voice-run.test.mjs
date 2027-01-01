@@ -38,14 +38,14 @@ test('a ready audio service alone does not pass the signed-in lesson release che
 });
 
 test('a board probe requires client content and excludes a missing photo, captions and keys from its evidence', async () => {
-  const run = async found => {
+  const run = async (found, photosOnly = false, source = 'https://example.org/image') => {
     const events = [];
     let looked = false;
     const load = async name => {
       const real = await import('../lab/' + name + '.mjs');
-      if (name.endsWith('/board-photo')) return {createPhotoFinder:()=>({find:async () => {
+      if (name.endsWith('/board-photo')) return {...real, createPhotoFinder:()=>({find:async () => {
         looked = true;
-        return found ? {type:'image/jpeg', bytes:Buffer.alloc(5000)} : null;
+        return found ? {type:'image/jpeg', bytes:Buffer.alloc(5000), from:[source]} : null;
       }})};
       if (!name.endsWith('/board-director')) return real;
       return {...real, boardDirectorFromEnv:()=>({
@@ -58,12 +58,13 @@ test('a board probe requires client content and excludes a missing photo, captio
       })};
     };
     const board = await phoneBoard({load, voice:{check:async()=>{},boardWriter:()=>async function* (){}}, now:()=>1000,
-      playing:()=>true, log:(...args)=>events.push(args)});
+      photosOnly, playing:()=>true, log:(...args)=>events.push(args)});
     board.attach({unscripted:()=>false}, 'qa');
     board.event({type:'transcript', role:'user', final:true, text:'讲解一下地球为什么自转'});
     await until(() => looked);
     const result = board.finish(600);
-    assert.doesNotMatch(JSON.stringify({events,result}), /private-test|地球/);
+    assert.equal(board.visible, photosOnly ? result.managedPictures > 0 : found);
+    assert.doesNotMatch(JSON.stringify({events,result}), /private-test|地球|https:/);
     return result;
   };
   const empty = await run(false), shown = await run(true);
@@ -73,6 +74,15 @@ test('a board probe requires client content and excludes a missing photo, captio
   assert.equal(shown.firstContentMs,400);
   assert.equal(shown.pictures,1);
   assert.equal(shown.duringAudio,true);
+  const fallback = await run(true, true, 'https://search-image.deepseeksvc.com.example.org/image');
+  assert.equal(fallback.pictures, 1);
+  assert.equal(fallback.managedPictures, 0);
+  assert.equal(fallback.firstPhotoMs, null);
+  assert.equal(fallback.photoDuringAudio, false);
+  const managed = await run(true, true, 'https://search-image.deepseeksvc.com/image');
+  assert.equal(managed.managedPictures, 1);
+  assert.equal(managed.firstPhotoMs, 400);
+  assert.equal(managed.photoDuringAudio, true);
 });
 
 test('hosted Ultra pins one ASR transport per deployment with isolated transcription windows', () => {

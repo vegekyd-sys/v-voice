@@ -44,6 +44,10 @@ const labels = {
 };
 const tokens = q => (q.prompt ?? 0) + (q.cached ?? 0) + (q.completion ?? 0);
 const flashTokens = (q, field) => (q['flash' + field] ?? 0) + (q['flashPeak' + field] ?? 0);
+// A tab can outlive a Preview deployment. A new service must not be
+// interpreted as a pair of timed audio streams in the table or CSV.
+const timedAudio = (kind, q) => Number.isFinite(q[kind + 'In']) && Number.isFinite(q[kind + 'Out']);
+const refreshUsage = '请刷新页面查看此服务的用量';
 function usage(row) {
   if (row.kind === 'direct') return '站点直连 · ' + number(row.detail.durationMs / 1000) + ' 秒';
   const q = row.detail.qty;
@@ -69,6 +73,7 @@ function usage(row) {
     );
   if (q.grokSession != null) return '通话 ' + number(q.grokSession) + ' 秒 · 文本 ' + number(q.grokText) + ' 条';
   if (q.duplexInput != null) return '约 ' + number(q.duplexInput + q.duplexOutput) + ' 音频 tokens';
+  if (!timedAudio(row.kind, q)) return refreshUsage;
   return '输入 ' + number(q[row.kind + 'In']) + ' 秒 · 输出 ' + number(q[row.kind + 'Out']) + ' 秒';
 }
 function status(row, data) {
@@ -190,7 +195,7 @@ export function Breakdown({row, data}) {
                   </Metric>
                 )}
               </>
-            ) : (
+            ) : timedAudio(row.kind, q) ? (
               <>
                 <Metric icon="mic" name="输入">
                   {number(q[row.kind + 'In'])} 秒
@@ -209,6 +214,8 @@ export function Breakdown({row, data}) {
                   </Metric>
                 )}
               </>
+            ) : (
+              <p className="muted">{refreshUsage}</p>
             )}
           </div>
           {(row.review || row.entry) && (
@@ -229,7 +236,7 @@ export function Breakdown({row, data}) {
         <dl className="facts">
           {Object.entries(q ?? {}).map(([k, v]) => (
             <div key={k}>
-              <dt>{labels[k] ?? data.prices[k]}</dt>
+              <dt>{labels[k] ?? data.prices[k] ?? k}</dt>
               <dd>
                 {number(v)} × {price[k] == null ? '单价待核对' : unitAmount(price[k]) + ' 积分'}
               </dd>
@@ -278,7 +285,7 @@ export function Breakdown({row, data}) {
           {d.meter === 'delivered' && (
             <div>
               <dt>计量口径</dt>
-              <dd>接入点实际收发的音频与用量回执</dd>
+              <dd>{isSearch(row.kind) ? '成功检索次数' : isWriter(row.kind) ? '模型返回的实际用量' : '接入点实际收发的音频与用量回执'}</dd>
             </div>
           )}
           {staff && d.note && (
@@ -299,10 +306,12 @@ export function Breakdown({row, data}) {
                 <dt>缺少回执</dt>
                 <dd>{d.unconfirmed ?? 0}</dd>
               </div>
-              <div>
-                <dt>语音合成失败</dt>
-                <dd>{d.usage?.ttsFailed ?? 0}</dd>
-              </div>
+              {isCall(row.kind) && (
+                <div>
+                  <dt>语音合成失败</dt>
+                  <dd>{d.usage?.ttsFailed ?? 0}</dd>
+                </div>
+              )}
               <div>
                 <dt>未扣差额</dt>
                 <dd>{amount(d.shortfall ?? 0)}</dd>
@@ -325,7 +334,7 @@ const safe = value => {
     '"' + (typeof value === 'string' && /^\s*[=+\-@\t\r]/.test(str) ? "'" : '') + str.replaceAll('"', '""') + '"'
   );
 };
-async function exportRows(data, filter, tenant) {
+export async function statementCsv(data, filter, tenant, request = api) {
   const rows = [
     [
       '时间 (UTC)',
@@ -344,7 +353,7 @@ async function exportRows(data, filter, tenant) {
   ];
   let before;
   do {
-    const page = await api('statement', {...filter, tenant, before, limit: 1000});
+    const page = await request('statement', {...filter, tenant, before, limit: 1000});
     for (const row of page.entries) {
       const d = row.detail;
       const prices = Object.fromEntries(
@@ -371,9 +380,12 @@ async function exportRows(data, filter, tenant) {
     }
     before = page.next;
   } while (before);
-  const blob = new Blob(['\ufeff', rows.map(row => row.map(safe).join(',')).join('\r\n')], {
+  return new Blob(['\ufeff', rows.map(row => row.map(safe).join(',')).join('\r\n')], {
     type: 'text/csv;charset=utf-8',
   });
+}
+async function exportRows(data, filter, tenant) {
+  const blob = await statementCsv(data, filter, tenant);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'V-Voice-' + tenant + '-' + filter.from + '-' + filter.to + '.csv';
