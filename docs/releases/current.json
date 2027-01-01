@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ultra-speakers-20270101",
-  "version": "voice-ultra-speakers.20270101.1",
-  "entryCommit": "36ec9997fa88f5c61865c01bf0f35e9e46276e82",
-  "deviceEntryCommit": "36ec9997fa88f5c61865c01bf0f35e9e46276e82",
-  "filesSha256": "4b0d793c5c0bd86aa8343b2f4dbc1ea23dfbd331760f08daec9406a1fb204e42",
-  "registration": "voice-ultra-speakers-20270101/release.json",
-  "previousEntryCommit": "9c06622efa58257e4fdd005fbdad28fee96a955c",
+  "release": "voice-x-20270101",
+  "version": "voice-x.20270101.2",
+  "entryCommit": "6fd1c09c6ca4c07966fec4ede1f1f20c3f92993a",
+  "deviceEntryCommit": "6fd1c09c6ca4c07966fec4ede1f1f20c3f92993a",
+  "filesSha256": "814b7d6e5f959ed2c14e0d5b9bc7d3284b9d7537c13af1889b17b12b9c9da541",
+  "registration": "voice-x-20270101/release.json",
+  "previousEntryCommit": "36ec9997fa88f5c61865c01bf0f35e9e46276e82",
   "gatewayRestartRequired": false,
-  "validatedAt": "2027-01-01T14:12:53+08:00",
-  "runtimeDifference": "网页和 iOS 共用的 Ultra 用本通已有声线复核说话人。归属不清时给出不确定性，纠正分段时间取整漏标。保留单路火山 2.5 中档、原有叫停策略和设备端模型。"
+  "validatedAt": "2027-01-01T14:58:47+08:00",
+  "runtimeDifference": "本人网页电话可选择 X，按需使用 OpenClaw 的工具、技能和工作区，支持多步任务和可保留的互动讲解。默认 Ultra、单路识别和其他入口原模型保持不变。"
 }
