@@ -1,3 +1,4 @@
+import {resolveSessionModelRef} from 'openclaw/plugin-sdk/model-session-runtime';
 import * as realtimeVoiceSDK from 'openclaw/plugin-sdk/realtime-voice';
 const {getRealtimeVoiceProvider,resolveConfiguredRealtimeVoiceProvider,consultRealtimeVoiceAgent,controlRealtimeVoiceAgentRun}=realtimeVoiceSDK;
 import {createVoiceTasks} from './tasks.mjs';
@@ -10,7 +11,7 @@ export default {
  const caller=client=>client?.internal?.voiceActor?JSON.stringify([client.connId,client.internal.voiceActor.accountId,client.internal.voiceActor.openId,client.internal.voiceActor.sessionKey]):client?.connId;
  const reservations=new Map();
  const deviceContexts=realtimeVoiceSDK.registerRealtimeVoiceDeviceContext?.(api,{reservations});
- const tasks=createVoiceTasks({consult:consultRealtimeVoiceAgent,control:controlRealtimeVoiceAgentRun,agentRuntime:api.runtime.agent,getConfig:()=>api.config,logger:api.logger,subscribe:fn=>api.runtime.events.onAgentEvent(fn)});
+ const tasks=createVoiceTasks({resolveSessionModelRef,consult:consultRealtimeVoiceAgent,control:controlRealtimeVoiceAgentRun,agentRuntime:api.runtime.agent,getConfig:()=>api.config,logger:api.logger,subscribe:fn=>api.runtime.events.onAgentEvent(fn)});
  api.registerGatewayMethod('voice.product.task.start',async({params,client,context,respond})=>{
   let sent=false;
   const started=value=>{if(!sent){sent=true;respond(true,value);}};
