@@ -3,6 +3,7 @@
 import {createHash} from 'node:crypto';
 import {mkdir,readFile,writeFile,chmod} from 'node:fs/promises';
 import {dirname,join,posix,relative} from 'node:path';
+import {build} from 'esbuild';
 import {CLOUD_UPDATES,WEB_FEISHU_UPDATES} from '../lab/gpt-live-h5/web-feishu/changelog.mjs';
 import {buildUi} from './build-ui.mjs';
 import {buildBrowser,buildEntryBootstrap} from './build-browser.mjs';
@@ -70,6 +71,14 @@ export function standaloneText(text) {
 
 export async function packageWeb({connector=false,root,commit,names,target}) {
   const source=async name=>readFile(join(root,name),'utf8');
+  // Only the three board helpers belong in a customer's web package. Import
+  // them directly so even side effects from the workspace SDK are excluded.
+  const boardHelpers=await build({absWorkingDir:root,stdin:{resolveDir:root,contents:[
+    "export {skillDirectory} from '@tanstack/ai-skills/node';",
+    "export {stripFrontmatter} from '@tanstack/ai-skills';",
+    "export {parseSSE} from '@tanstack/ai-utils/http';",
+  ].join('\n')},bundle:true,platform:'node',target:'node22',format:'esm',minify:true,write:false,
+    legalComments:'eof',footer:{js:'/* '+await source('node_modules/@tanstack/ai-skills/LICENSE')+'*/'}});
   const notes=await source(h5+'changelog.mjs');
   const start=notes.indexOf('export function mountChangelog('),end=notes.indexOf('export const ',start);
   if(start<0 || end<start) throw Error('Review the web changelog renderer');
@@ -143,6 +152,7 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
     .replace('./tv-control-policy.mjs','./tool-write-policy.mjs')
     .replace("import {ROBOT_PRESENTATION_INSTRUCTIONS} from '../robot/robot-semantics.mjs';","const ROBOT_PRESENTATION_INSTRUCTIONS='';");
   const overrides=new Map([
+    ['lab/voice-ai.mjs',Buffer.from(boardHelpers.outputFiles[0].contents)],
     [h5+'web-feishu/agent.mjs',await source(h5+'web-feishu/agent.mjs')],
     [h5+'web-feishu/role.mjs',await source(h5+'web-feishu/role.mjs')],
     [h5+'web-feishu/agent-avatar.svg',await source(h5+'web-feishu/agent-avatar.svg')],
