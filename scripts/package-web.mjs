@@ -26,7 +26,7 @@ function excluded(name) {
       /^lab\/gpt-live-h5\/(?:assets\/v-|avatar(?!-state\.mjs))/u.test(name)) return true;
   return name==='lab/realtime-direct-tools/tv-control-policy.mjs' || /^(?:scripts|skills)\//u.test(name) ||
     /^lib\/(?:ios-bindings|phone-provisioning|private-phone-file|conversation-entries)\.mjs$/u.test(name) ||
-    (name.startsWith(h5) && /^(?:tv-|assets\/tv-|ios-|personal-session\.)/u.test(name.slice(h5.length)));
+    (name.startsWith(h5) && /^(?:tv-|assets\/tv-|ios-|personal-session\.|program-sound\.)/u.test(name.slice(h5.length)));
 }
 
 export function webCss(css) {
