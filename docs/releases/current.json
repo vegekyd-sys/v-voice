@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-x-20270101",
-  "version": "voice-x.20270101.2",
-  "entryCommit": "6fd1c09c6ca4c07966fec4ede1f1f20c3f92993a",
-  "deviceEntryCommit": "6fd1c09c6ca4c07966fec4ede1f1f20c3f92993a",
-  "filesSha256": "814b7d6e5f959ed2c14e0d5b9bc7d3284b9d7537c13af1889b17b12b9c9da541",
-  "registration": "voice-x-20270101/release.json",
-  "previousEntryCommit": "36ec9997fa88f5c61865c01bf0f35e9e46276e82",
+  "release": "voice-x-ios-20270101",
+  "version": "voice-x.20270101.3",
+  "entryCommit": "950dc3b88759b10b5267f441995f2ccc796e84fe",
+  "deviceEntryCommit": "950dc3b88759b10b5267f441995f2ccc796e84fe",
+  "filesSha256": "a6d163a84ec12b0787b1cca1169ab3fbe506a15509ee36e7c5728614e8f1104b",
+  "registration": "voice-x-ios-20270101/release.json",
+  "previousEntryCommit": "6fd1c09c6ca4c07966fec4ede1f1f20c3f92993a",
   "gatewayRestartRequired": false,
-  "validatedAt": "2027-01-01T14:58:47+08:00",
-  "runtimeDifference": "本人网页电话可选择 X，按需使用 OpenClaw 的工具、技能和工作区，支持多步任务和可保留的互动讲解。默认 Ultra、单路识别和其他入口原模型保持不变。"
+  "validatedAt": "2027-01-01T16:39:54+08:00",
+  "runtimeDifference": "已开通的个人 iPhone 入口可以手动选择 X，沿用网页电话的 OpenClaw 会话权限、工具、技能和工作区。默认仍是 Ultra，App 原绑定保留。其他电话及设备入口保持原样。"
 }
