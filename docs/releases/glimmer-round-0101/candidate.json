@@ -1,0 +1,21 @@
+{
+  "version": "glimmer-round-0101",
+  "date": "2027-01-01",
+  "title": "微光 · 圆唇",
+  "status": "candidate-validation",
+  "items": [
+    "说到圆唇音时，唇色跟着嘴角收放，轻轻收口也能看清上下唇。",
+    "保留原来的笑容、说话节奏、下牙、对坐动作和衣橱。"
+  ],
+  "base": "d6f3efc5fae26d5e4b4b2e4d8645f6682b744b57",
+  "surface": "personal-web",
+  "provider": "ultra",
+  "productionDeployment": false,
+  "gatewayRestart": false,
+  "portrait": {
+    "sourceCommit": "8ed032a979f559a617975b26e80b0799772b264f",
+    "manifestSha256": "1534a0af0f4f4fa49a8a8aff6770a2173c173ed72458ed35a80fb3991c3deaa6",
+    "assetCount": 19
+  },
+  "validation": "docs/candidates/glimmer-round-0101.md"
+}
