@@ -457,6 +457,7 @@ for (const openRoom of [true,false]) test('two agreeing previews can only pause 
         assert.deepEqual(tools,[]);
         sent.push(messages.at(-1).content);
         const i=reads++;
+        assert.equal(messages[0].content.includes('转为听众'),!openRoom && i<2);
         yield {type:'text',text:i<2 ? await gates[i].promise : 'C'};
       }});
     const first=overlap.observe('A:我');
