@@ -260,6 +260,14 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-ultra-speakers.20270101.1',date:'2027-01-01',
+    title:'Ultra 多人聊天时更容易认出同一个人',status:'released',
+    items:[
+      '几个人轮流说话时，V 会用这通电话里听过的声音核对说话人，减少同一个人说着说着换了编号的情况。',
+      '有人只说了几个字，或人声和电视声混在一起时，V 会参考上下文判断这句话是谁说的。听不清时会保留不确定性。',
+    ],
+  },
+  {
     version:'voice-ultra-turns.20270101.1',date:'2027-01-01',
     title:'Ultra 插话后接着聊',status:'released',
     items:[
