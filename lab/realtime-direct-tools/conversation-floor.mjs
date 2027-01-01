@@ -308,12 +308,19 @@ export function createConversationFloor({floorJudge, now = Date.now, speechYield
     const awaitingFloorAnswer = () => current(s) && s.floor?.state === 'judging' && Boolean(s.floor.answer) && !s.floor.resolved;
     return {
       awaitingFloorAnswer,
-      ...(s.agentYield && {agentYield:true, previewYield(id, acoustic=false) {
+      ...(s.agentYield && {agentYield:true, previewYield(id, acoustic) {
         if (!id || !current(s) || !s.bridge?.agentFloor || !s.playing ||
             s.playback.snapshot()?.responseId!==id ||
             (s.floor?.state==='heard' || s.floor?.state==='judging') && s.floor.responseId!==id) return false;
         const earlier = s.floor?.state==='judging';
         if (earlier && !(acoustic===true && newerPreview(s,id))) return false;
+        // Only undo an advisory pause before the primary recognizer opens
+        // its own turn. Its decision and timers remain authoritative.
+        if (acoustic===false) {
+          if (s.yieldWait || s.floor?.state==='heard') return false;
+          emit(s,{type:'input.speech.ignored',preservedResponseId:id});
+          return true;
+        }
         // One advisory hold, never a new user turn or an irreversible clear.
         emit(s,{type:'input.speech.yield',responseId:id,...(acoustic===true && {acoustic:true}),...((earlier || !s.yieldWait) && {awaitingOnset:true})});
         return true;

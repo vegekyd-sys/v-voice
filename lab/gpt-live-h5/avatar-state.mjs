@@ -27,6 +27,9 @@ export function taskActivity(name, args = {}) {
 }
 export function createAvatarTasks() {
   const pending = new Map();
+  // Display-only runs. Never count them as another job, enable Cancel or
+  // trigger the avatar's "success" reaction for a single internal step.
+  const work = new Map();
   // Start time and backend stage outlive clear(): presentation recovery
   // replays the same pending calls, which must not restart their clocks.
   const details = new Map();
@@ -34,7 +37,13 @@ export function createAvatarTasks() {
   return {
     consume(event, now = Date.now()) {
       if (typeof event?.callId !== 'string' || !event.callId) return;
-      if (event.type === 'tool.call') {
+      if (event.type === 'work.activity') {
+        if (event.stage === 'end') work.delete(event.callId);
+        else {
+          const old = work.get(event.callId);
+          work.set(event.callId, {callId:event.callId, stage:event.stage, startedAt:old?.startedAt ?? now});
+        }
+      } else if (event.type === 'tool.call') {
         const activity = Object.hasOwn(ACTIVITY_LABELS, event.activity) || event.activity === 'control'
           ? event.activity : taskActivity(event.name);
         if (activity !== 'control' && !pending.has(event.callId)) pending.set(event.callId, activity);
@@ -50,8 +59,9 @@ export function createAvatarTasks() {
         completion = {id:event.callId, ok:event.type === 'tool.result' && !event.failed && !event.cancelled};
       }
     },
-    clear() { pending.clear(); completion = null; },
-    reset() { pending.clear(); details.clear(); completion = null; },
+    clear() { pending.clear(); work.clear(); completion = null; },
+    reset() { pending.clear(); work.clear(); details.clear(); completion = null; },
+    get work() { return [...work.values()]; },
     list(now = Date.now()) {
       return [...pending].map(([callId, activity]) => ({callId, activity, startedAt: details.get(callId)?.startedAt ?? now,
         stage: details.get(callId)?.stage ?? null, step: details.get(callId)?.step ?? 0,...(details.get(callId)?.afterCall?{afterCall:true}:{}),...(details.get(callId)?.resultsIn?{resultsIn:details.get(callId).resultsIn}:{}),...(details.get(callId)?.execution?{execution:details.get(callId).execution}:{})}));

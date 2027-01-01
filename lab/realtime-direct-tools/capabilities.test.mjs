@@ -88,16 +88,21 @@ test('who redials a lost call, who sees pictures and who gets the extra browser 
   const iphone={userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'};
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>iphoneBrowserEcho(m,iphone)),['gemini-4-live']);
   // (Ultra through SeedRealtime, which has its call while the camera is shared: camera-handover.mjs.)
-  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).directVision),['seedrealtime','gemini-4-live','ultra']);
+  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).directVision),['seedrealtime','gemini-4-live','ultra','x']);
   // A model only reads sharp frames if it looks at frames at all.
   for(const m of Object.keys(MODEL_TRAITS))if(modelTraits(m).sharpFrames)assert.equal(modelTraits(m).directVision,true,m);
-  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).proactiveSpeech),['seedrealtime','gemini-4-live','ultra']);
+  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).proactiveSpeech),['seedrealtime','gemini-4-live','ultra','x']);
   // A model that cannot see hands the call to one that can, whose traits are the call's meanwhile.
   for(const m of Object.keys(MODEL_TRAITS))if(modelTraits(m).seeingVoice)assert.equal(modelTraits(modelTraits(m).seeingVoice).directVision,true,m);
-  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).seeingVoice),['ultra']);
+  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).seeingVoice),['ultra','x']);
   // Stable models (SeedDuplex, GPT Live 1.1) keep what their own model names in a picture.
   assert.deepEqual(Object.keys(MODEL_TRAITS).filter(m=>modelTraits(m).visualSubjects==='judged'),['seedrealtime','gemini-4-live']);
-  assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:'link-loss',seedrealtime:'link-loss','gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any','gpt-live-12':'any',ultra:'link-loss'});
+  assert.deepEqual(Object.fromEntries(Object.keys(MODEL_TRAITS).map(m=>[m,modelTraits(m).redial??null])),{seeduplex:'link-loss',seedrealtime:'link-loss','gemini-4-live':'link-loss',grok:null,'gpt-live-11':'any','gpt-live-12':'any',ultra:'link-loss',x:'link-loss'});
+});
+
+test('X inherits the Ultra audio transport and is the only workspace route',()=>{
+  assert.deepEqual(modelTraits('x'),{...modelTraits('ultra'),workspace:true});
+  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(id=>modelTraits(id).workspace),['x']);
 });
 
 test('a Candidate sets only the lesson traits, and only to their values; unset is production',()=>{
@@ -115,8 +120,8 @@ test('a Candidate sets only the lesson traits, and only to their values; unset i
   assert.throws(()=>traitsWith(JSON.stringify({doubao:{explains:'speech'}})),/Unknown model/u);
 });
 
-test('only Ultra owns its tool turns, including when another voice takes the camera',()=>{
-  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(id=>modelTraits(id).ownsToolTurns),['ultra']);
+test('Ultra and X own their tool turns, including when another voice takes the camera',()=>{
+  assert.deepEqual(Object.keys(MODEL_TRAITS).filter(id=>modelTraits(id).ownsToolTurns),['ultra','x']);
   for(const id of ['seedrealtime','seeduplex','gpt-live-11','gemini-4-live']){
     assert.equal(modelTraits(id).taskPromise,'judged',id);
   }

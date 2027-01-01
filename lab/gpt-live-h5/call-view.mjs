@@ -1,4 +1,5 @@
 import {orderedTranscriptRows} from './transcript-presentation.mjs';
+import {emptyScene} from './board-scene.mjs';
 // The page's single view state. app.js (the call engine) writes it; the React
 // UI (ui-bundle.mjs) reads it. Pure data: no DOM, no network, no timers.
 
@@ -7,6 +8,28 @@ export const THINKING_MS = 12000;
 
 const NORMAL = new Set(['拨号后，直接说话。', 'V 正在听，直接说话就好', '正在连接 V…']);
 export const TASK_LABELS = Object.freeze({memory: '查记忆', web: '查询网页', calendar: '查日程', background: '后台处理'});
+
+const WORK_LABELS = Object.freeze({
+  catalog:'在找合适的工具', guide:'在看使用说明', files:'在翻项目文件', read:'在读文件',
+  write:'在修改文件', run:'在运行程序', app:'在准备互动页面', use:'在调用工具',
+  search:'在网上查资料', page:'在读网页原文', review:'在核对结果',
+  document:'在写文档', save:'在保存内容', video:'视频正在生成', image:'图片正在生成',
+});
+
+// Keep a long creation visible when the caller asks a second question.
+// Native tasks retain their own controls in the status line above the chat.
+export function workLine(state, now = Date.now()) {
+  if (state.call !== 'connected' || (!state.work?.length && !state.tasks.length)) return null;
+  const runs = (state.work ?? []).filter(run => Object.hasOwn(WORK_LABELS,run.stage));
+  const run = runs.find(r => r.stage === 'video' || r.stage === 'image') ?? runs.at(-1);
+  const task = state.tasks.at(-1);
+  if (!run && !task) return null;
+  const phone = task && phonePresentation(task);
+  const text = run ? WORK_LABELS[run.stage] : phone?.text ??
+    (task.stage ? '正在' + task.stage : {web:'在网上查资料', memory:'在翻之前的记录', calendar:'在看日程'}[task.activity] ?? '在后台处理');
+  const elapsed = now - (run ?? task).startedAt;
+  return {text, canTalk:elapsed >= 10000 && !phone?.needsApproval && !state.muted};
+}
 
 /** A page status sentence, reduced to a few words for the one status line. */
 export function messageDisplay(text, tone = 'info') {
@@ -202,7 +225,7 @@ export const INITIAL_VIEW = Object.freeze({
   dial: {disabled: true, label: '拨号'}, stopLabel: '结束通话', badge: '连接中',
   statusText: '拨号后，直接说话。', statusTone: 'info', message: null, entry: null, homeNote: null, homeNoteTone: 'info',
   speaker: {multi: false, people: [], lastSpeakerId: null, listenOnly: false, status: null},
-  tasks: [], cancelEnabled: false,
+  tasks: [], work: [], cancelEnabled: false,
   transcript: {history: [], current: []},
   callerCaption: '', listening:null,
   composer: {enabled: false, open: false}, muted: false, outputMuted: false,
@@ -216,6 +239,7 @@ export const INITIAL_VIEW = Object.freeze({
   reading: false,
   // The call board (board-scene.mjs); null until the director draws something.
   board: null,
+  boardApp: null, // Live relay only. Never part of the recorded board.
   // Where V's voice is on the board (board-scene.mjs spokenProgress); null when V is not speaking.
   // Every page of the call's canvas ({zones, active}); null where there is only the one page.
   boardCanvas: null,
@@ -231,12 +255,57 @@ export function createCallView(initial = {}) {
     const next = typeof patch === 'function' ? patch(state) : patch;
     if (!next || Object.keys(next).every(key => Object.is(state[key], next[key]))) return;
     state = {...state, ...next};
+    // A drawing can follow the component. Bind to the first real sheet
+    // once, without writing executable content into its scene or replay.
+    const {boardApp, board} = state;
+    // A whole report mustn't push a new image or film several screens
+    // down. Keep the document on a neighbouring sheet in either order.
+    if (boardApp?.renderDocument && (!boardApp.page || boardApp.page.serial === board?.serial) &&
+        board?.blocks?.some(block => block.t === 'work')) {
+      const page = {...emptyScene(), serial:'doc-' + boardApp.serial, title:boardApp.title};
+      state.boardApp = {...boardApp, page};
+    } else if (boardApp && !boardApp.page && (board?.title || board?.blocks?.length))
+      state.boardApp = {...boardApp, page:board};
     for (const listener of listeners) listener();
   };
   return {
     get: () => state,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     set,
+    boardEvent(value, receipt, now, renderMarkdown) {
+      const {boardApp:old} = state;
+      const board = state.board?.title || state.board?.blocks?.length ? state.board : null;
+      const {action, id} = value;
+      if (action === 'preparing') {
+        const base = old ?? {id, title:'一起试试', page:board, fromBlank:!board};
+        set({boardApp:{...base, draft:id, reading:value.reading}});
+      } else if (action === 'discard') {
+        if (old?.draft === id) set({boardApp:old.html || old.renderDocument ? {...old, draft:null, reading:false} : null});
+      } else if (action === 'close') {
+        set({boardApp:null});
+        receipt({shown:false, text:'closed'});
+      } else if (action === 'document' && typeof renderMarkdown === 'function' &&
+                 typeof value.markdown === 'string' && value.markdown.trim()) {
+        const title=value.markdown.trim().match(/^#{1,3}[ \t]+([^\n]+)/u)?.[1].trim().slice(0,48) || board?.title || '讲解资料';
+        set({boardApp:{id,serial:id,page:board,fromBlank:!board,title,receipt,
+          renderDocument:node=>renderMarkdown(node,value.markdown)}});
+      } else if (action === 'open' && typeof value.html === 'string') {
+        // A second open may only refine the caption. Acknowledge it with
+        // the live state, without remounting the program or replaying a tap.
+        const sameTitle = old?.title === value.title;
+        const same = sameTitle && old?.html === value.html;
+        // An aside can open another sheet while V is editing. Keep the
+        // revised program on the sheet where the edit was announced.
+        const keepSheet = same || old?.draft && (!old.html || sameTitle);
+        const page = keepSheet ? old.page : board;
+        const fromBlank = !page || old?.fromBlank && old.page?.serial === page.serial;
+        set({boardApp:{id, serial:same ? old.serial : id, page, fromBlank, title:value.title, note:value.note,
+          html:value.html, saved:value.saved, receipt,
+          ...(value.asset && {asset:value.asset,loadAsset:value.loadAsset})}});
+      } else if (old?.html && (action === 'click' || action === 'inspect')) {
+        set({boardApp:{...old, id, button:value.button, until:now+3500, receipt}});
+      } else receipt({shown:false,error:'not-open'});
+    },
     listening(event, at = Date.now()) {
       const current = state.listening ?? {lane:'starting', missed:[], count:0};
       const {kind, reference, reason, id, via, voice, hint, left} = event;

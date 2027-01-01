@@ -631,3 +631,222 @@ test('page one is ready before the second search batch; an interruption does not
   const {spokenProgress} = await import('./board-scene.mjs');
   assert.deepEqual(spokenProgress(director.scene('a'),'谢谢，接下来聊别的。',8).ahead,[]);
 });
+
+test('a verified lab page can complete a cached or in-flight prefetch miss with one authorized search', async () => {
+  for (const concurrent of [true,false]) {
+    const query='黑枕黄鹂';
+    let asked=0, wikipedia=0;
+    const finder=createPhotoFinder({lookup,languages:['zh'],fetchImpl:async url=>{
+      if (url.includes('api.php')) { wikipedia++; return json(pages({title:query})); }
+      if (url==='https://birds.example/page') return html('<title>黑枕黄鹂</title><img alt="黑枕黄鹂" src="/bird.jpg">');
+      if (url==='https://birds.example/bird.jpg') return image(distinct());
+      throw Error('unexpected');
+    }});
+    const search=async term=>{asked++; assert.equal(term,query);return {results:[{url:'https://birds.example/page'}]};};
+    const pending=finder.find(query);
+    if (!concurrent) {
+      assert.equal(await pending,null);
+      assert.equal(await finder.find(query,{search}),null);
+      assert.equal(await finder.find(query,{search,completePrefetch:true,signal:AbortSignal.abort()}),null);
+    }
+    assert.equal(asked,0);
+    const lookupPage=()=>finder.find(query,{search,completePrefetch:true});
+    const [none,a,b]=await Promise.all([pending,lookupPage(),lookupPage()]);
+    assert.equal(none,null);
+    assert.equal(a?.host,'birds.example');
+    assert.equal(a,b);
+    assert.equal(await lookupPage(),a);
+    assert.equal(asked,1);
+    assert.equal(wikipedia,1);
+  }
+});
+
+test('a complete miss or an encyclopedia success never repeats a web search', async () => {
+  for (const found of [false,true]) {
+    let asked=0;
+    const finder=createPhotoFinder({lookup,languages:['zh'],fetchImpl:async url=>url===thumb?image():json(pages({title:'黄河',...(found&&{thumbnail:{source:thumb}})}))});
+    const search=async ()=>{asked++;return {results:[]};};
+    await finder.find('黄河');
+    for (let i=0;i<3;i++) assert.equal(Boolean(await finder.find('黄河',{search,completePrefetch:true})),found);
+    assert.equal(asked,found?0:1);
+  }
+});
+
+test('a lab page may use the exact on-screen subject, never another label or a guessed keyword',async()=>{
+  const query='候鸟展馆 建筑 外观';
+  for(const subject of ['候鸟展馆','另一座建筑',query,undefined]){
+    const asked=[];
+    const finder=createPhotoFinder({lookup,languages:['zh'],fetchImpl:async url=>{
+      if(url===thumb)return image(distinct());
+      const title=new URL(url).searchParams.get('titles');
+      asked.push(title);
+      return json(pages({title,...(title==='候鸟展馆'?{thumbnail:{source:thumb}}:{})}));
+    }});
+    await finder.find(query);
+    const result=await finder.find(query,{completePrefetch:true,subject,search:async()=>({results:[]})});
+    assert.equal(Boolean(result),subject==='候鸟展馆');
+    assert.deepEqual(asked,subject==='候鸟展馆'?[query,subject]:[query]);
+  }
+});
+
+test('regular web pages carry the subject as caption, even when the board requested artwork',async()=>{
+  for(const [query,subject,expected] of [
+    ['候鸟展馆 官方照片','候鸟展馆',true],
+    ['候鸟展馆 官方照片','展馆',false],
+    ['候鸟展馆 官方照片',undefined,false],
+    ['候鸟展馆 南门 照片','候鸟展馆',false],
+    ['候鸟展馆 2023 海报','候鸟展馆',false]
+  ]){
+    const calls=[];
+    const finder=createPhotoFinder({lookup,languages:[],fetchImpl:async url=>{
+      if(url==='https://birds.example/page')return html('<img alt="候鸟展馆" src="/building.png">');
+      if(url==='https://birds.example/building.png')return image(distinct());
+      throw Error('Unexpected');
+    }});
+    const picture=await finder.find(query,{completePrefetch:true,subject,
+      search:async term=>{calls.push(term);return {results:[{url:'https://birds.example/page'}]};}});
+    assert.equal(Boolean(picture),expected,query);
+    assert.deepEqual(calls,[subject==='候鸟展馆'?query.slice(0,query.lastIndexOf(' ')):query]);
+  }
+});
+
+test('a reference page must match the board subject in its title before using a shorter image caption',async()=>{
+  for(const title of ['云雀','其他鸟类']){
+    const asked=[];
+    const finder=createPhotoFinder({lookup,languages:[],fetchImpl:async url=>{
+      if(url==='https://www.britannica.com/lark')return html('<title>'+title+'</title><img alt="云雀" src="/lark.jpg">');
+      if(url.endsWith('lark.jpg'))return image(distinct());
+      throw Error('Unexpected');
+    }});
+    const r=await finder.find('云雀 鸣禽 照片',{subject:'云雀',completePrefetch:true,
+      search:async q=>{asked.push(q);return {results:[{url:'https://www.britannica.com/lark'}]};}});
+    assert.equal(Boolean(r),title==='云雀');
+    assert.deepEqual(asked,['云雀 鸣禽']);
+  }
+});
+
+test('an alternate edition can supply the lead picture only for the same independently listed article',async()=>{
+  const original='https://baike.sogou.com/birds/lark';
+  const mobile='https://mobile.sogou.com/birds/lark';
+  const query='云雀 鸣禽 照片';
+  for(const mode of ['match','absent','other site','another path','query','wrong subject','unlabelled','unrelated title','unrelated photo','ambiguous','private','no caption']){
+    const edition=mode==='other site'?mobile.replace('sogou.com','example.org'):mobile;
+    const canonical=mode==='another path'?original+'/other':mode==='query'?original+'?item=2':original;
+    const share=mode==='private'?'https://intranet.example/photo.jpg':'https://pictures.example/lark.jpg';
+    const page='<title>'+(mode==='unrelated title'?'夜莺':'云雀')+' · 鸟类百科</title>'+
+      '<link rel="canonical" href="'+canonical+'">'+(mode==='ambiguous'?'<link rel="canonical" href="'+original+'/other">':'')+
+      (mode==='unlabelled'?'':'<meta content="'+(mode==='wrong subject'?'百云雀':'云雀')+'" property="og:title">')+
+      '<meta property="og:image" content="'+share+'?width=900">'+
+      '<img src="'+(mode==='unrelated photo'?'/unrelated.jpg':share+'?width=350')+'">';
+    const calls=[];
+    const search=async()=>({results:[{url:edition},...mode==='absent'?[]:[{url:original+'?source=web'}]]});
+    const finder=createPhotoFinder({lookup,languages:[],fetchImpl:async url=>{
+      calls.push(url);
+      if(url===edition)return html(page);
+      if(url===share+'?width=900')return image(distinct());
+      throw Error('Unavailable');
+    }});
+    const found=await finder.find(query,{subject:mode==='no caption'?undefined:'云雀',completePrefetch:true,search});
+    assert.equal(Boolean(found),mode==='match',mode);
+    assert.equal(calls.includes(share+'?width=900'),mode==='match',mode);
+    assert.ok(!calls.includes(canonical),'never fetch an address supplied as metadata');
+  }
+});
+
+test('the exact caption may follow its category, but never match within a longer name',async()=>{
+  for(const [query,ok] of [['鸣禽 云雀 官方 图片',true],['鸣禽 官方 云雀',true],['鸣禽 百云雀 图片',false]]){
+    const asked=[];
+    const finder=createPhotoFinder({lookup,languages:[],fetchImpl:async url=>{
+      if(url==='https://www.britannica.com/lark')return html('<title>云雀</title><img alt="云雀" src="/lark.jpg">');
+      if(url.endsWith('lark.jpg'))return image(distinct());
+      throw Error('Unexpected');
+    }});
+    const r=await finder.find(query,{subject:'云雀',completePrefetch:true,
+      search:async q=>{asked.push(q);return {results:[{url:'https://www.britannica.com/lark'}]};}});
+    assert.deepEqual(asked,[ok?'云雀 鸣禽':query]);
+    assert.equal(Boolean(r),ok);
+  }
+});
+
+test('a numbered reference article can supply the matching figure but never its site background',async()=>{
+  for(const [id,title,file,yes]of [['178','0178 云雀','0178',true],['178','0187 云雀','0178',false],
+    ['178','0178 云雀','0179',false],['178','0178 夜莺','0178',false],['other','0178 云雀','0178',false]]){
+    const page='https://www.britannica.com/bird/'+id;
+    const requests=[];
+    const finder=createPhotoFinder({lookup,languages:[],fetchImpl:async url=>{
+      if(url===page)return html('<title>'+title+'</title><meta property="og:image" content="/site_bg.png"><img src="/photos/'+file+'.png">');
+      requests.push(url);
+      return image(distinct(),'image/png');
+    }});
+    const r=await finder.find('云雀 官方 图片',{subject:'云雀',completePrefetch:true,search:async()=>({results:[{url:page}]})});
+    assert.equal(Boolean(r),yes,title);
+    assert.deepEqual(requests,yes?['https://www.britannica.com/photos/0178.png']:[]);
+  }
+});
+
+test('a refused result can use the same authorized public search without reusing the wrong image',async()=>{
+  const calls=[];
+  const finder=createPhotoFinder({lookup,languages:[],fetchImpl:async url=>{
+    if(url.includes('/bird-'))return html('<title>云雀</title><img alt="云雀" src="'+url.slice(-1)+'.png">');
+    return image(distinct(),'image/png');
+  }});
+  const search=async q=>{calls.push(q);return {results:[{url:'https://www.britannica.com/bird-'+calls.length}]};};
+  const key='鸣禽 云雀 图片',subject='云雀';
+  const first=await finder.find(key,{search,subject,completePrefetch:true});
+  const next=await finder.again(key,{why:'check',search,subject});
+  assert.deepEqual(calls,['云雀 鸣禽','云雀 鸣禽']);
+  assert.notDeepEqual(first.from,next.from);
+});
+
+test('a timed out page or replacement can be retried without resurrecting refused artwork',async()=>{
+  const key='云雀 图片', events=[];
+  let attempt=0;
+  const finder=createPhotoFinder({lookup,languages:[],timeoutMs:35,observe:e=>events.push(e),
+    fetchImpl:async (url,{signal})=>{
+      if(!url.includes('/bird-'))return image(distinct(),'image/png');
+      if(attempt%2===1)return new Promise((_,reject)=>{
+        signal.throwIfAborted();
+        signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+      });
+      return html('<title>云雀</title><img alt="云雀" src="'+attempt+'.png">');
+    }});
+  const options={subject:'云雀',completePrefetch:true,search:async()=>({
+    results:[{url:'https://www.britannica.com/bird-'+(++attempt)}]})};
+  for(const action of ['find','again']){
+    assert.equal(await finder[action](key,options),null);
+    assert.equal(finder.settled(key),false);
+    assert.equal(events.at(-1).why,'timeout');
+    const picture=await finder.find(key,options);
+    assert.equal(finder.settled(key),true);
+    assert.deepEqual(picture.from,['https://www.britannica.com/'+attempt+'.png']);
+  }
+  assert.equal(attempt,4);
+  assert.equal(await finder.again(key,{...options,search:async()=>({results:[]})}),null);
+  assert.equal(finder.settled(key),true);
+  assert.equal(await finder.find(key,options),null);
+  assert.equal(attempt,4);
+});
+
+test('a slow authorized source can use the full caption once, under the same deadline',async()=>{
+  const key='云雀 官方照片',subject='云雀';
+  const first='https://www.britannica.com/unresponsive';
+  const second='https://birds.example/lark';
+  const requests=[],terms=[];
+  const finder=createPhotoFinder({lookup,languages:[],timeoutMs:200,pictureTimeoutMs:8,
+    fetchImpl:async (url,{signal})=>{
+      requests.push(url);
+      if(url===first)return new Promise((_,reject)=>{
+        signal.throwIfAborted();
+        signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+      });
+      if(url===second)return html('<title>云雀</title><img src="/lark.png" alt="云雀">');
+      return image(distinct(),'image/png');
+    }});
+  const found=await finder.find(key,{subject,completePrefetch:true,search:async words=>{
+    terms.push(words);
+    return {results:(words===key?[first,second]:[first]).map(url=>({url}))};
+  }});
+  assert.equal(found?.source,'birds.example');
+  assert.deepEqual(terms,[subject,key]);
+  assert.deepEqual(requests,[first,second,'https://birds.example/lark.png']);
+});

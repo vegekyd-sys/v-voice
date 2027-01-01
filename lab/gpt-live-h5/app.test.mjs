@@ -1561,12 +1561,13 @@ test('GPT Live 1.2 dials with its own voice preference, leaving 1.1 alone',async
 async function lossFixture(t, extra={}) {
   const relays=[], dials=[], outputs=[], mic=track();
   const f=await fixture(t,{
+    ...(extra.x && {search:'?entry=tianyi&model=x'}),
     ...(extra.ui && {contentView:{reset(){},render(){}},mountCallUi:(_document,_view,ui)=>{extra.ui.actions=ui.actions;}}),
     api:(route,payload,result)=>{
-      if (route==='status') return {ready:true,defaultModel:'ultra',models:[{id:'ultra',available:true,nativeTransport:'gateway-relay'}]};
+      if (route==='status') return {ready:true,defaultModel:'ultra',models:(extra.x?['ultra','x']:['ultra']).map(id=>({id,available:true,nativeTransport:'gateway-relay'}))};
       if (route!=='session') return result;
       dials.push(payload);
-      return {...result,transport:'gateway-relay',provider:'ultra',...(extra.review && {agentYield:true}),
+      return {...result,transport:'gateway-relay',provider:payload.model,...(extra.review && {agentYield:true}),
         ...(payload.resumed && extra.continued ? {continued:true,replay:extra.replay} : {})};
     },
     getUserMedia:async()=>stream([mic]),
@@ -1581,8 +1582,9 @@ async function lossFixture(t, extra={}) {
   return {...f,relays,dials,outputs,mic,settle};
 }
 
-test('Ultra listening events stay in one web call and outside of captions',async t=>{
-  const f=await lossFixture(t);
+for(const model of ['ultra','x']) test(model+' listening events stay in one web call and outside of captions',async t=>{
+  const f=await lossFixture(t,{x:model==='x'});
+  assert.equal(f.dials[0].model,model);
   const send=(event,id='voice-1')=>f.relays[0].onEvent({type:'listening.state',voiceSessionId:id,...event});
   send({kind:'observing'},'wrong-call');
   assert.equal(f.view.get().listening,null);

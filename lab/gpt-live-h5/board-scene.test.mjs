@@ -380,6 +380,12 @@ test('gallery pictures keep their shape in level rows that fit the room', () => 
   assert.ok(phone.rows.every(row => (336 - 14 * (row.length - 1)) / row.reduce((sum, at) => sum + [1.5, 2 / 3, 0.56, 2.34, 1, 0.75][at], 0) >= 90));
   // With room to spare a row stops at the cap rather than growing without end.
   assert.deepEqual(galleryLayout([0.7, 1.5], 1400, {...room}).height, 380);
+  // Keep a pair together across the first caption update, provided both pictures fit.
+  const pair = (width, label) => galleryLayout([1200 / 630, 1], width, {height: 260, floor: 110, gap: 14, label, budget: 528});
+  for (const label of [22, 46]) {
+    assert.deepEqual(pair(336, label).rows, [[0, 1]]);
+    assert.deepEqual(pair(250, label).rows, [[0], [1]]);
+  }
   // Before the width is known: two to a row.
   assert.deepEqual(galleryLayout([1, 1, 1], 0).rows, [[0, 1], [2]]);
   assert.deepEqual(galleryLayout([], 500).rows, []);

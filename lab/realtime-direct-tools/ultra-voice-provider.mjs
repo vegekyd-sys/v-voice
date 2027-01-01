@@ -24,6 +24,7 @@ import {extractResultSummary, speakableResult} from '../gpt-live-h5/result-prese
 import {albumPicture} from '../gpt-live-h5/board-album.mjs';
 import {createSpeechEvidence} from './speech-evidence.mjs';
 import {correctionDelay} from './conversation-floor.mjs';
+import {createPhoneHarness} from './voice-harness.mjs';
 import {ConversationTools} from './conversation-tools.mjs';
 import {randomUUID} from 'node:crypto';
 import {VolcAsrStream} from '../volc-speaker/volc-asr.mjs';
@@ -50,27 +51,37 @@ const ROOM_TURN = '【免提现场，联系前后半句和你刚说的话。对�
 const ROOM_OVERLAP = '【免提现场，你还在讲，旁聊或只是附和用 - 续播；对方要接话还没说完用 … 静听；说完需要你回应就接住。】';
 
 /** How a reply is to be written when every word of it is said aloud as written. The bridge's own, like a model's persona. */
-export const ULTRA_SPEECH_RULES = `# 你在打电话
+const ULTRA_TOOLS = '先判断用户要办的事，按原本需要选择工具。voice 是同时发出的口语，不是另一个行动。首次需要让对方等候时，用与对方相同的语言，极短地接住具体目标，写在首个调用的 voice 里，正文留空。对方不想被打扰、马上就有答案、已经接过话、继续同一件事或重试时写空字符串。不许声称还未发生的结果。能一起查的独立资料一次查完。结果回来只说新发现。';
+const X_TOOLS = '新要求要动手时，包括插话，先用一句短话说准备做什么。写在首个工具的第一个参数 voice 里，正文留空，同轮动手。并行只说一次。中途只在有新成果时用 voice 顺口说一句，不单发正文报进度。等候、重试、重复的下一步或对方要求安静时留空。收尾只补还没说过的结果或卡点，通常一句话。别念工具名、文件名、代码和未证实的结果。能直接答就直接答。';
+function speechRules(project) {
+  return `# 你在打电话
 你写的每一个字都会马上用 V 的声音念给对方听，所以：
 - 像当面聊天一样说话：口语，第一句要短，先接住对方的话或者先给结论。寒暄、确认、一句话能答的，就说一两句。
 - 不用列表、编号、标题、括号注释、表情、markdown、网址和代码；数字、日期、时间、单位写成口语里怎么说。
-- 先判断用户要办的事，按原本需要选择工具。voice 是同时发出的口语，不是另一个行动。首次需要让对方等候时，用与对方相同的语言，极短地接住具体目标，写在首个调用的 voice 里，正文留空。对方不想被打扰、马上就有答案、已经接过话、继续同一件事或重试时写空字符串。不许声称还未发生的结果。能一起查的独立资料一次查完。结果回来只说新发现。
+- ${project ? X_TOOLS : ULTRA_TOOLS}
 - 对方的话是语音识别出来的，可能有错字，也可能被截在半句：话还悬着、在想词或下一句才能补全时，只回复一个「…」，不要代补或催问；说完了但没听清才简短问一句。
 ${SINGLE_CALLER}
 - 角色是 system 的插话是这通电话的情况说明，不是对方说的。
-- 你写出来的只有要说给对方听的话：自己的想法、分析、对自己的提醒、对工具结果的判断，一个字都不要写出来（括号里、破折号后面也不行），想好了直接说结论。工具失败了就简单说一句没成，问对方要不要换个办法。`;
+- 你写出来的只有要说给对方听的话：自己的想法、分析、对自己的提醒、对工具结果的判断，一个字都不要写出来（括号里、破折号后面也不行），想好了直接说结论。${project ? '未提交的参数错误自己改。进程退出不代表业务成功，核对原始结果。权限明确不足就说明缺哪项，结果未明不重做。要继续就同轮动手，只有确实在运行才说还在做。' : '工具失败了就简单说一句没成，问对方要不要换个办法。'}`;
+}
+export const ULTRA_SPEECH_RULES = speechRules(false);
+const X_SPEECH_RULES = speechRules(true);
 
 /**
  * Where the call offers no lesson tool (MODEL_TRAITS explains:'speech'), Ultra is the one who explains and thinks:
  * every word of a lesson, an opinion or a plan is its own, and the board draws along with what it says.
  */
-export const ULTRA_OWN_WORDS_RULES = `# 讲解和讨论都是你自己来
+function ownWordsRules(project) {
+  return `# 讲解和讨论都是你自己来
 没有别的模型替你讲，也没有讲稿：对方要你讲解、解释、介绍一个东西，或者问你的看法、要你出主意、比较取舍、定计划、跟你讨论、说没听懂要你换个讲法时，你自己想清楚，直接讲。
 - 聊天和讨论时，接着他最后那句话讲。先给你的判断，带一个最能说明问题的具体理由就停。查到一页材料挑对方真正在问的说，别从头念起。追问就往下说，不重讲上一轮。只有对方想听完整经过、明确要逐项讲或讲长故事时，才展开讲全。
 - 陪小朋友玩时，一次往前走一小步，给他接话的机会。直接对他说，用他认识的东西打比方。画面跟着话走，别为了多配几张图把话拉长。
-- 屏幕会按你说的话自动配上图示和真实照片，说到哪里画到哪里：你不用调用工具出画面，也不要说“我放到屏幕上了”。讲的时候把东西的名字说出来，画面就能跟上你。对方要看某样东西的图（“找出来看看”“给我看看”），直接说出它们的名字讲两句，屏幕会自己找真实照片贴上；只有对方明确要你画一张、生成一张新图时，才用生成图片的工具或交给 delegate_to_v。
+- 屏幕会按你说的话自动配上图示和真实照片，说到哪里画到哪里：你不用调用工具出画面，也不要说“我放到屏幕上了”。讲的时候把东西的名字说出来，画面就能跟上你。对方要看某样东西的图（“找出来看看”“给我看看”），直接说出它们的名字讲两句，屏幕会自己找真实照片贴上；只有对方明确要你画一张、生成一张新图时，才用生成图片的工具${project ? '' : '或交给 delegate_to_v'}。
 - 做图、改图：对方说不对、不好看、不够帅、要更怎样时，改动要大到一眼看得出来，在命令里把要变的地方写具体；整张都不满意就重新做一张，不要在原图上微调。对方说“这两台”“第二张”这种指法，按屏幕素材现状里的编号和先后对上再做，要几样东西就让画面里有几样。图做好后只说 media.see 里真有的东西；没有 see 就只说做好了、请对方看看，不要说你以为改了哪里。
-- 要用今天的信息就先 web_search，要用对方自己的项目、记录、以前的约定就先 memory_search，查完自己讲。真正要办的事（发消息、改日程、做文件、多步调研）才交给 delegate_to_v。`;
+- 要用今天的信息就先 web_search，要用对方自己的项目、记录、以前的约定就先 memory_search，查完自己讲。${project ? '' : '真正要办的事（发消息、改日程、做文件、多步调研）才交给 delegate_to_v。'}`;
+}
+export const ULTRA_OWN_WORDS_RULES = ownWordsRules(false);
+const X_OWN_WORDS_RULES = ownWordsRules(true);
 
 /**
  * Picture hints, as the lesson writer gives them (board-lesson.mjs SCRIPT_INSTRUCTIONS): with them the board draws an
@@ -96,11 +107,31 @@ export const ULTRA_BOARD_HINT_FRAME = `# 画面提示
 const clean = value => String(value ?? '').replace(/\s+/gu, ' ').trim();
 // What makes a piece of text worth saying: a letter, a digit or a Han character.
 const SPEAKABLE = /[\p{L}\p{N}]/u;
+const WORK_QUIET_MS = 4000;
+const WORK_INTERVAL_MS = 10000;
+const WORK_NOTE = '有刚确认的阶段成果才在下一个调用的 voice 里说一句，二十字以内。相同进度、已说过的安排留空。能答就直接答。';
 // Markup a reply may still carry: never read out.
 const unmark = text => text.replace(/[*#`_>|~]+/gu, '').replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1');
 // The words alone: the final text of an utterance adds punctuation its partials lack.
 const words = text => String(text ?? '').replace(/[\s\p{P}\p{S}]/gu, '');
 const count = text => Array.from(words(text)).length;
+// Keep the lookup and its identifiers for follow-ups, without sending
+// a prior tool index or a whole guide back on every new question.
+// Actual tool results (e.g. a route or counts) are still conversation data.
+function priorLookup(content,call) {
+  try {
+    const r=JSON.parse(content);
+    const input=JSON.parse(call.function.arguments);
+    if (r.ok && input.tool==='exec' && /(?:^|\s)--help\s*$/u.test(input.args?.command))
+      return JSON.stringify({ok:true,help:'已读，按需重查。'});
+    if (r.guide || r.matches || r.skillNames) return JSON.stringify({
+      ok:r.ok,skill:r.skill,reference:r.reference,next:r.next,
+      matches:r.matches?.map(({tool,skill,gateway})=>({tool,skill,gateway})),
+    });
+  } catch {}
+  return content;
+}
+
 const joinedText = (first,text) => first ? `${first}${/[\p{P}]$/u.test(first) ? '' : '，'}${text}` : text;
 
 /**
@@ -340,7 +371,7 @@ export async function ultraChatFromNexus({standard = false, load = () => import(
  */
 export function createUltraChat({model = ULTRA_MODEL, effort = 'low', fetchImpl, timeoutMs = 30000, maxTokens} = {}) {
   if (typeof fetchImpl !== 'function') return null;
-  return async function* chat({messages, tools = [], signal, maxTokens: budget = maxTokens, temperature = 0.6, dispatcher, disposition=false}) {
+  async function* chat({messages, tools = [], signal, maxTokens: budget = maxTokens, temperature = 0.6, dispatcher, disposition=false}) {
     const controller = new AbortController(), abort = () => controller.abort();
     if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once: true});
     const timer = setTimeout(abort, timeoutMs);
@@ -380,7 +411,9 @@ export function createUltraChat({model = ULTRA_MODEL, effort = 'low', fetchImpl,
       }
       if (calls.size) yield {type: 'tools', calls: [...calls.values()].filter(call => call.name).map(call => ({...call, id: call.id || `call_${randomUUID()}`}))};
     } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
-  };
+  }
+  chat.withWorkspace=options=>createPhoneHarness({...options,model,effort,fetchImpl,timeoutMs,maxTokens,endpoint:ULTRA_ENDPOINT});
+  return chat;
 }
 
 const spokenNames=new Map([['shanghai','上海话（吴语）'],['ja','日语'],['ko','韩语'],
@@ -678,6 +711,18 @@ const AFTER_SPEECH_WAIT_MS = 60_000, AFTER_SPEECH_HOLD_MS = 1200;
 // working counts; a new sentence never restarts a long wait.
 const TOOL_WAIT_MS = 450;
 const PENDING_TOOL = JSON.stringify({status: 'running'});
+const PROJECT_PENDING=JSON.stringify({status:'running',delivery:'仍在执行，完成后会主动回传。先答新问题，不再提交。'});
+// Attached only to a continuation that spans a caller turn. The model
+// decides whether new words are a correction, a cancellation or an aside.
+const RESUME_PROJECT='按最新要求接着做未完部分，已完成的沿用原结果，已回答的插话不用再答。对方取消就停。';
+function projectRecovery(task) {
+  if (task?.shown) return '结果已经放在讲解里了。';
+  if (task?.verified) return '内容已经写好，也核对过了。';
+  if (task?.files) return '文件已经生成了，接下来的操作还没确认。';
+  if (task?.partial) return '已经有一份了，还有部分内容没核实，我先保留这一份。';
+  if (task?.unknown) return '这一步还没收到确认，我先不重复提交。';
+  return '这一步没拿到可确认的结果，先停在这里。';
+}
 // Telling something with pauses: the caller went on within RESUME_MS of their own words' end, twice in TELLING_WINDOW_MS.
 // Then a pause gets PATIENCE_MS more before V answers (12-13: the caller went on 0.4–1 s after most of their pauses).
 const RESUME_MS = 1600, TELLING_WINDOW_MS = 30_000, PATIENCE_MS = 1500;
@@ -710,7 +755,7 @@ export class UltraVoiceBridge {
    * recognizer's partial must stay the same before the answer is started on it (0: only once the utterance ends).
    * `bargeInChars`: how much the caller must have said over V before V stops (a short "嗯" does not stop V).
    */
-  constructor(request, {chat, speak, speech3, room, turnEar, agentFloor = false, turnContext = false, nativeDisposition = false, resume, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, roomSpeculateMs, bargeInChars = 3, historyChars, contextTokens = ULTRA_CONTEXT_TOKENS, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
+  constructor(request, {chat, workspace, speak, speech3, room, turnEar, agentFloor = false, turnContext = false, nativeDisposition = false, resume, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, roomSpeculateMs, bargeInChars = 3, historyChars, contextTokens = ULTRA_CONTEXT_TOKENS, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
     this.stoppedAt = -Infinity; this.playbackWaiters = new Set(); this.responses = new Set(); this.lastFinalAt = -Infinity; this.resumes = []; this.pendingTurn = null;
     Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, roomSpeculateMs, bargeInChars, historyChars, contextTokens, toolWaitMs, now});
     // Words over V's speech are weighed by V's own reply to them (conversation-floor.mjs): side talk gets "-", nothing said.
@@ -726,6 +771,13 @@ export class UltraVoiceBridge {
     this.wordless = ['drop', 'log', 'off'].includes(request.wordless) ? request.wordless : 'log';
     this.evidence = this.wordless === 'off' ? null : createSpeechEvidence({sampleRate: 16000,harmonics:request.agentYield===true});
     this.tools = voiceTools(request.tools);
+    if (workspace) {
+      this.workspace=workspace;
+      const primary=this.tools;
+      const harness=chat.withWorkspace({workspace,describe:voiceTools,definitions:request.tools ?? [],
+        invoke:call=>this.invoke(call)});
+      this.chat=input=>input.tools===primary && !this.goal ? harness(input) : chat(input);
+    }
     // A call that offers the lesson tool (explains:'lesson') hands lessons to its writer; otherwise Ultra explains itself.
     const lessonTool = this.tools.some(tool => tool.function.name === 'explain_on_board');
     // (A call whose board takes picture hints: what Ultra explains is drawn like a lesson. See ULTRA_BOARD_HINT_RULES.)
@@ -738,8 +790,8 @@ export class UltraVoiceBridge {
     this.resumeLanguages = new WeakMap();
     this.voiceQuestions = new WeakMap();
     this.overheardDuring = new WeakMap();
-    this.callInstructions = [request.instructions, ULTRA_SPEECH_RULES, this.openSpeech && EXPRESSION].filter(Boolean).join('\n\n');
-    this.instructions = [this.callInstructions, lessonTool ? '' : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : ''].filter(Boolean).join('\n\n');
+    this.callInstructions = [request.instructions, workspace?.openclaw ? X_SPEECH_RULES : ULTRA_SPEECH_RULES, this.openSpeech && EXPRESSION].filter(Boolean).join('\n\n');
+    this.instructions = [this.callInstructions, lessonTool ? '' : workspace?.openclaw ? X_OWN_WORDS_RULES : ULTRA_OWN_WORDS_RULES, this.boardNotes ? (typeof request.boardHintRules === 'string' && request.boardHintRules.trim() ? `${ULTRA_BOARD_HINT_FRAME}\n${request.boardHintRules.trim()}` : ULTRA_BOARD_HINT_RULES) : '', this.boardNotes && request.boardSkills].filter(Boolean).join('\n\n');
     this.history = [];
     this.calls = new ConversationTools(request.tools);
     this.receipts = [];
@@ -829,6 +881,7 @@ export class UltraVoiceBridge {
   }
 
   cancelRead() {
+    clearTimeout(this.reading?.timer);
     this.reading?.controller.abort();
     this.reading=null;
   }
@@ -839,7 +892,8 @@ export class UltraVoiceBridge {
   withdrawPlaybackDraft() {
     const job=this.reading;
     if (!job) return;
-    job.next=job.latest=job.last=null;
+    clearTimeout(job.timer);
+    job.next=job.latest=job.last=job.queued=job.advisory=null;
     job.chain=[];
     job.controller.abort();
     job.controller=new AbortController();
@@ -861,15 +915,17 @@ export class UltraVoiceBridge {
     return false;
   }
 
-  playbackDraft(text,from,to) {
+  playbackDraft(text,from,to,settleAt) {
     if (!this.request.agentYield || this.closed || this.held || !this.agentFloor || !this.clientPlaying || !this.evidence || !this.asrClock) return;
     const start=this.asrClock.mic(from), end=this.asrClock.mic(to), at=this.evidence.at();
     const key=words(text);
     if (!key || end-start!==to-from || end<=this.finalEnd || at<end || at-end>1200 ||
         start<this.playingSince-120) return;
     const position=this.request.spokenSoFar?.(), id=position?.responseId;
-    if (!id || this.holdingForRead(id) || this.previewHeld(id)) return;
+    if (!id || this.previewHeld(id)) return;
     let job=this.reading;
+    const reviewing=this.holdingForRead(id);
+    if (reviewing && (!job?.advisory || job.id!==id || start>job.end+300)) return;
     if (this.request.isPlaybackEcho?.(text,{after:true})) {
       // An echo revision also withdraws any pending vote on its prefix.
       if (job?.id===id && end>=job.end) {
@@ -885,22 +941,55 @@ export class UltraVoiceBridge {
     job.start=start;
     job.end=end;
     job.latest=key;
+    // A premature hold on an incomplete sound can hide seconds of
+    // playback. Use the remaining reads only on an extended utterance.
+    if (reviewing && (end<=job.advisory.end || key.length<=job.advisory.length)) return;
     // Do not queue a correction behind an unfinished syllable. At most
-    // two simultaneous reads and three total. Revisions retire old votes.
-    if (job.pending>=2){job.next=[text,from,to];return;}
+    // two simultaneous reads; only the newest draft may cause a hold.
+    // Time spent behind running reads already counts towards settling.
+    if (this.workspace && (job.count===2 || reviewing)) settleAt ??= this.now()+300;
+    if (job.pending>=2){
+      job.next=[text,from,to,job.next?.[0]===text ? job.next[3] : settleAt];
+      return;
+    }
     job.next=null;
     if (job.last===key || job.count>=3 ||
         !this.evidence.between(start,end).voice) return;
+    // Keep two immediate reads. In D, reserve the last one for a pause
+    // between revisions. Otherwise all three can be stale before even the
+    // first clause ends. No additional inference, no hold on a stale vote.
+    if (settleAt && settleAt>this.now()) {
+      if (job.queued===key) return;
+      clearTimeout(job.timer);
+      job.queued=key;
+      job.timer=setTimeout(()=>{
+        job.queued=null;
+        if (this.reading===job && job.latest===key && this.request.spokenSoFar?.()?.responseId===id)
+          this.playbackDraft(text,from,to,0);
+      },settleAt-this.now());
+      job.timer.unref?.();
+      return;
+    }
     job.count++;job.last=key;job.pending++;
     const chain=job.chain, read={end};
     chain.push(read);
     const {recent}=overlapContext(this.history,position,this.room,this.overheardDuring);
     const signal=AbortSignal.any([job.controller.signal,AbortSignal.timeout(1200)]);
     const began=this.now();
-    void readInterruption(this.chat,recent,text,signal).then(yes=>{
+    void readInterruption(this.chat,recent,text,signal).then(letter=>{
+      const yes=letter==='L';
       if (signal.aborted || this.reading!==job || this.held || !this.clientPlaying || !this.agentFloor) return;
-      this.request.onDiagnostic?.({stage:'ultra-listen',kind:yes?'listen':'pending',ms:Math.round(this.now()-began),final:false,early:true});
-      if (!yes || chain!==job.chain || this.holdingForRead(id) || this.previewHeld(id)) return;
+      const kind=yes?'listen':reviewing && letter==='K'?'keep':'pending';
+      this.request.onDiagnostic?.({stage:'ultra-listen',kind,ms:Math.round(this.now()-began),final:false,early:true});
+      if (chain!==job.chain || this.previewHeld(id)) return;
+      if (reviewing) {
+        if (letter==='K' && job.latest===key && this.earlyHold?.id===id && this.request.previewYield?.(id,false)) {
+          this.earlyHold=null;
+          job.advisory=null;
+        }
+        return;
+      }
+      if (!yes || this.holdingForRead(id)) return;
       read.listen=true;
       // Fluent speech often grows faster than every model read. Once
       // the three-read budget is exhausted, the last two agreeing on
@@ -909,7 +998,10 @@ export class UltraVoiceBridge {
       const last=chain.at(-1);
       const sustained=job.count===3 && last.listen && chain.at(-2)?.listen &&
         job.end-last.end<=640 && this.evidence.at()-last.end<=1200;
-      if (job.latest===key || sustained) this.holdForRead(id);
+      if (job.latest===key || sustained) {
+        this.holdForRead(id);
+        if (this.workspace?.openclaw && this.earlyHold?.id===id) job.advisory={end,length:key.length};
+      }
     }).catch(()=>{}).finally(()=>{
       job.pending--;
       if(this.reading===job && job.next){
@@ -924,7 +1016,7 @@ export class UltraVoiceBridge {
   }
 
   beginOverlap(position) {
-    return createOverlap({chat:this.chat, position, ...overlapContext(this.history,position,this.room,this.overheardDuring),
+    return createOverlap({chat:this.chat, project:Boolean(this.workspace?.openclaw), position, ...overlapContext(this.history,position,this.room,this.overheardDuring),
       normalize:words, now:this.now,agentYield:this.request.agentYield===true,
       nativeDisposition:this.nativeDisposition,
       turnObservation:this.turnContext && this.agentFloor ? reading=>
@@ -969,6 +1061,7 @@ export class UltraVoiceBridge {
   async open() {
     if (!this.chat || !this.speak) throw Error('Ultra 语音还没有配置好');
     this.asr = this.createAsr({speechEvidence:this.evidence, speakerInfo: Boolean(this.makeRoom), nonstream: true, endWindowMs: this.endWindowMs,
+      ...(this.workspace && {retryOpening:true}),
       separating:()=>this.room?.isolating?.()===true,
       ...(this.request.agentYield && {onPlaybackDraft:(...a)=>this.playbackDraft(...a),
         onPlaybackWithdrawal:()=>this.withdrawPlaybackDraft()}),
@@ -978,7 +1071,15 @@ export class UltraVoiceBridge {
       onWithdraw: () => this.withdrawRecognition(),
       onDiagnostic: event => this.request.onDiagnostic?.(event),
       onError: () => this.fail(Error('语音识别连接失败')), onClose: () => { if (!this.closed) this.fail(Error('语音识别连接已关闭')); }});
-    await this.asr.connect();
+    try { await this.asr.connect(); }
+    catch (error) {
+      const backup=!this.closed && this.workspace && this.asr.fallbackOnQuota?.(error);
+      if (!backup) throw error;
+      this.asr.close();
+      this.asr=backup;
+      await backup.connect();
+      if (!this.closed) this.request.onDiagnostic?.({stage:'ultra-asr-qwen',kind:'quota-fallback-volc'});
+    }
     if (this.closed) { this.asr.close(); throw Error('通话已结束'); }
     this.ready = true;
     this.openSpeech?.warm({opening:true});
@@ -1519,7 +1620,8 @@ export class UltraVoiceBridge {
         try { this.openSpeech?.warm?.({forecast:true}); }
         catch { /* A draft must never depend on a preconnect. */ }
       }
-      speculation.stream = this.buffered(this.chat({messages, tools: this.tools, signal: speculation.controller.signal}),
+      speculation.stream = this.buffered(this.chat({messages, tools: this.tools, signal: speculation.controller.signal,
+        ...(this.interruptedProject && {workNote:RESUME_PROJECT})}),
         speculation, item=>{if (this.speculation===speculation) preview?.(item);});
     };
     // Merely installing the observer must not accelerate a single caller.
@@ -1631,6 +1733,7 @@ export class UltraVoiceBridge {
     this.request.onInputCaption?.('');
     this.request.onInputSpeech?.(false, {recognized:false});
     this.request.onEvent?.({type:'input_audio_buffer.speech_stopped'});
+    if (input.interrupted && input.interrupted===this.interruptedProject) input.interrupted.ready=true;
     if (this.afterTools?.due) this.answerWaitingCaller(this.afterTools);
     this.flushQueue();
   }
@@ -1705,6 +1808,7 @@ export class UltraVoiceBridge {
       this.floor = null;
       speculation?.controller?.abort();
       this.request.onTranscript?.('user', text, true, undefined, {turnId: input.id, ...(echo ? {playbackEcho: true} : {wordless: true, voice})});
+      if (input.interrupted && input.interrupted===this.interruptedProject) input.interrupted.ready=true;
       if (this.afterTools?.due) this.answerWaitingCaller(this.afterTools);
       this.flushQueue();
       return;
@@ -1852,6 +1956,9 @@ export class UltraVoiceBridge {
       if (continuous) this.request.onDiagnostic?.({stage:'ultra-acoustic',kind:'adjoining'});
     }
     const message={role:'user',content:merged};
+    const cursor = this.workspace?.openclaw && input.position;
+    if (cursor?.responseId && typeof cursor.playedText==='string' && typeof cursor.said==='string')
+      message.duringPlayback={id:cursor.responseId,at:cursor.playedText.length,said:cursor.said};
     this.yieldedMessage=continuing && words(prior.content) &&
       words(merged).startsWith(words(prior.content)) ? message : undefined;
     // A long answer may still be streaming, absent from history. Keep
@@ -1895,6 +2002,7 @@ export class UltraVoiceBridge {
     // Over a script the floor judge weighs these words: V's reading goes on until it says they were for V.
     const floor = this.floor; this.floor = null;
     this.lastFinalAt = this.now();
+    if (this.workspace?.openclaw) this.workExchange = {at:this.lastFinalAt};
     const turn = this.turnSeq = (this.turnSeq ?? 0) + 1;
     clearTimeout(this.afterTools?.timer);
     this.afterTools = null;
@@ -1915,13 +2023,14 @@ export class UltraVoiceBridge {
       // just one packet. Keep its originating turn in either order.
       const pending=this.deferredResult;
       const origin=this.room?.changed(pending.origin,true) ? pending.origin : undefined;
-      this.consumeReceipt();
-      const preview=adopt && handoff ? speculation : null;
+      const keep=Boolean(pending.project && pending.resume);
+      this.consumeReceipt(keep);
+      const preview=!keep && adopt && handoff ? speculation : null;
       if (!preview) speculation?.controller?.abort();
       // A correction that arrived before delivery also sees the finished
       // operation. It takes precedence over blindly reading an old script.
       void this.runTurn({...timing, pass:true, origin,
-        receipt:pending, receiptId:origin && pending.receiptId, speculation:preview});
+        receipt:pending, receiptId:(keep || origin) ? pending.receiptId : undefined, speculation:preview});
       return;
     }
     if (!floor && this.toolsOut()) {
@@ -2145,7 +2254,7 @@ export class UltraVoiceBridge {
 
   // Pair every tool call with the corresponding result or pending state.
   // If the call was trimmed away, omit its result as well.
-  messagesWith(extra, receiptId, includeGoal = true, position = null, origin, presentation = false, withTiming = true) {
+  messagesWith(extra, receiptId, includeGoal = true, position = null, origin, presentation = false, withTiming = true, ignored) {
     const results = new Map(this.history.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content]));
     const incoming = extra?.role === 'user';
     const dialogue = includeGoal && this.goal?.preparedSlides && !this.goal.isolated && this.goal.dialogue?.(incoming);
@@ -2155,6 +2264,8 @@ export class UltraVoiceBridge {
     const messages = [{role: 'system', content: roomPrompt
       ? instructions.replace(SINGLE_CALLER, '') + '\n\n' + roomRules
       : instructions}];
+    const context = !this.goal && this.workspace?.context();
+    if (context) messages[0].content += '\n'+context;
     const question=incoming ? extra : this.voiceQuestion(receiptId);
     const partLabel=message=>this.openSpeech && this.asr?.multilingual &&
       (message===question || this.spokenSpans.has(message)) ?
@@ -2191,9 +2302,10 @@ export class UltraVoiceBridge {
     // The draft in history can contain a quiz or navigation the listener has
     // not heard. Project live playout for this request, preserving tool pairs.
     const playing = new Map();
-    if (this.goal?.preparedSlides) {
+    if (this.goal?.preparedSlides || this.workspace?.openclaw) {
       for (const response of this.responses) {
-        if (response.live && response.message) playing.set(response.message, response.said.join(''));
+        if (response.live && response.message && (this.goal?.preparedSlides || response.workAside))
+          playing.set(response.message, response.said.join(''));
       }
     }
     // Navigation results are instructions for a particular presentation step,
@@ -2205,7 +2317,10 @@ export class UltraVoiceBridge {
     const aside=this.agentFloor && !extra && !receiptId && !this.goal && !position &&
       roomPrompt==='turn' && this.room.openingAside?.(this.history);
     const history=aside ? [...this.history.slice(0,this.history.indexOf(aside)),this.history.at(-1)] : this.history;
+    let prior=Boolean(question);
     for (const message of history) {
+      if (message===ignored && message.role==='user') continue;
+      if (message===question) prior=false;
       const {role, boardReminder} = message;
       if (message.playoutId && position?.responseId === message.playoutId && typeof position.playedText === 'string')
         playing.set(message, position.playedText);
@@ -2226,7 +2341,16 @@ export class UltraVoiceBridge {
       const prefix = language && language!=='auto' ? '[lang:'+language.replace(/^zh-CN-x-/, '')+']' : '';
       append({role, content: prefix ? prefix+content : content ?? '', ...(tool_calls ? {tool_calls} : {})});
       listened=role==='user' && this.room?.listened(message);
-      for (const call of tool_calls ?? []) messages.push({role: 'tool', tool_call_id: call.id, content: results.get(call.id) ?? PENDING_TOOL});
+      for (const call of tool_calls ?? []) {
+        const projectTool=this.workspace?.openclaw?.some(t=>t.name===call.function.name);
+        let content = results.get(call.id) ?? (projectTool ? PROJECT_PENDING : PENDING_TOOL);
+        if (prior && projectTool &&
+            call.id!==receiptId && results.has(call.id)) content=priorLookup(content,call);
+        if (this.workspace && call.function.name === 'bash' && !results.has(call.id)) {
+          content = JSON.stringify({status:'running', result:null, delivery:'本次命令还没结束，结果会另行送达。本轮只响应用户最新发言。'});
+        }
+        messages.push({role:'tool', tool_call_id:call.id, content});
+      }
     }
     // A result may finish after a different question has been answered. Sending
     // that answer last asks the provider to continue the assistant's own text.
@@ -2249,10 +2373,20 @@ export class UltraVoiceBridge {
           messages[index]={...message,tool_calls:calls};
           messages.push({role:'assistant',content:'',tool_calls:[call]},result);
         } else {
-          const results = messages.splice(index + 1, message.tool_calls.length);
+          const paired = messages.splice(index + 1, message.tool_calls.length);
+          // A finished side conversation is context, not another open question.
+          // Preserve corrections and quoted words as data on this one receipt.
+          // Never fold unfinished requests, other tool pairs or control messages.
+          const side = messages.slice(index + 1);
+          if (this.workspace && message.tool_calls.length === 1 && message.tool_calls[0].function.name === 'bash'
+            && results.has(receiptId) && side.length && side.length % 2 === 0
+            && side.every((m, i) => m.role === (i % 2 ? 'assistant' : 'user') && !m.tool_calls && m.content)) {
+            messages.splice(index + 1);
+            paired[0].content = JSON.stringify({answeredWhileRunning:side, event:'command_finished', output:paired[0].content});
+          }
           if (message.content) messages[index] = {role: 'assistant', content: message.content};
           else messages.splice(index, 1);
-          messages.push({...message, content: ''}, ...results);
+          messages.push({...message, content: ''}, ...paired);
         }
       }
     }
@@ -2370,12 +2504,14 @@ export class UltraVoiceBridge {
     }
     if (cut) {
       const old = this.history.splice(0, cut);
-      if (selected || this.calls.size || this.receipts.length) {
+      const checkpoint=this.interruptedProject?.step ?? this.response?.step;
+      if (selected || checkpoint || this.calls.size || this.receipts.length) {
         // Preserve a batch as a unit, including siblings that already finished.
         // A subsequent trim releases it once the pending reply has taken it.
         // The selected receipt left the queue immediately before this turn.
         const pending = selected ? [...this.receipts, selected] : this.receipts;
         const needed = new Set(pending.flatMap(r => r.terminalIds ?? [r.receiptId]));
+        if (checkpoint) needed.add(checkpoint.receiptId);
         const keep=old.filter(m=>{
           if (m.role==='tool') return needed.has(m.tool_call_id);
           if (!m.tool_calls?.some(c=>this.calls.get(c.id) || needed.has(c.id))) return false;
@@ -2413,11 +2549,13 @@ export class UltraVoiceBridge {
    * A new reply. A caller's new turn replaces what V is saying (`replace`); a tool round or a host line follows it
    * instead; one over a script the floor judge is weighing (`floor`) runs beside it until the judge has spoken.
    */
-  beginResponse({source, opening, openSpeech, leadIn = false, audioGate = null, replace = false, floor = false, holdMs = 0, waitForTail = false} = {}) {
+  beginResponse({source, opening, openSpeech, receiptId, leadIn = false, audioGate = null, replace = false, floor = false, holdMs = 0, waitForTail = false} = {}) {
     const previous = this.response?.live ? this.response : null;
     if (replace && !floor && !waitForTail && (previous || this.clientPlaying)) this.clearResponse('response-replaced');
     const response = {id: randomUUID(), controller: new AbortController(), said: [], source, live: true, floor, streamingVoice:Boolean(openSpeech)};
     if (this.agentFloor && !source) response.parts=[];
+    const projectLead = receiptId && !replace && !floor && this.workspace?.openclaw &&
+      [...this.responses].find(r=>r.pendingProjectLead && r.live && r.firstAudioAt==null);
     let after = !replace && !floor && previous ? previous.speech.done : audioGate;
     if (floor) response.behind = previous;
     this.responses.add(response);
@@ -2458,7 +2596,14 @@ export class UltraVoiceBridge {
       handoff:this.agentFloor && this.request.agentYield && !source && !leadIn && !this.goal &&
         (floor || (replace && (previous || this.clientPlaying))),
       submitted:()=>{response.synthesisAt??=this.now();},
-      received:()=>{response.pcmAt??=this.now();},
+      received:()=>{
+        if (response.pcmAt!=null) return;
+        response.pcmAt=this.now();
+        // The first file or directory hit may precede more project work.
+        // Retire an unheard preface only when the answer can play.
+        if (response.live && projectLead?.live && projectLead.firstAudioAt==null)
+          this.stop(projectLead,'response-replaced',{queued:true,clearedResponseId:projectLead.id});
+      },
       canContinue:()=>!speechRate && replace && !floor && !previous && this.responses.size===1 &&
         !this.closed && !this.held && response.live && !response.cancelled && !response.synthesisFailed,
       beforeFirst: () => response.inputWait,
@@ -2568,6 +2713,12 @@ export class UltraVoiceBridge {
   /** Stops a reply where it is: its audio, what is left to synthesize, and what is left to write. */
   stop(response, reason, {clearedResponseId, queued = false} = {}) {
     if (!response?.live) return;
+    // The floor can revoke an inference between two tools. Carry the last
+    // committed checkpoint, never the unapproved call or a speech draft.
+    if (response.step && !response.textDone && !response.toolsCalled && !this.closed && !this.held) {
+      this.interruptedProject={step:response.step};
+      if (reason==='barge-in' && this.input) this.input.interrupted=this.interruptedProject;
+    }
     response.live = false;
     response.controller.abort();
     // What the caller heard of it stays in the conversation, marked as cut; a turn's answer cut before it said
@@ -2660,14 +2811,28 @@ export class UltraVoiceBridge {
       return (...args) => (selected ??= draft.speak?.(fallback) ?? fallback)(...args);
     } : speculation?.speak;
     const openSpeech=prepared ? undefined : this.openSpeech;
-    const response = this.beginResponse({leadIn, opening, openSpeech, replace: speechEnd !== null, floor, holdMs, waitForTail});
+    const response = this.beginResponse({leadIn, opening, openSpeech, receiptId, replace: speechEnd !== null, floor, holdMs, waitForTail});
     if (overlap?.foreground) response.foreground=overlap.foreground;
     const toolId=receiptId ?? result?.id;
-    const voiceQuestion=openSpeech && this.voiceQuestion(toolId);
+    // A resumed project also needs its owning turn to keep the right
+    // manual in context, even when the synthesizer has fallen back.
+    const voiceQuestion=(openSpeech || this.workspace?.openclaw) && this.voiceQuestion(toolId);
     const initialLanguage=toolId ? this.toolLanguage(toolId) ?? 'auto' : this.nextPronunciation();
     if (speechEnd!==null || !this.turnSeq) response.speech.anticipate?.(initialLanguage);
     if (draft && !draft.speak && !draft.controller.signal.aborted) response.speech.offerPreview?.();
     if (receipt) this.traceResult(receipt,response);
+    if (this.workspace?.openclaw && !result && !leadIn && !prepared && !acknowledgement) {
+      // Keep the committed result's identity, never its spent SDK continuation.
+      const committed=receipt ?? joined;
+      if (committed?.project) {
+        const {project,receiptId,origin}=committed;
+        response.step={project,receiptId,origin};
+      } else if (!committed && (speechEnd!==null || !note) && this.interruptedProject) {
+        response.step=this.interruptedProject.step;
+        this.interruptedProject=null;
+      }
+      response.project=response.step?.project;
+    }
     response.duringTool = this.toolsOut();
     if (response.duringTool && speechEnd !== null) this.calls.followedUp();
     response.callerTurn = speechEnd !== null;
@@ -2712,6 +2877,19 @@ export class UltraVoiceBridge {
     if (acknowledgement) response.acknowledgement=receiptId;
     response.turn = true;
     const thought = createThoughtFilter(), started = this.now();
+    // Only offer updates at an existing model step. A new caller turn
+    // or live playback takes precedence, also if it starts during inference.
+    const exchange = this.workExchange;
+    const latestUser=response.step && this.history.findLast(m=>m.role==='user');
+    const continuingProject=response.project && response.project.user!==latestUser;
+    const shareProgress = exchange && receipt?.resume && receipt.progressTurn === exchange &&
+      started - (exchange.lastUpdate ?? -Infinity) >= WORK_INTERVAL_MS && !receipt.followedUp && !receipt.waiting &&
+      !floor && !jointRead && !speculation && !note && !this.input && !this.clientPlaying &&
+      started - Math.max(exchange.at,this.stoppedAt) >= WORK_QUIET_MS;
+    // Resuming after an aside and reporting a new finding can coincide.
+    // Attach both cues to the same continuation, never a separate request.
+    const workNote = (receipt?.recheck || continuingProject) ? (shareProgress ? RESUME_PROJECT+'\n'+WORK_NOTE : RESUME_PROJECT)
+      : shareProgress && WORK_NOTE;
     const ask = result?.question || (receiptId && origin ? origin.combined ?? origin.text : this.lastUserText());
     const prior=this.completedReply?.message;
     const sameReceipt=receipt?.spoke && !response.callerTurn && !result && !receipt.presentation && !jointRead &&
@@ -2736,7 +2914,21 @@ export class UltraVoiceBridge {
       if (response.held) response.board = board;
       else this.request.onBoardNotes(board);
     };
+    let confirm, schemas;
     let text = '', calls = null, usage = null, firstText = null, firstReasoning = null, failure = null, dashed = false, waitRest = false, letBe = false;
+    const sayOpening = opening => {
+      if (!opening || response.toolOpening || failure || firstText != null || !SPEAKABLE.test(opening)) return;
+      const aside = shareProgress && this.workExchange === exchange && !this.input && !this.clientPlaying &&
+        this.stoppedAt <= started && opening.length <= 26 && count(opening) <= 20;
+      if (receiptId && !aside) return;
+      if (aside) exchange.lastUpdate = this.now();
+      response.toolOpening = true;
+      response.workAside = Boolean(aside);
+      firstText = this.now();
+      const split = read(thought.push(opening).text);
+      text += split.speech;
+      for (const piece of split.pieces) response.speech.add(piece);
+    };
     try {
       // A time-aligned streaming fragment can help the spoken conversation,
       // but is not a confirmed instruction to perform an action.
@@ -2748,8 +2940,9 @@ export class UltraVoiceBridge {
       let stream = prepared ? [
         {type:'text', text:prepared.text},
         {type:'tools', calls:[{id:randomUUID(), name:prepared.after, arguments:'{}'}]},
-      ] : speculation?.stream ?? this.chat({messages: result ? this.reportMessages(result) : this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null, origin, receipt?.presentation),
-        tools: leadIn || result || tentative ? [] : this.tools, signal: (draft ?? response).controller.signal});
+      ] : speculation?.stream ?? (receipt?.resume ?? this.chat)({messages: result ? this.reportMessages(result) : this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null, origin, receipt?.presentation, true, receipt?.ignored),
+        tools: leadIn || result || tentative ? [] : this.tools, signal: (draft ?? response).controller.signal,
+        ...(workNote && {workNote})});
       if (draft) {
         const {signal} = response.controller;
         signal.addEventListener('abort', () => draft.controller.abort(), {once:true});
@@ -2823,7 +3016,26 @@ export class UltraVoiceBridge {
             this.promptSample = {tokens: usage.prompt_tokens, weight: promptWeight};
         }
         else if (item.type === 'tools' && result) break;
-        else if (item.type === 'tools' && !tentative) calls = this.calls.fresh(item.calls);
+        else if (item.type==='tool-opening') {
+          // Only adopted, uncontested speech can get ahead of a large
+          // payload. No authority: dispatch still waits for the SDK gate.
+          if (item.field===VOICE_FIELD && !source && !floor && !tentative && !leadIn && !result &&
+              !response.held && !response.behind && !response.following && !response.unconfirmed &&
+              !response.unsettled && !response.earlyResult && !this.input && !jointRead)
+            sayOpening(item.opening);
+        }
+        else if (item.type==='app-draft') {
+          if (!response.held && !response.behind && !result && !leadIn && (!response.floor || response.floorAnswered)) item.show();
+        }
+        else if (item.type === 'tools' && !tentative) {
+          calls = this.calls.fresh(item.calls);
+          if (item.confirm) {
+            if (calls.length!==item.calls.length || calls.length+this.calls.size>64) {
+              item.confirm();
+              calls=null;
+            } else ({confirm,schemas}=item);
+          }
+        }
         else if (item.type === 'text') {
           if (pickupVerdict==='L' && firstText==null && !response.firstAudioAt &&
               response.live && this.response===response) {
@@ -2903,6 +3115,7 @@ export class UltraVoiceBridge {
         response.firstAudioAt==null && (calls?.length || dashed || !SPEAKABLE.test(text))) {
       const {speechEnd:nextEnd,asrTailMs:nextTail}=response.following;
       response.following=null;
+      if (response.step && !joined) this.interruptedProject={step:response.step};
       this.response=response.behind?.live?response.behind:null;
       response.live=false;
       response.controller.abort();
@@ -2940,15 +3153,9 @@ export class UltraVoiceBridge {
     // Wait for the same floor and correction checks as the action. Don't
     // turn a speculative proposal into speech or repeat a streamed preface.
     if (calls?.length) {
-      const {actions, opening} = splitVoice(calls, this.tools);
+      const {actions, opening} = splitVoice(calls, schemas ?? this.tools);
       calls = actions;
-      if (opening && !failure && !receiptId && firstText == null && SPEAKABLE.test(opening)) {
-        response.toolOpening = true;
-        firstText = this.now();
-        const split = read(thought.push(opening).text);
-        text += split.speech;
-        for (const piece of split.pieces) response.speech.add(piece);
-      }
+      sayOpening(opening);
     }
     let {speech:rest,pieces}=dashed ? {speech:'',pieces:[]} : read(thought.flush(),true);
     // A completed report has a voice-ready conclusion even when the retelling
@@ -2977,15 +3184,17 @@ export class UltraVoiceBridge {
     const unhinted = this.boardNotes && !this.goal?.preparedSlides && !failure && !calls && (text.match(/[。！？!?]/gu) ?? []).length >= 3 && !lines.some(line => line.show);
     if (thought.leaked) this.request.onDiagnostic?.({stage: 'ultra-thought-dropped', responseId: response.id});
     let spoken = clean(unmark(text));
-    if (dashed) { this.room?.aside(response.observation); spoken = ''; letBe = response.floor && !this.agentFloor; }
+    const declined=dashed || (!failure && !calls && /^[-－—–]+$/u.test(spoken));
+    if (declined) { this.room?.aside(response.observation); spoken = ''; letBe = dashed && response.floor && !this.agentFloor; }
     else if (failure) {
       this.request.onDiagnostic?.({stage: 'ultra-failed', message: String(failure?.message ?? failure).slice(0, 160)});
       // Something rather than silence: the call goes on, and the caller can say it again.
-      if (!spoken && !calls) response.speech.add('抱歉，我这边刚才卡了一下，你能再说一遍吗？');
-    } else if (!calls && /^[-－—–]+$/u.test(spoken)) {
-      this.room?.aside(response.observation);
-      // "-" alone: the words were not said to V (side talk in the room). Nothing is said, and nothing is merged.
-      spoken = '';
+      if (!spoken && !calls) {
+        if (response.project) {
+          spoken=projectRecovery(response.project);
+          response.speech.add(spoken);
+        } else response.speech.add('抱歉，我这边刚才卡了一下，你能再说一遍吗？');
+      }
     } else if (!calls && (thought.leaked || filter?.silent) && !SPEAKABLE.test(spoken)) {
       // A suppressed response is not an incomplete caller utterance.
       spoken = '';
@@ -3003,6 +3212,11 @@ export class UltraVoiceBridge {
     if (response.held) {
       if (!spoken && !calls && !failure) { response.silent = true; response.openGate(); }
       else { await response.gate; if (!response.live) return; }
+    }
+    // An unfinished correction can still cancel the work. Only an explicit
+    // aside releases it. A result-only turn cannot schedule itself again.
+    if (response.callerTurn && response.step && !joined && !failure && !spoken && !calls) {
+      this.interruptedProject={step:response.step,ready:declined,ignored:declined && continuingProject ? latestUser : null};
     }
     weighed(dashed ? 'dash' : failure ? 'failed' : calls ? 'tools' : spoken ? 'words' : waitRest ? 'ellipsis' : 'empty');
     if (response.floor && !response.floorAnswered) this.floorAnswer(response, Boolean(spoken || calls?.length || (this.agentFloor && waitRest)));
@@ -3057,7 +3271,38 @@ export class UltraVoiceBridge {
           this.input.crossing=Object.assign(batch,{readId:calls[0].id,arrived:Promise.withResolvers()});
         }
       }
-      for (const [index, call] of calls.entries()) {
+      if (confirm) {
+        const project=this.workspace?.openclaw && (response.project ?? {user:this.history.findLast(m=>m.role==='user')});
+        const batch=this.calls.get(calls[0].id).batch;
+        if (project && !batch.statusOnly) batch.project=project;
+        const accepted=confirm(calls,(receipts,resume)=>{
+          if (this.closed) return false;
+          const progressTurn = exchange && receipts.some(({result:r,polling})=>
+            !polling && r && !r.error && !r.isError && r.ok!==false && !r.cancelled && !r.ignored && r.matches?.length!==0) ? exchange : null;
+          let continued=false;
+          for (const {id,result} of receipts) {
+            if (!this.calls.get(id)) continue;
+            if (project && result) {
+              project.shown ||= result.shown===true;
+              project.verified ||= Boolean(result.ok && result.proof?.text);
+              project.files ||= Boolean(result.ok && result.artifacts?.length);
+              project.partial ||= result.status==='partial';
+              project.unknown ||= result.status==='unknown';
+            }
+            continued=this.toolDone(id,result,typeof result==='string' ? result : undefined,resume,progressTurn);
+          }
+          // Keep the version, never replay a full program on every turn.
+          response.message.tool_calls=response.message.tool_calls.map(call=>{
+            if (call.function.name!=='show_app') return call;
+            const saved=receipts.find(r=>r.id===call.id)?.result;
+            if (!saved?.saved || !saved.path) return call;
+            const {html,...args}=JSON.parse(call.function.arguments);
+            return html==null ? call : {...call,function:{...call.function,arguments:JSON.stringify({...args,path:saved.path})}};
+          });
+          return continued;
+        });
+        if (!accepted) for (const {id} of calls) this.toolDone(id,{ignored:true});
+      } else for (const [index, call] of calls.entries()) {
         if (index < room) this.callTool(call);
         else this.toolDone(call.id, {error: '这一轮调用的工具太多了'});
       }
@@ -3096,6 +3341,18 @@ export class UltraVoiceBridge {
     if (leadIn) return !response.cancelled && !failure && !calls?.length && response.said.length > 0;
   }
 
+  // TanStack starts each server tool. The call session remains the only
+  // authority for which account may run it and how its output is delivered.
+  invoke(call) {
+    const pending = this.calls.get(call.callId);
+    if (!pending || pending.resolve || this.closed || this.held) return {ignored: true};
+    const {promise, resolve} = Promise.withResolvers();
+    pending.resolve = resolve;
+    try { this.request.onToolCall(call); }
+    catch { this.submitToolResult(call.callId, {error: '工具未能启动'}); }
+    return promise;
+  }
+
   callTool(call) {
     let args = {};
     try { args = call.arguments ? JSON.parse(call.arguments) : {}; } catch { args = {}; }
@@ -3131,10 +3388,11 @@ export class UltraVoiceBridge {
     if (!call || this.closed) return;
     const output = JSON.stringify(result);
     if (Buffer.byteLength(output) > TOOL_RESULT_MAX_BYTES) throw Error('工具结果过大，请分页读取');
+    if (call.resolve) return call.resolve(result);
     this.toolDone(id, result, output);
   }
 
-  toolDone(id, result, output = JSON.stringify(result)) {
+  toolDone(id, result, output = JSON.stringify(result), resume, progressTurn) {
     const batch = this.calls.finish(id, result);
     this.history.push({role: 'tool', tool_call_id: id, content: output,
       ...(this.goal?.preparedSlides && (result?.error || result?.isError) ? {lookupError:true} : {})});
@@ -3143,8 +3401,13 @@ export class UltraVoiceBridge {
     // Background acceptance is not an answer. Never cut a first PCM.
     if (!batch.accepting || batch.ignored) {
       const opening = [...this.responses].find(r => r.toolOpening && r.message === batch.message);
-      if (opening?.live && opening.firstAudioAt == null)
-        this.stop(opening, 'response-replaced', {queued:true});
+      if (opening?.live && opening.firstAudioAt == null) {
+        // Even an instant receipt can be followed by many more tools.
+        // Only replacement audio can retire a pending project update.
+        if (!batch.ignored && this.workspace?.openclaw)
+          opening.pendingProjectLead=true;
+        else this.stop(opening, 'response-replaced', {queued:true});
+      }
       if (opening) batch.spoke = opening.firstAudioAt != null;
     }
     batch.arrived?.resolve();
@@ -3160,7 +3423,8 @@ export class UltraVoiceBridge {
         void this.runTurn({receiptId:id,origin,acknowledgement:true,pass:true});
       return;
     }
-    this.receiveResult({spoke, followedUp, waiting, receiptId:id, terminalIds:batch.terminalIds, origin});
+    this.receiveResult({spoke, followedUp, waiting, receiptId:id, terminalIds:batch.terminalIds, origin, resume, progressTurn,project:batch.project});
+    return Boolean(resume);
   }
 
   // All terminal results have the same scheduling boundary. Keep a FIFO:
@@ -3189,8 +3453,10 @@ export class UltraVoiceBridge {
     this.flushResult();
   }
 
-  consumeReceipt() {
-    const waiting=this.receipts.shift()?.waitingSince;
+  consumeReceipt(continuing=false) {
+    const pending=this.receipts.shift();
+    if (!continuing && pending?.resume) { pending.resume(); delete pending.resume; }
+    const waiting=pending?.waitingSince;
     if (waiting!=null) this.request.onDiagnostic?.({stage:'ultra-room',kind:'wait',via:'receipt',
       ms:Math.round(this.now()-waiting)});
   }
@@ -3228,7 +3494,7 @@ export class UltraVoiceBridge {
     // Keep the result pending until the opening is audible. A failed TTS
     // also releases it, via finishResponse -> flushQueue.
     if (!waiting && telling && !telling.said.length) return;
-    this.consumeReceipt();
+    this.consumeReceipt(true);
     if (this.input) this.request.onDiagnostic?.({stage:'ultra-room',kind:'continued',via:'result'});
     if (pending.line) {
       this.sayLine(pending.line,pending);
@@ -3370,7 +3636,15 @@ export class UltraVoiceBridge {
     if (this.closed || this.held) return;
     if (this.deferredResult) return this.flushResult();
     if (this.input || this.response?.live) return;
-    if (!this.queue.length) return;
+    if (!this.queue.length) {
+      const pending=this.interruptedProject;
+      if (!pending?.ready || this.calls.size || this.mergeNext) return;
+      this.interruptedProject=null;
+      const {receiptId,origin}=pending.step;
+      this.request.onDiagnostic?.({stage:'ultra-room',kind:'continued',via:'project'});
+      void this.runTurn({receipt:{...pending.step,recheck:true,ignored:pending.ignored},receiptId,origin});
+      return;
+    }
     // A host line goes after what V is saying; a turn of V's own waits for it, and for tools still running.
     const item = this.queue[0];
     if ((item.note !== undefined || item.turn) && this.toolsOut()) return;
@@ -3405,6 +3679,7 @@ export class UltraVoiceBridge {
   /** A message for V that is not speech: what the caller typed, or the host's word on the call. */
   sendUserMessage(text, {typed = false, position = null} = {}) {
     if (!clean(text) || this.closed) return false;
+    if (this.workspace?.openclaw) this.workExchange = typed ? {at:this.now()} : null;
     if (typed && this.goal?.preparedSlides) {
       // A deliberate keyboard question is not an ASR backchannel. Release
       // pending slide tools and cut the audio at the actual playout prefix.
@@ -3621,7 +3896,9 @@ export class UltraVoiceBridge {
     if (this.pendingTurn?.live) this.withdraw(this.pendingTurn);
     clearTimeout(this.afterTools?.timer); this.afterTools = null;
     if (this.input?.draft?.live) this.stop(this.input.draft, 'response-replaced');
+    for (const receipt of this.receipts) receipt.resume?.();
     this.receipts.length = 0;
+    this.interruptedProject=null;
     this.input = null; this.floor = null; this.mergeNext = null;
     this.yieldedMessage=undefined;
   }
@@ -3788,6 +4065,9 @@ export class UltraVoiceBridge {
       void response.speech.abort();
     }
     this.responses.clear();
+    for (const receipt of this.receipts) receipt.resume?.();
+    this.workspace?.close();
+    void this.workspace?.host?.close().catch(()=>{});
     this.receipts.length=0;
     this.queue.length=0;
     this.calls.clear();

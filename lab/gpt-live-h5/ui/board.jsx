@@ -4,6 +4,8 @@
 // stay in pencil. Renders a scene from board-scene.mjs. Every string is plain
 // text; nothing written by the director model is interpreted as markup.
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {BoardApp} from './board-app.jsx';
+import {modelStep} from '../board-model.mjs';
 import {placeCards, scenePictures, edgeId, flowArrangement, flowGeometry, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
 import {MARK_PATHS, arrow, fitPath, pointer, ring, tilt, underline} from '../board-sketch.mjs';
 import {arcAnchor, arcPath, axesLayout, compileFormula, dotLayout, formulaPath, graphAnchor, seriesPoints, smoothPath} from '../board-plot.mjs';
@@ -212,6 +214,11 @@ function Figure({value, on}) {
   }, [whole, on, goal]);
   return whole ? shown : em(value);
 }
+const sameTitle = (a, b) => Boolean(a && b && String(a).replace(/\s/gu, '') === String(b).replace(/\s/gu, ''));
+// A side question can retitle the *same* scene, even without a new serial.
+// Keep the original lesson heading when embedded, or the program's own
+// title when it was the first thing on a blank sheet.
+const sheetHeading = (scene, app) => app ? (!app.fromBlank && app.page?.title) || app.title : scene.title;
 const Heading = ({block}) => block.h ? <h3 className="board-h">{block.h}</h3> : null;
 
 function List({block, view, ordered}) {
@@ -1250,9 +1257,87 @@ function Stage({block, view}) {
   );
 }
 
+// ---------- a 3D model (board-model.mjs), drawn by board-three.js ----------
+// The renderer and Three.js are fetched the first time a model is on the board, as a script of their own
+// (the page's other code never waits for them). Where WebGL is missing or lost, the steps are shown as a list.
+let threeLoading = null;
+function loadThree() {
+  if (globalThis.VBoardThree) return Promise.resolve(globalThis.VBoardThree);
+  threeLoading ??= new Promise((resolve, reject) => {
+    const script = document.createElement('script'), address = new URL('board-three.js', document.baseURI);
+    // (Asked for by its hash where it comes from the service, which then lets the browser keep it.)
+    if (/^https?:$/u.test(address.protocol) && typeof __BOARD_THREE_REV__ === 'string') address.searchParams.set('v', __BOARD_THREE_REV__);
+    script.src = address.href; script.async = true;
+    script.onload = () => globalThis.VBoardThree ? resolve(globalThis.VBoardThree) : reject(new Error('3D renderer missing'));
+    script.onerror = () => reject(new Error('3D renderer not loaded'));
+    document.head.append(script);
+  }).catch(error => { threeLoading = null; throw error; });
+  return threeLoading;
+}
+function Model({block, view}) {
+  const host = useRef(null), stage = useRef(null);
+  const [failed, setFailed] = useState(() => typeof document === 'undefined');
+  // The step V's voice has reached; the caller may look back at an earlier one until V moves on.
+  const reached = modelStep(block, view.ahead);
+  const [picked, setPicked] = useState(null);
+  useEffect(() => setPicked(null), [reached]);
+  const step = picked ?? reached;
+  // Downloading Three can take several spoken steps on a cold phone.
+  const latest = useRef(null);
+  useLayoutEffect(() => { latest.current = {block, step}; }, [block, step]);
+  // Mounted while the model is near the screen, and let go a while after it leaves (a phone keeps few WebGL contexts).
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const element = host.current;
+    if (!element || typeof IntersectionObserver !== 'function') { setNear(true); return; }
+    let timer = 0;
+    const watch = new IntersectionObserver(([entry]) => {
+      clearTimeout(timer);
+      if (entry.isIntersecting) setNear(true); else timer = setTimeout(() => setNear(false), 8000);
+    }, {rootMargin: '200px'});
+    watch.observe(element);
+    return () => { clearTimeout(timer); watch.disconnect(); };
+  }, []);
+  useEffect(() => {
+    if (!near || failed) return;
+    let gone = false;
+    loadThree().then(three => {
+      if (gone || !host.current) return;
+      if (!three.supported()) { setFailed(true); return; }
+      stage.current = three.mount(host.current, {onFail: () => { stage.current = null; setFailed(true); }});
+      stage.current.show(latest.current.block, latest.current.step, {instant: true});
+    }).catch(() => { if (!gone) setFailed(true); });
+    return () => { gone = true; stage.current?.destroy(); stage.current = null; };
+  }, [near, failed]);
+  useEffect(() => { stage.current?.show(block, step); }, [block, step]);
+  const steps = block.items;
+  if (failed) return <List block={{...block, items: steps.filter(item => item.h)}} view={view} ordered />;
+  const now = steps[step];
+  return (
+    <>
+      <Heading block={block} />
+      <div className="board-model-stage" ref={host} data-sky={block.bg ?? 'none'} />
+      {steps.length > 0 && (
+        <div className="board-model-steps">
+          <p className="board-model-say" aria-live="polite">{now?.h ? <><b>{step + 1}</b>{now.h}</> : ' '}</p>
+          <div className="board-model-dots" role="group" aria-label="步骤">
+            {steps.map((item, index) => {
+              const state = itemState(view, block, item), ink = !view.ahead.has(state.id);
+              return <button key={item.id} type="button" disabled={!ink} aria-current={index === step || undefined} aria-label={`第 ${index + 1} 步${item.h ? '：' + item.h : ''}`}
+                data-ink={String(ink)} onClick={() => setPicked(index === reached ? null : index)} />;
+            })}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 const RENDER = {note: Sticky, sticky: Sticky, list: props => <List {...props} />, steps: props => <List {...props} ordered />, compare: Compare, stats: Stats, bars: Bars, table: Table, flow: Flow,
   draw: Draw, tiles: Tiles, formula: Formula, timeline: Timeline, versus: Versus, overlap: Overlap, stack: Stack, scale: Scale, stage: Stage,
   places: Places, map: PlaceMap,
+  // A 3D model, a step at a time (board-model.mjs).
+  model: Model,
   // A thing V made in this call (board-work.jsx).
   work: Work};
 const SMALL = new Set(['note', 'sticky', 'photo']);
@@ -1275,7 +1360,7 @@ function useFit(scroller, page, key, galleries) {
       ...Array.from(inner.children, child => child.offsetWidth + 'x' + child.offsetHeight)].join('/');
     const fit = () => {
       if (fitted === geometry()) return;
-      const wide = outer.clientWidth >= 640, least = wide ? .62 : .78, edge = getComputedStyle(outer), room = outer.clientHeight - (parseFloat(edge.paddingTop) || 0) - (parseFloat(edge.paddingBottom) || 0);
+      const wide = outer.clientWidth >= 640, least = inner.dataset.widget ? 1 : wide ? .62 : .78, edge = getComputedStyle(outer), room = outer.clientHeight - (parseFloat(edge.paddingTop) || 0) - (parseFloat(edge.paddingBottom) || 0);
       // How a page with a canvas is laid out, by the panel's own shape (not the window's: on a desktop the
       // panel is half the window): lying on its side, the canvas on the left and the written blocks beside it;
       // wide but upright, the canvas on top and the blocks two abreast under it; narrow, one under another.
@@ -1344,7 +1429,7 @@ function useFit(scroller, page, key, galleries) {
 }
 
 // One page of the canvas: its blocks, fitted to the panel.
-function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) {
+function Sheet({scene, app, visible, spoken, loadPhoto, enlarge, caption = '', works = null}) {
   const box = useRef(null), sheet = useRef(null);
   const [missing, setMissing] = useState(() => new Set());
   const galleries = useRef(new Map()).current;
@@ -1363,19 +1448,25 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
   const view = {galleries, lesson: scene.lesson, focus, ahead: new Set(spoken?.ahead ?? []), loadPhoto, enlarge, place: {id: choice, choose: id => setChosen({id, focus, at: Date.now(), serial: scene.serial})}, cards: placeCards(scene),
     assets: works?.assets ?? null, photos: works?.photos ?? null, picked: works?.picked ?? '', pick: works?.pick, shown: works?.shown, act: works?.act, autoSound: works?.autoSound, film: works?.film, inline: works?.inline, title: scene.title,
     canvas: scene.canvas === true, pins: scene.canvas ? scene.pins ?? [] : [], pin: scene.canvas && spoken && spoken.pin >= 0 ? scene.pins?.[spoken.pin] ?? null : null};
-  // With the canvas, a print that is the page's only picture is shown large: it is what V is talking about.
-  const hero = scene.canvas ? heroPhoto(scene) : null;
+  // A lone print can lead the canvas, but never reserve a column for a missing image.
+  // Keep a live report in place as illustrations arrive. The print can still carry pins.
+  const modelled = scene.blocks.some(block => block.t === 'model');
+  const print = scene.canvas && !modelled ? heroPhoto(scene) : null;
+  const hero = print && !missing.has(print.query) && !app?.renderDocument ? print : null;
   // Only the page V is on follows the voice, and only up and down inside the page: scrollIntoView
   // also scrolled the strip of pages sideways, to whichever page last had a focus, while the board
   // brought the view back to V's page; on a phone the view swung between two pages (11/14).
   useEffect(() => {
+    // An interactive sheet is under the caller's hand. Keep highlighting
+    // spoken notes, but never scroll the controls away to follow a line.
+    if (app) return;
     const host = box.current, target = spoken && view.focus ? host?.querySelector('[data-now]') : null;
     if (!host || !target || host.closest('.board[data-tv-board]:focus-within')) return;
     const at = target.getBoundingClientRect(), frame = host.getBoundingClientRect();
     if (at.top >= frame.top && at.bottom <= frame.bottom) return;
     const top = host.scrollTop + (at.top < frame.top ? at.top - frame.top - 12 : at.bottom - frame.bottom + 12);
     host.scrollTo?.({top, behavior: 'smooth'});
-  }, [view.focus, scene.rev, Boolean(spoken)]);
+  }, [view.focus, scene.rev, Boolean(spoken), Boolean(app)]);
   // The canvas's pointer (scene.canvas): one on the page, where V's voice is - at the place on a
   // photograph the stage marks for it ([data-aim]), else on the written item V is on. It is placed by
   // looking at where that is on the page as laid out (a photograph may arrive, the page may be refitted),
@@ -1423,10 +1514,13 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
       // A tap on the page itself, not on a picture or a control, lets go of the picked thing ("这张" was stuck once picked).
       onClick={event => { if (view.picked && view.pick && !event.target.closest?.('button,a,input,label,[role=button],[data-enlarge],.board-thumb,.board-work-acts')) view.pick(''); }}>
       <div className="board-body" ref={sheet} data-spread={spread}
-        data-side={blocks.some(block => SMALL.has(block.t) && block !== hero) && blocks.some(block => !SMALL.has(block.t) || block === hero) || undefined} data-lead={hero ? 'true' : undefined} data-cue={scene.cue || undefined}>
+        data-widget={app ? (blocks.length ? 'with-notes' : 'solo') : undefined}
+        data-side={blocks.some(block => SMALL.has(block.t) && block !== hero) && blocks.some(block => !SMALL.has(block.t) || block === hero) || undefined} data-lead={hero || modelled ? 'true' : undefined} data-cue={scene.cue || undefined}>
         {/* Nothing drawn yet: V's words, so the page is not empty while the picture is on its way. */}
         {/* (Not where the picture follows cues the model wrote: there it decides what shows first.) */}
-        {!blocks.length && caption && !scene.cue && <p className="board-caption">{caption}</p>}
+        {app && <BoardGuard retry={app.serial}><BoardApp app={app} visible={visible} titled={!sameTitle(sheetHeading(scene, app), app.title)} /></BoardGuard>}
+        {app && blocks.length > 1 && <div className="board-widget-history">讲解记录</div>}
+        {!app && !blocks.length && caption && !scene.cue && <p className="board-caption">{caption}</p>}
         {rows.map(row => row.length > 1
           ? <div key={`${scene.serial}:row:${row[0].id}`} className="board-row" data-n={Math.min(3, row.length)} data-w={row[0].w ?? 'half'}>{row.map(piece)}</div>
           : piece(row[0]))}
@@ -1441,13 +1535,14 @@ function Sheet({scene, spoken, loadPhoto, enlarge, caption = '', works = null}) 
     const paper = block.tone ?? PAPER[block.t];
     if (block.t === 'photo') return (
       <figure key={key} className="board-block board-photo" data-type="photo" data-edit={scene.edits?.[block.id]} data-size={block === hero ? 'wide' : 'small'} data-hero={block === hero || undefined} data-ink={String(!view.ahead.has(block.id))} style={{'--tilt': block === hero ? '0deg' : tilt(key, 3) + 'deg'}}>
-        <Photo block={block} loadPhoto={loadPhoto} enlarge={enlarge} view={block === hero ? view : null} onMissing={() => setMissing(old => new Set(old).add(block.query))} />
+        <Photo block={block} loadPhoto={loadPhoto} enlarge={enlarge} view={block === print ? view : null} onMissing={() => setMissing(old => new Set(old).add(block.query))} />
       </figure>
     );
     const View = RENDER[block.t];
     if (!View) return null;
     return (
       <div key={key} className="board-block" data-type={block.t} data-edit={scene.edits?.[block.id]} data-look={block.look} data-size={small ? 'small' : 'wide'} data-paper={paper} data-ink={view.ahead.has(block.id) ? 'false' : undefined}
+        data-repeat={app && (sameTitle(block.h, scene.title) || sameTitle(block.h, app.title)) || undefined}
         data-held={view.focus.split('/')[0] === block.id || undefined} style={{'--tilt': tilt(key, small ? 2.6 : paper ? .6 : 0) + 'deg'}}>
         <BoardGuard retry={`${key}:${scene.rev}`}><View block={block} view={view} /></BoardGuard>
       </div>
@@ -1493,13 +1588,18 @@ function Recorded({clip, save, tv}) {
     {clip.caption && <p className="improv-cue">{clip.caption}</p>}
   </figure></div></div>;
 }
-function Canvas({scene, tv, recordings = [], liveMedia, liveId, liveFocus, canvas, spoken, caption = '', loadPhoto, onClose, onReport = null, works = null}) {
+function Canvas({scene, app, hidden, tv, recordings = [], liveMedia, liveId, liveFocus, canvas, spoken, caption = '', loadPhoto, onClose, onReport = null, works = null}) {
   const pages = canvas?.zones?.length ? canvas.zones.map(zone => zone.serial === scene.serial ? scene : zone) : [scene];
   if (liveId || recordings.length) {
     if (pages.length === 1 && !scene.title && !scene.blocks.length) pages.pop();
     for(const clip of recordings)if(clip.id!==liveId)pages.push({serial:clip.id,title:"直播录像",blocks:[],clip});
     if(liveId)pages.push({serial: liveId, title: "直播中", blocks: []});
   }
+  // A live component belongs to one ordinary sheet. Keep its original
+  // sheet if a new scene replaces it, never a second copy in the page strip.
+  const appPage = app && (pages.find(item => item.serial === app.page?.serial) || app.page || scene);
+  if (appPage && !pages.includes(appPage)) pages.unshift(appPage);
+  const appIndex = pages.indexOf(appPage);
   const active = Math.max(0, pages.findIndex(page => page.serial === scene.serial));
   const track = useRef(null);
   const [inView, setInView] = useState(active);
@@ -1550,14 +1650,26 @@ function Canvas({scene, tv, recordings = [], liveMedia, liveId, liveFocus, canva
   }, [liveId, liveFocus]);
   // V drawing anything on its page brings the view there, from a recording too.
   // During a broadcast the live page keeps the view; V's page waits one swipe away.
+  // Revisions on the same sheet preserve its component and its live state.
+  const selection = useRef({});
   useLayoutEffect(() => {
     const key = `${scene.serial}:${scene.rev}`, changed = lastScene.current !== key;
     lastScene.current = key;
-    if (liveId) { if (track.current && inView >= pages.length - 1) go(pages.length - 1); }
-    else if (changed || inView >= pages.length) go(active);
-  }, [active, pages.length, scene.serial, scene.rev]);
+    const last = selection.current;
+    // The director can start the next page while the code is still being
+    // written. Keep the working sheet visible until its replacement arrives.
+    const requested = app && (last.id !== app.id || app.draft && last.draft !== app.draft);
+    if (app && !hidden && (requested || last.selected && (app.draft || last.serial === scene.serial))) {
+      if (requested || last.hidden || last.count !== pages.length || last.index !== appIndex) go(appIndex);
+    } else if (liveId) {
+      if (track.current && inView >= pages.length - 1) go(pages.length - 1);
+    } else if (changed || inView >= pages.length) go(active);
+  }, [active, pages.length, scene.serial, scene.rev, app?.id, app?.draft, appIndex, hidden]);
   const onScroll = () => { const strip = track.current; if (strip?.clientWidth) setInView(Math.max(0, Math.min(pages.length - 1, Math.round(strip.scrollLeft / strip.clientWidth)))); };
   const page = pages[Math.min(inView, pages.length - 1)];
+  useLayoutEffect(() => {
+    selection.current = {id:app?.id, draft:app?.draft, index:appIndex, selected:page === appPage, count:pages.length, serial:scene.serial, hidden};
+  });
   useEffect(() => {
     const current=track.current?.querySelector('.board-page[data-current]');
     if(!current || page.clip || page.serial===liveId || !works?.visible)return;
@@ -1579,12 +1691,13 @@ function Canvas({scene, tv, recordings = [], liveMedia, liveId, liveFocus, canva
   },[page.serial,scene.rev,works?.photos,works?.assets,liveId]);
   // A page that goes further into something on an earlier page is titled with where it came from.
   const parent = page.from ? pages.find(item => `z${item.serial}` === page.from) : null;
+  const title = sheetHeading(page, page === appPage ? app : null);
   return (
-    <section className="board" data-tv-board={tv || undefined} data-pages={pages.length} aria-label={page.title ? `画面：${page.title}` : '画面'}>
+    <section className="board" style={hidden ? {display:"none"} : undefined} data-tv-board={tv || undefined} data-pages={pages.length} aria-label={title ? `画面：${title}` : '画面'}>
       <header className="board-top">
-        {page.title ? <h2 key={page.serial} className="board-title">{parent?.title && <small>{parent.title} ›</small>}<span>{page.title}</span><Stroke className="board-title-line" d={underline(page.title)} /></h2> : <span />}
+        {title ? <h2 key={page.serial} className="board-title">{parent?.title && <small>{parent.title} ›</small>}<span>{title}</span><Stroke className="board-title-line" d={underline(title)} /></h2> : <span />}
         {/* (A made thing's own card in the conversation is not a report to open: the thing is here on the page.) */}
-        {onReport && !page.clip && page.serial !== liveId && !page.blocks.some(block => block.t === 'work') && <button type="button" className="board-report" onClick={onReport}>完整报告</button>}
+        {onReport && (page !== appPage || page.blocks.length > 0) && !page.clip && page.serial !== liveId && !page.blocks.some(block => block.t === 'work') && <button type="button" className="board-report" onClick={onReport}>完整报告</button>}
         <button type="button" className="board-close" aria-label="收起画面" onClick={onClose}>
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
         </button>
@@ -1592,9 +1705,9 @@ function Canvas({scene, tv, recordings = [], liveMedia, liveId, liveFocus, canva
       <div className="board-track" ref={track} onScroll={onScroll} onClick={tv ? enterContent : undefined}
         onKeyDown={tv ? event => { if (event.key === 'Enter') enterContent(event); } : undefined}>
         {pages.map((item, index) => (
-          <div key={item.serial} className="board-page" data-lesson={item.lesson || undefined} data-current={index === inView || undefined} aria-hidden={index !== inView || undefined}>
+          <div key={item === appPage && app.fromBlank ? "live-first" : item.serial} className="board-page" data-lesson={item.lesson || undefined} data-current={index === inView || undefined} aria-hidden={index !== inView || undefined}>
             <BoardGuard retry={`${item.serial}:${item.rev}`}>
-              {item.serial === liveId ? <div className="board-scroll" tabIndex={tv ? 0 : undefined} role="region" aria-label="画面内容"><div className="board-body board-live-media">{liveMedia}</div></div> : item.clip ? <Recorded tv={tv} clip={item.clip} save={works?.save}/> : <Sheet scene={item} spoken={index === active ? spoken : null} caption={index === active ? caption : ''} loadPhoto={loadPhoto} enlarge={look} works={works} />}
+              {item.serial === liveId ? <div className="board-scroll" tabIndex={tv ? 0 : undefined} role="region" aria-label="画面内容"><div className="board-body board-live-media">{liveMedia}</div></div> : item.clip ? <Recorded tv={tv} clip={item.clip} save={works?.save}/> : <Sheet scene={item} app={item === appPage ? app : null} visible={index === inView && !hidden} spoken={index === active ? spoken : null} caption={index === active ? caption : ''} loadPhoto={loadPhoto} enlarge={look} works={works} />}
             </BoardGuard>
           </div>
         ))}
