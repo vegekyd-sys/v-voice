@@ -1,6 +1,7 @@
 // Private, call-scoped observer. The production recognizer is the clock
 // and the only source of words. Neither system can grant caller privileges.
 import {VOICE_RUN_MS, FRAME_MS} from './speech-evidence.mjs';
+import {reviewSpeaker} from './ultra-speaker-review.mjs';
 import {speakerActivity} from './speaker-activity.mjs';
 import {OnlineSpeakerTracker, createEmbeddingWorker} from '../speaker-native/online-speaker.mjs';
 import {AudioWindow} from '../speaker-native/service.mjs';
@@ -477,7 +478,7 @@ export function riseAcrossPause(evidence,start,at=evidence?.at?.()) {
   return levels.length>=2 && levels.at(-2)-level>=6;
 }
 
-export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, wordSnapshot, followingSpeech, closedRun, focusedEnd, preserveMix=false, guardEnrollment=false, evidence, upload, listening, report, listeningForChange, waitingForResult, duringPlayback, onVoice, onBoundary, onStall, pauseAsr: requestPause, now = () => performance.now()}) {
+export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, speakerReview=false, wordSnapshot, followingSpeech, closedRun, focusedEnd, preserveMix=false, guardEnrollment=false, evidence, upload, listening, report, listeningForChange, waitingForResult, duringPlayback, onVoice, onBoundary, onStall, pauseAsr: requestPause, now = () => performance.now()}) {
   let closed=false, at=0, active, latest, owner, consumed, lastPlayback=-Infinity, playbackEpoch=0, playbackId;
   let lastRendered=-Infinity, replyStart=-Infinity;
   const turns=[], gallery=new Map(), cloud=new Map();
@@ -1235,12 +1236,16 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
   // It does not prove whose words were transcribed. Keep it distinct
   // from the ASR label and from a clean reference match.
   const sourceCue=t=>t.balance || t.activity || (t.presentInMix ? 'present' : undefined);
+  // Display and model projection only. Audio focus, pairing, speaker
+  // changes, permissions and timing continue to use the original slots.
+  const visible=t=>t?.review && !t.mixed ? t.review.person : person(t);
   function spans(t) {
     // A waiting turn may be joined with an already heard aside. Preserve
     // a measured contrast on the exact confirmed span, not the new speaker.
     const foreground=guardEnrollment && t.contrast && t.start>=resetAt && !t.combined &&
       !t.mixed && !t.handoff && !tentativeSpeech(t) && Number.isFinite(t.rise);
     return t.sections ?? t.parts ?? [{text:t.combined??t.text,person:person(t),mixed:t.mixed,
+      ...(t.review && {review:t.review}),
       ...(foreground && {foregroundDb:Math.round(t.rise)}),
       ...(sourceCue(t) && !t.mixed && !tentativeSpeech(t) ? {activity:sourceCue(t)} : {}),
       ...(t.filteredFor && !t.mixed && !tentativeSpeech(t) ? {filteredFor:t.filteredFor} : {}),
@@ -1642,16 +1647,20 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
   }
   function tag(t) {
     if (!t.id) return;
-    const id=person(t);
+    const id=visible(t);
     if (t.mixed && !t.mixedSent) {
       t.mixedSent=t.tagged=true;
       log({kind:'participant',via:'mixed'});
       notify({kind:'participant',turnId:t.id,person:t.mixed[0],mixed:t.mixed,via:'mixed'});
     }
+    if (!t.tagged && t.review?.reason) {
+      t.tagged=true;
+      log({kind:'participant',via:'asr',review:t.review.reason});
+    }
     if (id && !t.tagged) {
       t.tagged=true;
       const via=t.parts?'split':t.timed?'timed':t.code!=null?'asr':t.verified?'window':'local';
-      log({kind:'participant',person:id,via});
+      log({kind:'participant',person:id,via,...(t.review?.linked && {review:'linked'})});
       let end=0;
       const spans=t.parts?.map(p=>({person:p.person,end:end+=p.text.length}));
       notify({kind:'participant',turnId:t.id,person:id,via,...(spans?{spans}:{})});
@@ -2298,7 +2307,7 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
     sent(t){
       if (closed || !t?.id) return;
       const spans=t.sections??t.parts??[t];
-      const people=spans.flatMap(p=>p.mixed??[person(p)]).filter(Boolean);
+      const people=spans.flatMap(p=>p.mixed??[visible(p)]).filter(Boolean);
       if (people.length && (spans.length>1 || gallery.size>1 || t.mixed))
         log({kind:'sent',people,playing:Boolean(t.overlap)});
     },
@@ -2744,6 +2753,7 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
               // hear the reference during isolation. If Ultra answers, that
               // evidence can still be used to suppress a returning masker.
               t.presentInMix=inMix;
+              if (speakerReview) t.referenceConflict=true;
               t.activity=undefined;
               log({kind:'activity',via:'conflict'});
             } else if (inMix) {
@@ -2795,6 +2805,14 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
     accepted(id){
       if (!latest || closed) return;
       latest.id=id;
+      if (speakerReview && speakerTurns && !closed) {
+        // Reuse the existing tracker's observations at acceptance, with
+        // no new model, audio window, queue or timer on the reply path.
+        try {
+          latest.review=reviewSpeaker(latest,turns.filter(p=>p.start>=resetAt),
+            tracker.overlaps(latest.start,latest.end),gallery.get(referenceLocal??owner));
+        } catch { /* If the observer is down, keep the original label. */ }
+      }
       turns.push(latest);
       if (turns.length>24) turns.shift();
       // Without cloud diarization, use only a clean, accepted, reliable
@@ -2981,7 +2999,7 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
     // One user turn per packet. Keep the recognizer's protocol out of
     // the natural-language channel, including for a streaming preview.
     // Labels come only from this call. No user text becomes a new role.
-    content(message,draft=false){
+    content(message,draft=false,annotatePart){
       const t=draft ? active : messages.get(message);
       // A missing label on an empty second pass is not a new person.
       if (t?.streaming && !multiple()) return message.content;
@@ -2990,9 +3008,13 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
       const cue=this.activityCue(draft,t);
       const focusGap=!draft && !parts && t && t===latest && !t.combined && !t.sections &&
         t.text===message.content && t.focusGap;
-      if (!parts && !single && !cue && !t?.rise && !t?.region && !t?.island && !focusGap) return message.content;
+      if (!parts && !single && !cue && !t?.review?.reason && !t?.rise && !t?.region && !t?.island && !focusGap) return message.content;
       const label=id=>String.fromCharCode(64+id);
-      const line=(name,text,streaming=false,source=cue,reference,foregroundDb)=>{
+      const line=(name,text,streaming=false,source=cue,reference,foregroundDb,reason)=>{
+        if (reason) name='未定';
+        const uncertainty=reason==='presence' ? '听到参考声线，发言归属未定' :
+          reason==='mixed' ? '此段有多种声音' :
+          reason==='conflict' ? '声线与分组不一致' : reason==='weak' ? '声线证据不足' : '';
         const note=source==='reference' ? '与通话前段的参考声线相符' : source==='other' ?
           '与通话前段的参考声线不同' : source==='overlap' ? '包含多种声音' :
           source==='present' ? '同一段也检测到参考声线，文字归属不确定' :
@@ -3004,32 +3026,41 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
           const compared=island.paired?'同一句另一时段':'前几秒';
           text=text.slice(0,from)+'【此段人声比'+compared+'响约'+gain+'分贝】'+text.slice(from,to)+'【响度标注结束】'+text.slice(to);
         }
-        const info=[region && ('词时段内'+(region.relation==='reference'?'有参考声线':'主要是其他声线')+'，仅局部证据'),
+        const info=[uncertainty,reason && (foregroundDb || t?.contrast && !parts) && '此段人声更响',
+          region && ('词时段内'+(region.relation==='reference'?'有参考声线':'主要是其他声线')+'，仅局部证据'),
           reference && '分离主讲人 '+label(reference)+' 时收到的另一道声音',
           focusGap && '词尾后分离通道已安静约'+focusGap+'毫秒，原声中仍有人声，文字归属未定',
-          note,!parts && !t?.contrast && t?.rise && '人声比之前四秒响约'+t.rise+'分贝',
+          !(reason==='presence' && source==='present' || reason==='mixed' && source==='overlap') && note,
+          !parts && !t?.contrast && t?.rise && '人声比之前四秒响约'+t.rise+'分贝',
           t?.overlap && '与 V 同时',streaming && '转写中'].filter(Boolean);
         // Preserve the same call-local speaker across a change of level.
         // A foreground cue describes this span only, not a new speaker.
-        if (parts && foregroundDb && !draft && !streaming)
+        if (parts && foregroundDb && !draft && !streaming && !reason)
           return '前景人声（说话人 '+name+'，比此前四秒响约'+foregroundDb+'分贝）：'+text;
-        if (!parts && t?.contrast)
+        if (!parts && t?.contrast && !reason)
           return '前景人声（说话人 '+name+'，比此前四秒响约'+Math.round(t.rise)+'分贝）：'+text;
-        if (!parts && t?.quieter && t.ignored) return '此前持续的背景人声（说话人 '+name+'）：'+text;
+        if (!parts && t?.quieter && t.ignored && !reason) return '此前持续的背景人声（说话人 '+name+'）：'+text;
         return '说话人 '+name+(info.length ? '（'+info.join('，')+'）' : '')+'：'+text;
       };
       const conflicts=id=>referenceLocal && (id===gallery.get(referenceLocal) ||
         turns.some(p=>p.start>=resetAt && p.activity==='reference' && p.person===id));
       const uncertain=(cue,id)=>(cue==='other' || cue==='weak') && conflicts(id);
-      if (!parts) return line(uncertain(cue,person(t)) ? '未区分' :
-        single??'未区分',message.content,t?.streaming,cue,t?.filteredFor);
-      return parts.map(({text,person,mixed,streaming,activity,filteredFor,foregroundDb})=>
-        line(mixed ? mixed.map(label).join('、') : uncertain(activity,person) ?
-          '未区分' : person ? label(person) : '未区分',text,streaming,activity,filteredFor,foregroundDb)
-      ).join('\n');
+      if (!parts) return line(uncertain(cue,visible(t)) ? '未区分' :
+        single??'未区分',message.content,t?.streaming,cue,t?.filteredFor,undefined,t?.review?.reason);
+      let offset=0;
+      return parts.map(p=>{
+        const {text,mixed,streaming,activity,filteredFor,foregroundDb}=p;
+        const person=visible(p);
+        // A language observation belongs to the confirmed words of a
+        // single speaker. Never copy a whole-item label across speakers.
+        const original=offset;offset+=text.length;
+        const labelled=annotatePart && !mixed && !streaming ? annotatePart(text,original) : text;
+        return line(mixed ? mixed.map(label).join('、') : uncertain(activity,person) ?
+          '未区分' : person ? label(person) : '未区分',labelled,streaming,activity,filteredFor,foregroundDb,p.review?.reason);
+      }).join('\n');
     },
     speaker(message,draft=false,observation){
-      const id=person(draft?active:observation??messages.get(message));
+      const id=visible(draft?active:observation??messages.get(message));
       // Provisional local slots are not evidence of a second participant.
       // A first ASR label can supersede one of them while Ultra is preparing
       // an otherwise identical, single-speaker turn.
@@ -3063,6 +3094,7 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
           latest.streaming ||= tentativeSpeech(prior);
         } else if (confirmedOnly ? multiple() : latest.streaming || prior.streaming || prior.mixed ||
             latest.mixed || prior.parts || latest.parts || prior.sections || person(prior)!==person(latest) ||
+            prior.review?.reason!==latest.review?.reason || prior.review?.person!==latest.review?.person ||
             prior.filteredFor!==latest.filteredFor || prior.balance!==latest.balance ||
             Boolean(prior.presentInMix)!==Boolean(latest.presentInMix) ||
             prior.activity && latest.activity && prior.activity!==latest.activity) {
@@ -3144,7 +3176,7 @@ export function observeRoom({tracker, localSpeakers=false, speakerTurns=false, w
       if (t===latest && t.activity==='other' && !t.mixed && !t.parts &&
           !t.handoff && at-t.end<=2400 && t.end<=at && onlyBackground()) activity.overlap(at);
       t.ignored=true;
-      log({kind:'context',person:person(t)});
+      log({kind:'context',person:visible(t)});
       notify({kind:'turn',turnId:t.id,reason:'context',reference:owner?'matched':'waiting',via:'reply',excerpt:t.text});
     },
     reset(){

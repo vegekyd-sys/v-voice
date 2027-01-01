@@ -2664,6 +2664,10 @@ for (const mode of ['aligned','same','undated','misaligned','weak','other-asr','
       assert.deepEqual(parts.map(p=>[p.text,p.person]),[
         ['你好，',1],['Bonjour !',2],...(tail?[['再说。',undefined]]:[]),
       ]);
+      const ordinary=room.content(m);
+      const multilingual=room.content(m,false,s=>s==='Bonjour !'?'[lang:fr]'+s:s);
+      assert.equal(multilingual,ordinary.replace('Bonjour !','[lang:fr]Bonjour !'));
+      assert.equal(room.content(m),ordinary);
       assert.equal(parts.map(p=>p.text).join(''),text);
       assert.ok(parts.every(p=>p.code===undefined));
       const labeled=events.filter(e=>e.turnId==='final'&&e.kind==='participant');

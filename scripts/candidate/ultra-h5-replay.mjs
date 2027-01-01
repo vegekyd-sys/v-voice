@@ -41,6 +41,10 @@ async function runtimeDigest(env) {
     'VOICE_BOARD_STREAM','VOICE_BOARD_ASSETS','VOICE_BOARD_CANVAS','VOICE_BOARD_LESSON_SOURCE',
     'VOICE_BOARD_AUDIENCE','VOICE_BOARD_RESULT_LESSON','VOICE_SELF_IMAGE','VOICE_LESSON_THINK',
     'VOICE_ULTRA_SEGMENTATION','VOICE_ULTRA_SEGMENTATION_PYTHON','VOICE_ULTRA_ACTIVITY_DIR',
+    'VOICE_ULTRA_SEED_WU_DIALECT','VOICE_ULTRA_SEED_TRANSCRIPTION_PREFERENCE','VOICE_ULTRA_SEED_MULTILINGUAL',
+    'VOICE_ULTRA_SEED_CONVERSATION','VOICE_ULTRA_TURN_CONTEXT',
+    'VOICE_ULTRA_TURN_EAR_DIR','VOICE_ULTRA_AGENT_YIELD','VOICE_ULTRA_TTS_SETUP',
+    'VOICE_ULTRA_CONTEXTUAL_LISTENING','VOICE_ULTRA_GUARD_ENROLLMENT','VOICE_ULTRA_PRESERVE_MIX','VOICE_ULTRA_WORD_TIMING',
     'VOICE_LESSON_THINK_OPENING','VOICE_BOARD_EARLY','VOICE_BOARD_FOLLOW','VOICE_BOARD_REROUTE'];
   return hash.update(JSON.stringify(settings.map(key => [key, env[key]]))).digest('hex');
 }
@@ -121,6 +125,7 @@ async function replay(plan, env, showText, describe) {
     voices.diagnostic(e);
     if (e.type==='client.playback-cursor') log('cursor',{paused:e.paused,playedMs:e.playedMs});
     if (e.stage==='ultra-listen') log('listen',{kind:e.kind,ms:e.ms,final:e.final===true});
+    if (e.stage==='ultra-asr-seed-context') log('asr-context',{kind:e.kind,ms:e.ms});
     if (showText && ['ultra-tts-seed3','ultra-tts-legacy','ultra-tts-fallback'].includes(e.stage)) {
       log('voice',{stage:e.stage,language:e.language,transport:e.transport,expressive:e.expressive});
     }
@@ -185,7 +190,12 @@ async function replay(plan, env, showText, describe) {
     return stream;
   }
   const probe=plan.speakerEndProbe;
-  const ultra = {model: route.model, agentFloor, ...voices.probe, speak:voices.speak, speech3:voices.speech3, room:probeSpeakerEnds(room,probe,log), createAsr, asrKey: env.VOLCENGINE_ASR_API_KEY,
+  const turnEar=room && voices.probe.pairedVoiceProbe && env.VOICE_ULTRA_TURN_EAR_DIR ? {
+    models:env.VOICE_ULTRA_TURN_EAR_DIR,python:env.VOICE_ULTRA_SEGMENTATION_PYTHON || env.VOICE_SPEAKER_PYTHON,
+  } : null;
+  const ultra = {model: route.model, agentFloor, turnEar, turnContext:env.VOICE_ULTRA_TURN_CONTEXT==='1',
+    agentYield:env.VOICE_ULTRA_AGENT_YIELD!=='0',
+    ...voices.probe, speak:voices.speak, speech3:voices.speech3, room:probeSpeakerEnds(room,probe,log), createAsr, asrKey: env.VOLCENGINE_ASR_API_KEY,
     endWindowMs: Number(env.VOICE_ULTRA_END_WINDOW_MS) || 400,
     speculateMs: Number(env.VOICE_ULTRA_SPECULATE_MS) || 100,
     roomSpeculateMs: Number(env.VOICE_ULTRA_SPECULATE_MS) || 50,
@@ -257,6 +267,9 @@ async function replay(plan, env, showText, describe) {
 
   for (const ref of wire.refs) ref.doneMs = delivery.get(ref.id)?.ms ?? ref.ms;
   const sent=Buffer.concat(received);
+  if (room && voices.models.asrModel==='seed-asr-realtime-2.5-261225' &&
+      env.VOICE_ULTRA_SEED_CONVERSATION==='1' && voices.counts.asrContext?.disabled)
+    errors.push('asr-context-unavailable');
   const uplink=mic.length ? Buffer.concat(mic) : sent;
   if (mic.length) {
     if (ms>micMs || micMs-ms>220 || maxPendingMs>240) errors.push('asr-clock');

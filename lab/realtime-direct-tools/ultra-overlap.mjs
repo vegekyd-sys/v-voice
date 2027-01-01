@@ -106,7 +106,7 @@ export function overlapContext(history, position, room, overheardDuring) {
   return {recent, bookmark, choices,...(trailing?.entry===recent.at(-1) && {aside:trailing.message})};
 }
 
-async function decideOverlap(chat, {disposition=false, cue, adjoining, recent, bookmark, choices, text, signal, partial = false}) {
+async function decideOverlap(chat, {disposition=false, cue, adjoining, recent, bookmark, choices, text, signal, observation, partial = false}) {
   if (adjoining && !cue) {
     recent=[...recent,{role:'system',content:'麦克风连续拾音。判断这整段是在向我说话还是在旁聊。代入双方正在谈的事，检查这段话从头到尾在讲什么，分清是谁让谁做什么。没有引号也能是引语，别把引语、列举尾巴或播报当成给我的命令。的确有打断、提问或纠正就让话。'}];
     text='连起来听到的原话：'+adjoining+'\n设备分段，可能有误：'+text;
@@ -116,7 +116,9 @@ async function decideOverlap(chat, {disposition=false, cue, adjoining, recent, b
     ...(cue ? [{role:'system',content:cue==='foreground' ?
       '暂停时出现两个声源，可能只识别到一方。如果只写下普通对话、电视、播报、广告、无关自言自语，选 B。如果新说话人本人正在称呼家人、招呼第三者、引用别人的原话，选 C。明确叫我继续说或只是附和选 K。来电者明确要我停下选 L。新要求或提问选 R。' :
       '你已经暂时停了下来。来电者的声音有明显的制止或抢话语气。按完整意思看：原话是让你继续、别停或只是附和才选 K；称呼别人、引用或环境声选 C 或 B；有明确新要求要回答选 R；其余，包括同音字误写或断句不完整的短命令，选 L 停下来等。没有听清不要贸然接着说。'}] : []),
-    {role:'user',content:(bookmark ? '可续播的两段：' + JSON.stringify(choices) : '') +
+    // Keep the phone's observation outside the quoted utterance. In
+    // particular, V's playback prefix is never a word from the microphone.
+    {role:'user',content:(observation ? observation+'\n' : '')+(bookmark ? '可续播的两段：' + JSON.stringify(choices) : '') +
       '\n最新插话：' + JSON.stringify(text) + '\n' + (partial ? '插话还在变化，选 K、U 或 L。' :
       bookmark ? '听到的这句话属于哪类？只选 B、C、K、L、W、R 或 P。' : '听到的这句话属于哪类？只选 B、C、K、L、W 或 R。')},
   ];
@@ -153,7 +155,7 @@ async function decideOverlap(chat, {disposition=false, cue, adjoining, recent, b
 // One per interrupted line. A newer hypothesis replaces the pending text;
 // one preview at a time. Never let an obsolete ASR revision resume audio.
 // A partial can save the final read only when the final says the same thing.
-export function createOverlap({chat, recent, aside, position, bookmark, choices, normalize, resume, report, now, agentYield=false, previewYield, previewHeld, openRoom=false, paused, nativeDisposition=false}) {
+export function createOverlap({chat, recent, aside, position, bookmark, choices, normalize, resume, report, now, agentYield=false, previewYield, previewHeld, openRoom=false, paused, nativeDisposition=false, turnObservation}) {
   let lifetime = new AbortController();
   const fastFinal=agentYield || (nativeDisposition && openRoom);
   let lastProbe=-Infinity, refreshed=0, cue, adjoining, revised;
@@ -163,6 +165,15 @@ export function createOverlap({chat, recent, aside, position, bookmark, choices,
   // *only* this disposable, tool-free read. Main recognition, a quiet
   // read, the final and a real stop never wait for a burst or a witness.
   let timer, burstAt, draftRead=false;
+  // A read of a growing interruption can finish a syllable behind.
+  // Only a chain of consistent extensions can share positive *pause*
+  // evidence. A revision (including a change of source) breaks the chain,
+  // even if a subsequent packet happens to reproduce the old prefix.
+  let revision=0, positive;
+  function update(text) {
+    if (turnObservation && latest && !normalize(text).startsWith(normalize(latest))) revision++;
+    latest=text;
+  }
   function cancelBurst() {
     clearTimeout(timer);
     timer=burstAt=undefined;
@@ -170,7 +181,7 @@ export function createOverlap({chat, recent, aside, position, bookmark, choices,
   function partial(text) {
     if (!openRoom) return observe(text);
     if (sealed || released || text===latest) return;
-    latest=text; // invalidate a pending K synchronously
+    update(text); // invalidate a pending K synchronously
     if (count>=2 && refreshed>=2) return;
     burstAt??=now();
     clearTimeout(timer);
@@ -184,7 +195,7 @@ export function createOverlap({chat, recent, aside, position, bookmark, choices,
   async function observe(text, quiet = false, deferred = false) {
     cancelBurst();
     if (sealed || released) return;
-    latest = text;
+    update(text);
     // Nothing more for a disposable hold to do. A real final still
     // receives its own review, including any correction to the draft.
     if (agentYield && previewHeld?.()) return;
@@ -223,6 +234,7 @@ export function createOverlap({chat, recent, aside, position, bookmark, choices,
     // L on a partial means "give way now", not "merge with the next
     // utterance". Even identical final words need a turn disposition.
     draftRead=!quiet;
+    const sequence=revision;
     const read = pending = decideOverlap(chat, {disposition:agentYield || quickRead,recent,bookmark,choices,text,signal:lifetime.signal,partial:!quiet});
     const choice = await read;
     if (sealed || pending !== read) return;
@@ -234,8 +246,13 @@ export function createOverlap({chat, recent, aside, position, bookmark, choices,
     // This cannot delay a rewrite, an independent onset, a quiet read
     // or a final. In particular it never changes the verdict itself.
     const disputed = agentYield && quickRead && extendedKeep && choice==='listen';
-    if (!disputed && agentYield && (choice==='listen'||choice==='reply'||choice==='resume') && normalize(latest)===key)
-      previewYield?.(position.responseId);
+    const current=normalize(latest);
+    const growing=turnObservation && quickRead && agentYield && choice==='listen' && sequence===revision;
+    const consecutive=growing && positive?.sequence===sequence && key.length>positive.key.length &&
+      key.startsWith(positive.key) && current.startsWith(key);
+    positive=growing ? {sequence,key} : null;
+    if (!disputed && agentYield && (choice==='listen'||choice==='reply'||choice==='resume') &&
+        (current===key || consecutive)) previewYield?.(position.responseId);
     if (!agentYield && choice === 'keep' && normalize(latest) === key) released = resume(position.responseId,extendedKeep,quickRead);
     report(choice, now()-start, false,refresh,disputed);
     if (latest !== text && !timer) void observe(latest);
@@ -272,7 +289,7 @@ export function createOverlap({chat, recent, aside, position, bookmark, choices,
       sealed = true;
       if ((fastFinal && draftRead) || !pending || !final || normalize(final) !== last) lifetime.abort();
     },
-    async decide(text, signal) {
+    async decide(text, signal, reading=text) {
       const start = now();
       const matched = last === normalize(text);
       const controller = new AbortController();
@@ -287,8 +304,15 @@ export function createOverlap({chat, recent, aside, position, bookmark, choices,
           draftRead && (fastFinal || verdict==='listen') || quickRead && (pending || verdict==='keep'));
         let action = matched && !review && verdict;
         if (!action) {
-          const final = decideOverlap(chat,{disposition:fastFinal,cue,adjoining,
-            recent:revised || (adjoining && !cue) ? recent.slice(0,-1) : recent,bookmark,choices,text,signal:controller.signal});
+          const view=turnObservation?.(reading);
+          // Restore the earlier utterance in its chronological role only
+          // when its exact words are still present. Continuous speech and
+          // explicit source evidence keep the complete, unsplit reading.
+          const split=revised && !adjoining && !cue && view?.earlier && view.earlier+view.latest===reading;
+          const context=revised || (adjoining && !cue) ? recent.slice(0,-1) : recent;
+          const final = decideOverlap(chat,{disposition:fastFinal,cue,adjoining,observation:view?.summary,
+            recent:split ? [...context,{role:'user',content:view.earlier}] : context,
+            bookmark,choices,text:split ? view.latest : reading,signal:controller.signal});
           // The exact same utterance may already be in flight. A preview
           // can win, but an uncertain preview cannot delay the final.
           // Only a complete action can win a matching race. A draft L

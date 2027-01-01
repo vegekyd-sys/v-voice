@@ -1,0 +1,26 @@
+{
+  "version": "ultra-turns-0101.3",
+  "date": "2027-01-01",
+  "title": "Ultra 插话后接着聊",
+  "status": "candidate-validation",
+  "items": [
+    "你插话后，V 可以参考每段发言相隔多久、刚才选择了静听还是继续说，以及设备估计播到了哪里。",
+    "多人在场时，V 会看到声源判断可能有误，能把已经听过的话和刚说的新一句分开理解。",
+    "一句话还在继续时，如果 Ultra 连续判断应该让话，播放器可以先暂停。改口、换人或后面的话改变意思时，仍由 Ultra 重新判断。",
+    "说话人切换时，已准备的回答会沿用原来的收音时间核对上下文。连续插话有清楚分段时，V 能分别看到前一句和刚收到的补充。",
+    "沿用单路火山 2.5 中档。没有新增等几秒就开口的规则。"
+  ],
+  "base": "f23eaf3b38ba9f3167a545c3dba25ec3aef7a08f",
+  "productionReference": "10381d5272b052633889149e2fd9d83ab15073a6",
+  "surface": "personal-web",
+  "provider": "ultra",
+  "productionDeployment": false,
+  "gatewayRestart": false,
+  "recognizer": "seed-asr-realtime-2.5-261225",
+  "delay": "medium",
+  "validation": "docs/acceptance/ultra-turn-context.md",
+  "streams": 1,
+  "contextTurns": 3,
+  "sourceLanguage": "seed-lid",
+  "turnContext": true
+}

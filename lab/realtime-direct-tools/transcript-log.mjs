@@ -121,9 +121,11 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
       if(event.stage==='ultra-room'){
         if(owner.provider!=='ultra'||!['ready','bypass','paired','final','recovered','first-pass','participant','context','sent','interval','preview','handoff','continued','wait','endpoint','end-unavailable','end-recovered','activity'].includes(event.kind))return false;
         const safe={stage:event.stage,kind:event.kind};
-        if(event.kind==='activity' && ['ready','unavailable','reference','other','overlap','isolate','catchup'].includes(event.via))safe.via=event.via;
+        if(event.kind==='activity' && ['ready','unavailable','reference','other','overlap','conflict','isolate','catchup'].includes(event.via))safe.via=event.via;
         if(['participant','context','paired'].includes(event.kind)&&Number.isInteger(event.person)&&event.person>=1&&event.person<=10)safe.person=event.person;
         if(event.kind==='participant' && ['local','asr','window','split','mixed','timed'].includes(event.via))safe.via=event.via;
+        if(event.kind==='participant' && ['linked','presence','weak','conflict','mixed'].includes(event.review))
+          safe.review=event.review;
         if(event.kind==='sent'){
           if(!Array.isArray(event.people) || !event.people.length ||
             !event.people.every(person=>Number.isInteger(person) && person>=1 && person<=10))return false;
@@ -157,6 +159,12 @@ export function createVoiceTranscriptLog({directory,now=Date.now,onError=()=>{},
           if(Number.isSafeInteger(event.recognitionLagMs)&&event.recognitionLagMs>=0&&event.recognitionLagMs<=180000)
             safe.recognitionLagMs=event.recognitionLagMs;
         }
+        return enqueue({...owner,type:event.type,...safe});
+      }
+      if(event.stage==='ultra-asr-seed-context'){
+        if(owner.provider!=='ultra'||!['sent','applied','disabled'].includes(event.kind))return false;
+        const safe={stage:event.stage,kind:event.kind};
+        if(Number.isSafeInteger(event.ms)&&event.ms>=0&&event.ms<=180000)safe.ms=event.ms;
         return enqueue({...owner,type:event.type,...safe});
       }
       if(event.stage==='ultra-asr-qwen'){

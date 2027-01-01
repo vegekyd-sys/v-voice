@@ -1,0 +1,48 @@
+{
+  "version": "voice-ultra-turns.20270101.1",
+  "date": "2027-01-01",
+  "title": "Ultra 插话后接着聊",
+  "status": "released",
+  "candidate": "d66711465e34140df4416252a30e32006cfc1e4e",
+  "previousRunningCommit": "10381d5272b052633889149e2fd9d83ab15073a6",
+  "gatewayRestartRequired": false,
+  "scope": [
+    "web",
+    "devices"
+  ],
+  "nativeInstall": false,
+  "validationGuide": "docs/acceptance/ultra-turn-context.md",
+  "recognition": "seed-asr-realtime-2.5-261225",
+  "delay": "medium",
+  "streams": 1,
+  "verifiedAt": "2027-01-01T10:11:35+08:00",
+  "sourceCommit": "9c06622efa58257e4fdd005fbdad28fee96a955c",
+  "mergePRs": [
+    514
+  ],
+  "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/53073279570",
+  "filesSha256": "0e2d350b594055e9cee8eb79914319774799d4c59a6dc94412e708610fdee469",
+  "iosShellRevision": "bdfcc578de9eb8d8e948ddce762f1f430a809fb3c9293beec710d2f63b7531d4",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2027-01-01 10:10:54 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Fri 2027-01-01 10:11:02 CST"
+    }
+  },
+  "validation": [
+    "本地 Voice 测试 3386 项、音响测试 96 项、H5 测试 4 项和发布保护测试 15 项通过。主分支通过 Voice 和 Android TV 检查。",
+    "已验收私人网页 Ultra 实拨，覆盖插话、播放、追问、记忆和联网。Chrome 模拟挂断后有重叠记录，普通版及测试环境首页均不显示回看入口。",
+    "两个节点在空闲时切换，服务均已就绪且开放接入。两端产物和 iOS 页面版本相同，Gateway 进程、启动时间、调用标识及配置摘要未变。",
+    "已从 Web 进程和启动日志核验单路火山 2.5、最近对话上下文和插话后接话配置。设备节点保留原模型。正式首页引用的网页、电视入口、iOS 页面版本和更新日志已核对。"
+  ],
+  "notVerified": [
+    "生产未自动拨号。未重新验收原生 App、电视和音箱实机收音。多人标签仍可能漂移，短促插话和突然切换语言仍可能漏识别。"
+  ]
+}
