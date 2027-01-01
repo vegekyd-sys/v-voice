@@ -19,6 +19,11 @@ async function browserModule(code,agent) {
   return import(url);
 }
 
+test('compiled board libraries keep shader symbols and never import the agent',()=>{
+  const js='(()=>{const label=" V ";})()';
+  for (const name of [h5+'board-three.js','lab/voice-ai.mjs']) assert.equal(compileText(name,js),js);
+});
+
 test('resolve only source labels. Never rewrite a caller, protocol role, URL or rendered transcript',async()=>{
   const text=compileText(h5+'call-view.mjs',[
     "export const title = '和 V 通话', label='V 的声音', site='V Voice';",

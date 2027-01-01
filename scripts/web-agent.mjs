@@ -34,6 +34,9 @@ function siteText(value, name) {
 }
 
 export function compileText(name, source, {browser = false}={}) {
+  // Both libraries are already bundled. Three is a classic script containing
+  // shader variable names, and its original bytes are hashed by the UI.
+  if (name===h5+'board-three.js' || name==='lab/voice-ai.mjs') return source;
   if (!source.match(person) || /(?:\/vendor\/|\/assets\/|bundle\.mjs$|entry-bootstrap\.js$)/u.test(name)) return source;
   const local = name.startsWith(h5) ? name.slice(h5.length) : '';
   const html = htmlModules.has(local) || name==='lib/feishu-phone-login.mjs';
