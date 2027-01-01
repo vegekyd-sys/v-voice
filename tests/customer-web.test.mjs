@@ -71,7 +71,9 @@ async function fixture(t,options={}) {
     assert.equal(method,'voice.feishu.resolve');
     return {accountId:'default',agentId:'makaron',kind,sessionKey:'agent:makaron:feishu:'+(kind==='group'?'group:'+chat:'direct:'+actor)};
   }};
-  const directVoice={cloudUltra:options.cloud,cloudImages:()=>!!options.photos,ultraRecording:true,models:()=>options.cloud?(options.models??[{id:"ultra",available:true}]):[{id:'seeduplex',available:true},{id:'seedrealtime',available:true,directVision:true}],attach(){},
+  const directVoice={cloudUltra:options.cloud,
+    cloudBoard:()=>options.cloudBoard!==false,cloudSummary:()=>options.cloudSummary!==false,
+    cloudImageService:()=>options.photos?'deepseek-images':null,cloudImages:()=>!!options.photos,ultraRecording:true,models:()=>options.cloud?(options.models??[{id:"ultra",available:true}]):[{id:'seeduplex',available:true},{id:'seedrealtime',available:true,directVision:true}],attach(){},
     reserve:async params=>{calls.push(params);return {voiceSessionId:'test-'+calls.length,provider:'seeduplex',relayTicket:'fixture'};},
     cloudReaction:options.cloudReaction,cloudReactions:()=>!!options.cloudReaction,
     close:async()=>{},dispose:async()=>{}};
@@ -352,7 +354,10 @@ test('hosted Ultra without a camera is dialable only in the resolved Feishu sess
 
 test('a hosted phone reports what verified callers can use, independently of voice model readiness',async t=>{
   const features=async options=>(await fixture(t,{cloud:true,...options})).bridge.gatewayFeatures().voiceCloud;
-  const base={models:['ultra'],images:false,board:false,liveBoard:false,summary:false};
+  const base={models:['ultra'],images:false,board:false,liveBoard:false,summary:false,
+    managedBoard:true,managedSummary:true,imageService:null};
+  assert.deepEqual(await features({board:{streams:true},cloudBoard:false,cloudSummary:false,summarize:async()=>({})}),
+    {...base,managedBoard:false,managedSummary:false});
   assert.deepEqual(await features({board:{available:false}}),base);
   assert.deepEqual(await features({boardAudience:'owner',board:{streams:true}}),base);
   assert.deepEqual(await features({}),{...base,board:true});
@@ -375,6 +380,7 @@ test('only the active verified phone may see images the director placed on the b
   assert.equal(status.directVision,true);
   assert.equal(status.models.find(m=>m.id==='ultra').directVision,false);
   assert.equal(f.bridge.gatewayFeatures().voiceCloud.images,true);
+  assert.equal(f.bridge.gatewayFeatures().voiceCloud.imageService,'deepseek-images');
   assert.equal((await f.send('/api/session?phone='+phone,{model:'ultra'})).status,200);
   assert.equal((await photo('wrong-call','Paris')).status,409);
   assert.equal((await photo('test-1','unknown')).status,404);

@@ -114,12 +114,14 @@ node scripts/candidate/run-trial-call.mjs "$PACK_ROOT" "$TLS_DIR" "$PCM" --paid-
 
 ### 私测电话的实时讲解
 
-实时语音由 Cloud Run 处理。讲解的编排、绘板、回看和总结仍在电话站点。切换站点或账本时分别核对两种电话配置。只给下列功能已获授权的飞书私测站点设置这些项。
+实时语音、讲解和看图推理、DeepSeek 专用图片检索、通话总结都由 Cloud Run 处理。讲解编排、图片筛选、缓存、回看和发送权限留在电话站点。计量服务只保存用量和费率，不在账本保存通话文字、搜索词、图片或链接。切换站点或账本时分别核对两种电话配置。只给下列功能已获授权的飞书私测站点设置这些项。
 
-- `VOICE_BOARD=1` 和 `VOICE_BOARD_LESSON=1` 同时启用。保留默认的流式绘板，`VOICE_BOARD_STREAM=0` 会关闭它。试用站点通过独立的 `VOICE_BOARD_API_KEY` 直连 DeepSeek。密钥只给服务进程。
+- 仅在私有引擎中通过 Secret Manager 的固定版本注入 `VOICE_RUN_DEEPSEEK_KEY`。新引擎不分配流量时先确认启动和权限，再在空闲时切换。清除两套电话的 `VOICE_BOARD_API_KEY`、`VOICE_CALL_SUMMARY_API_KEY`、`DEEPSEEK_API_KEY` 和 `VOICE_BOARD_BRAVE_KEY`。站点只需自己的租户令牌。Ultra 继续直连独立的 Fireworks Nexus 订阅。
+- 在试用数据库依序应用迁移，包括 `20270101162400_voice_board.sql`。在后台为目标租户选择公开 API 价表，分别勾选 `board`、`deepseek-images` 和 `summary`。切换计量服务和电话程序前，检查无进行中的通话和待结算请求，备份私有配置、部署地址和启动参数。回退时先恢复上一套电话、计量程序和凭据，再撤销新功能。已入账流水不回滚。
+- `VOICE_BOARD=1` 和 `VOICE_BOARD_LESSON=1` 同时启用。保留默认的流式绘板，`VOICE_BOARD_STREAM=0` 会关闭它。讲解走流式 `/v1/board`，默认关闭思考。租户未开通时不使用本机模型兜底。
 - 这两个入口只允许登录后通过会话校验的来电者。使用 `VOICE_GUEST_CALLS=0` 和 `VOICE_BOARD_AUDIENCE=all`。其他站点按各自的用户范围配置，不能把仅限主人的画板自动开放给其他账号。`VOICE_LESSON_AGENT=0` 只关闭独立课件代理。
-- 新通话总结需要记录目录、`VOICE_CALL_SUMMARY_MODEL=deepseek-flash`，可用 `VOICE_CALL_SUMMARY_REASONING_EFFORT=low`。未单独提供总结凭据时复用本站绘板凭据。总结服务会在通话后处理转写，因此仅在已获准的站点打开。旧通话不自动补交。
-- `images` 单列专用搜图权限。没有此权限时只尝试与讲解主题匹配的百科配图，不会通过用户的搜索账号补查。图示和文字讲解可照常使用。
+- 新通话总结需要记录目录、`VOICE_CALL_SUMMARY_MODEL=deepseek-flash`，可用 `VOICE_CALL_SUMMARY_REASONING_EFFORT=low`。总结走独立的 `/v1/summary`，保留结构化输出并按实际用量独立计费。总结服务会在通话后处理转写，因此仅在已获准的站点打开。旧通话不自动补交。
+- `/v1/deepseek-images` 只接受查询词，固定调用 DeepSeek `text_to_image`。每次有结果的成功检索只计一次。历史 `images` 仍对应 Brave。两项都未开通时只尝试与讲解主题匹配的百科配图，不会通过用户的搜索账号补查。图示和文字讲解可照常使用。
 
 每个私测电话启动后，通过本站私有发布套接字执行下列检查。任一能力缺失都要单独核对。此检查不发起通话，也不能证明下游凭据可用。
 
@@ -145,7 +147,7 @@ node scripts/candidate/run-phone-probe.mjs "$PACK_ROOT" "$TLS_DIR" "$PCM_DIR" --
 | 场景 | 需要的 .pcm 文件 | 验收内容 |
 | --- | --- | --- |
 | first | sky | 问白天天空为什么是蓝色的。分别计时到接通和到播放器首次出声。可选三个模型中任意一个 |
-| board | sky | 需要授权的 `VOICE_BOARD_API_KEY` 和公开合成问题。运行安装包的字幕、讲解编排、绘板与客户端逻辑。核对问答、首声、第一块内容及与播放的重叠。单张照片需实际取回图片，空标题、空图片框和服务端成功信号不计。这个测试没有手机屏幕和真实用户的飞书会话 |
+| board | sky | 需要专用的试用站点权限和公开合成问题。运行安装包的字幕、讲解编排、绘板与客户端逻辑。核对问答、首声、第一块内容及与播放的重叠。单张照片需实际取回图片，空标题、空图片框和服务端成功信号不计。挂断后另用固定公开问题验收专用搜图、图片字节、缓存和总结，并逐笔核对账单。该项单独报告，不能当作通话中自动选图的证据。这个测试没有手机屏幕和真实用户的飞书会话 |
 | refresh | sky、math | 在接通后 0.5 秒询问天空，20 秒和 58.5 秒各问一次 1 + 8。检查三次实际播放、三张回执、一笔结算。对照 `timing` 和同一实例的套餐校验事件，确认复核是否与回答重叠。用新实例或等待前次校验超过一分钟后再开始 |
 | interrupt | long、aside、cut、more | Ultra 讲一个较长的狐狸故事。第二人请身边的人拿水杯。第一人要求停下、改答 3 + 4、只说答案，随后要求续讲。检查旁话未暂停、确实停声、回答 7 和重新出声。故事衔接仍需听录音 |
 | long | mark、recall、sky、math、sun、ice、china、cat、check | 约定暗号「白云765」并询问，穿插天空、1 + 8、太阳升起方向、融冰、中国首都、猫叫和简短应答。第 45、60 分钟附近及结束前复述并再问暗号，测试本通对话内衔接。共 62 个问题，运行 75 分 4 秒 |

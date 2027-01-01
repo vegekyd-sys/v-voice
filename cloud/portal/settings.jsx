@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {amount, api, base, Buttons, Dialog, Icon, modes, Warning, useTask} from './ui.jsx';
-import {rateKeys} from '../catalog.mjs';
+import {isCall, isWriter, rateKeys} from '../catalog.mjs';
 
 const fromCredits = raw => {
   if (typeof raw !== 'string' || !/^\d{1,7}(?:\.\d{1,6})?$/.test(raw.trim()))
@@ -76,7 +76,8 @@ export function Settings({data, account, close, done}) {
     e.preventDefault();
     const form = Object.fromEntries(new FormData(e.currentTarget));
     task.run(async () => {
-      if (!ids.some(id => !['images', 'reactions'].includes(id))) throw Error('至少启用一个语音模型');
+      if (!ids.some(isCall)) throw Error('至少启用一个语音模型');
+      if (!tariff && ids.some(id => isWriter(id) || id === 'deepseek-images')) throw Error('讲解、总结和 DeepSeek 搜图需要选择 API 公开价');
       const next = initial.tariff ? {} : {...initial.rates};
       if (!tariff) for (const k of keys) next[k] = fromCredits(rates[k]);
       if (Object.values(next).some(v => v > 1e9)) throw Error('单位成本不能超过 1,000 积分');
@@ -166,6 +167,7 @@ export function Settings({data, account, close, done}) {
               <label className="check" key={id}>
                 <input
                   type="checkbox"
+                  disabled={!tariff && !ids.includes(id) && (isWriter(id) || id === 'deepseek-images')}
                   checked={ids.includes(id)}
                   onChange={e => choose(e.target.checked ? [...ids, id] : ids.filter(k => k !== id))}
                 />
@@ -175,6 +177,9 @@ export function Settings({data, account, close, done}) {
             ))}
           </div>
         </div>
+        {data.services.includes('board') && (
+          <p className="muted">讲解、搜图和总结由 V Voice Cloud 提供密钥。使用 API 公开价，按请求单独列账，不占通话并发。</p>
+        )}
         {data.edgeTenant && data.edgeTenant !== account?.tenant && (
           <div className="notice">此试用节点只连接指定站点。新租户可配置账号和账单，语音需独立接入。</div>
         )}

@@ -12,10 +12,10 @@ import {runRelay} from '../../cloud/run-relay.mjs';
 import {ledger} from '../../cloud/ledger.mjs';
 import {connect} from '../../cloud/hosted/database.mjs';
 import {siteMeter} from '../../cloud/hosted/meter.mjs';
-import {apiTariff} from '../../cloud/api-prices.mjs';
+import {apiCost, apiTariff} from '../../cloud/api-prices.mjs';
 import {edgeService} from '../../cloud/edge.mjs';
 import {nexusModel} from '../../lab/realtime-direct-tools/cloud-wire.mjs';
-import {phoneBoard} from './phone-board.mjs';
+import {phoneBoard, managedExtras} from './phone-board.mjs';
 import {packet, trimSpeech, longSchedule, lengthSeconds, checkProbe, checkBill, playbackLatency} from './phone-probe.mjs';
 
 const [root, tlsDir, fixtures, consent, model, scenario, captureFile] = process.argv.slice(2);
@@ -60,9 +60,7 @@ const load = (name) => import(pathToFileURL(join(phone, 'lab', name + '.mjs')));
 const {hostedVoice} = await load('realtime-direct-tools/cloud-connector');
 const {createDirectVoiceService} = await load('realtime-direct-tools/session');
 const {createRelayAudio} = await load('gpt-live-h5/relay-audio');
-const board = scenario === 'board'
-  ? await phoneBoard({load, apiKey: process.env.VOICE_BOARD_API_KEY, now, playing: () => playing, log})
-  : null;
+let voice, board, extras;
 const {idleHangupFromEnv} = await load('realtime-direct-tools/idle-hangup');
 const idleHangup = idleHangupFromEnv({VOICE_MAX_CALL_MS: '5400000'});
 if (idleHangup.maxCallMs !== 5400000 || idleHangup.idleMs !== 120000)
@@ -80,18 +78,22 @@ const {token} = qa ?? db.create({
   tenant,
   name: 'Synthetic trial',
   enabled: true,
-  models: [model],
+  models: scenario==='board'?[model,'board','deepseek-images','summary']:[model],
   concurrency: 1,
   tariff: apiTariff,
 });
 let callId;
+const sideJobs=new Map();
 if (!qa) db.credit(tenant, 'fixture', 1000 * 1e6);
 else {
   const open=db.open;
   db.open=async (...args)=>{
-    if (callId) throw Error('Unexpected second admission');
+    const kind=args[2];
+    if (kind===model && callId) throw Error('Unexpected second admission');
+    if (kind!==model && !['board','deepseek-images','summary'].includes(kind)) throw Error('Unknown service');
     const call=await open(...args);
-    callId=call.id;
+    if(kind===model)callId=call.id;
+    else sideJobs.set(call.id,kind);
     return call;
   };
 }
@@ -146,12 +148,13 @@ async function dial() {
   if (!edge.services.includes(model)) throw Error('Provider unavailable');
   edge.server.listen(0, '127.0.0.1');
   await once(edge.server, 'listening');
-  const voice = await hostedVoice({
+  voice = await hostedVoice({
     VOICE_CLOUD_URL: 'wss://127.0.0.1:' + edge.server.address().port + '/v1/ultra',
     VOICE_CLOUD_CA: cert,
     VOICE_CLOUD_TOKEN: token,
   });
   await voice.check(model);
+  if(scenario==='board')board=await phoneBoard({load,voice,now,playing:()=>playing,log});
   if (model === 'ultra' && voice.model !== nexusModel) throw Error('Unexpected model');
   session = createDirectVoiceService({
     ...board?.services,
@@ -449,14 +452,23 @@ try {
   client.close();
   await session?.dispose();
   await sleep(300);
+  if(board&&!failed){
+    try{extras=await managedExtras({load,voice,now});}
+    catch{failed=true;log('probe-failed',{stage:'managed-extras'});}
+  }
   let rows=[], held;
   if (qa && callId) {
-    for (let i=0;i<60&&!rows.length;i++) {
-      const [receipt]=await sql`select * from voice_trial.call_receipt(${tenant},${callId})`;
-      if (receipt) {
-        held=receipt.held;
-        rows.push({...receipt,detail:JSON.stringify(receipt.detail)});
-      } else await sleep(60);
+    for (const [id,kind] of [[callId,model],...sideJobs]) {
+      let saved=false;
+      for (let i=0;i<60&&!saved;i++) {
+        const [receipt]=await sql`select * from voice_trial.call_receipt(${tenant},${id})`;
+        if (receipt) {
+          held=receipt.held;
+          rows.push({...receipt,kind,detail:JSON.stringify(receipt.detail)});
+          saved=true;
+        } else await sleep(60);
+      }
+      if(!saved)failed=true;
     }
   } else if (!qa) {
     for (let i = 0; i < 60 && db.pending(tenant).length; i++) await sleep(60);
@@ -467,8 +479,20 @@ try {
   edge?.server.closeAllConnections();
   edge?.server.close();
   await db.close();
-  let bill;
+  let bill, sideBills;
   try {
+    if(board){
+      sideBills=rows.filter(row=>row.kind!==model).map(({kind,delta,detail})=>{
+        const {status,qty,cost,unconfirmed,tariff}=JSON.parse(detail);
+        if(!['board','deepseek-images','summary'].includes(kind) || tariff!==apiTariff || unconfirmed ||
+            status!=='complete' || cost!==apiCost(qty) || -delta!==2*cost)throw Error('Bad service receipt');
+        return {kind,cost,charged:-delta,qty};
+      });
+      for(const kind of ['board','deepseek-images','summary'])
+        if(!sideBills.some(r=>r.kind===kind&&r.cost>0))throw Error('Missing receipt');
+      if(sideBills.filter(r=>r.kind==='summary').length!==1)throw Error('Duplicate summary');
+      rows=rows.filter(row=>row.kind===model);
+    }
     bill = checkBill(rows, {
       held,
       frames,
@@ -498,7 +522,7 @@ try {
     (!interrupt || (asideIgnored && !asideHeld && stopped && cleared && question === 'more' && quietAt > 0));
   log('result', {
     ok,
-    ...(board ? {visual} : {}),
+    ...(board ? {visual,extras,sideBills} : {}),
     frames,
     replies,
     playbackLatency: replies === expected ? playbackLatency(questions) : null,

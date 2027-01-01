@@ -39,11 +39,13 @@ assert.deepEqual(Object.keys(await import(join(site,'lab/voice-ai.mjs'))).sort()
 const three=await readFile(join(site,'lab/gpt-live-h5/board-three.js'));
 assert.ok(browser.includes(digest(three)),'3D renderer hash must match the installed script');
 assert.ok(browser.includes(connector.version));
-assert.doesNotMatch(browser,/VOICE_RUN_|VOICE_CLOUD_TOKEN|X-Subscription-Token|VOICE_BOARD_BRAVE_KEY|VOICE_CLOUD_NEXUS_SOCKET|VOICE_CLOUD_REACTION_KEY|api\.deepseek\.com|v-operator-/i);
+assert.doesNotMatch(browser,/VOICE_RUN_|VOICE_CLOUD_TOKEN|VOICE_CLOUD_DEEPSEEK_KEY|VOICE_CALL_SUMMARY_API_KEY|VOICE_BOARD_API_KEY|X-Subscription-Token|VOICE_BOARD_BRAVE_KEY|VOICE_CLOUD_NEXUS_SOCKET|VOICE_CLOUD_REACTION_KEY|api\.deepseek\.com|v-operator-/i);
 assert.ok(browser.includes('avatarReactionRequests')&&browser.includes('assets/')&&browser.includes('dataset.poses'));
 assert.ok(!connector.files.some(f=>/v-operator-|\/poses\/|avatar-decision\.mjs|role\.json|avatar-(?:catalog|telemetry)/.test(f.path)));
 for(const name of ['main.mjs','nexus-broker.mjs','portal-main.mjs','portal/portal.js','run.mjs'])execFileSync(process.execPath,['--check',join(engine,name)]);
 const worker=await readFile(join(engine,'run.mjs'),'utf8');
+assert.match(worker,/VOICE_RUN_DEEPSEEK_KEY/);
+assert.match(worker,/deepseek-images/);
 assert.doesNotMatch(worker,/@tanstack\/ai|voice-workspace-exec-v1/);
 const comparison=service.comparisonOnly===true;
 assert.equal(worker.includes('/qa/guarded-nexus'),comparison);

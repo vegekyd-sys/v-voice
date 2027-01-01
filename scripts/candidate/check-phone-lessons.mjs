@@ -8,9 +8,10 @@ export function checkPhoneLessons(status) {
   if (status?.ready !== true || status.gateway?.admitting !== true ||
       status.gateway?.feishu !== 'per-conversation' || status.admission?.held !== false)
     throw Error('Phone is not accepting verified calls');
-  for (const name of ['board', 'liveBoard', 'summary'])
+  for (const name of ['board', 'liveBoard', 'summary', 'managedBoard', 'managedSummary', 'images'])
     if (features?.[name] !== true) throw Error('Missing phone feature: ' + name);
-  return {liveBoard:true, summary:true, managedImages:features.images === true};
+  if (features.imageService !== 'deepseek-images') throw Error('Missing managed DeepSeek image service');
+  return {liveBoard:true, summary:true, managedImages:true, imageService:features.imageService};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

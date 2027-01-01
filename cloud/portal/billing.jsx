@@ -15,7 +15,7 @@ import {
   useTask,
   unitAmount,
 } from './ui.jsx';
-import {rateKeys} from '../catalog.mjs';
+import {isCall, isSearch, isWriter, rateKeys} from '../catalog.mjs';
 import {apiTariff} from '../api-prices.mjs';
 import {PublicRates} from './rate-card.jsx';
 
@@ -39,9 +39,11 @@ const labels = {
   completion: '输出',
   cached: '缓存',
   ttsChars: '语音合成',
-  images: '图片检索',
+  images: 'Brave 图片检索',
+  imageSearch: 'DeepSeek 图片检索',
 };
 const tokens = q => (q.prompt ?? 0) + (q.cached ?? 0) + (q.completion ?? 0);
+const flashTokens = (q, field) => (q['flash' + field] ?? 0) + (q['flashPeak' + field] ?? 0);
 function usage(row) {
   if (row.kind === 'direct') return '站点直连 · ' + number(row.detail.durationMs / 1000) + ' 秒';
   const q = row.detail.qty;
@@ -55,7 +57,8 @@ function usage(row) {
           : row.detail.source
             ? '账单核对'
             : '管理员调整';
-  if (row.kind === 'images') return number(q.images) + ' 次';
+  if (isSearch(row.kind)) return number(q.images ?? q.imageSearch) + ' 次';
+  if (isWriter(row.kind)) return number(flashTokens(q,'Input') + flashTokens(q,'Cached') + flashTokens(q,'Output')) + ' tokens';
   if (row.kind === 'ultra') return number(tokens(q)) + ' tokens · ' + number(q.ttsChars) + ' 字';
   if (q.seedVoice != null)
     return (
@@ -102,7 +105,7 @@ export function Breakdown({row, data}) {
       {row.kind === 'direct' && (
         <p>这通电话由本站直接处理，未使用 V Voice 云端服务，未扣积分。完整对话可在飞书通话纪要中查看。</p>
       )}
-      {Number.isFinite(start) && Number.isFinite(duration) && duration >= 0 && row.kind !== 'images' && (
+      {Number.isFinite(start) && Number.isFinite(duration) && duration >= 0 && isCall(row.kind) && (
         <p className="muted">
           {callTime.formatRange?.(start, start + duration) ?? callTime.format(start)} · {number(duration / 1000)}{' '}
           秒
@@ -140,9 +143,15 @@ export function Breakdown({row, data}) {
                   {number(q.ttsChars)} 字
                 </Metric>
               </>
-            ) : row.kind === 'images' ? (
+            ) : isWriter(row.kind) ? (
+              <>
+                <Metric icon="layers" name="普通输入">{number(flashTokens(q,'Input'))} tokens</Metric>
+                <Metric icon="layers" name="缓存命中">{number(flashTokens(q,'Cached'))} tokens</Metric>
+                <Metric icon="layers" name="输出">{number(flashTokens(q,'Output'))} tokens</Metric>
+              </>
+            ) : isSearch(row.kind) ? (
               <Metric icon="search" name="图片检索">
-                {number(q.images)} 次
+                {number(q.images ?? q.imageSearch)} 次
               </Metric>
             ) : q.seedVoice != null ? (
               <>
@@ -458,14 +467,14 @@ function Summary({data, rows, directCount}) {
               ))}
             </tbody>
           </table>
-          {!services.length && !directCount && <p className="empty">这段时间暂无语音或搜图用量</p>}
+          {!services.length && !directCount && <p className="empty">这段时间暂无服务用量</p>}
         </div>
         {directCount > 0 && <p className="muted">{directCount} 次站点直连未计费，列在下方流水中。</p>}
         <h3 className="sectionTitle">账单流水明细</h3>
       </>
     );
-  const calls = services.reduce((n, r) => n + (r.kind === 'images' ? 0 : r.count), 0);
-  const photos = services.find(r => r.kind === 'images')?.count ?? 0;
+  const count = filter => services.reduce((n, r) => n + (filter(r.kind) ? r.count : 0), 0);
+  const calls = count(isCall), photos = count(isSearch), boards = count(k => k === 'board'), summaries = count(k => k === 'summary');
   const spend = rows.reduce((n, r) => (data.models[r.kind] || r.kind === 'review' ? n - r.delta : n), 0);
   return (
     <div className="summaryLine">
@@ -475,6 +484,8 @@ function Summary({data, rows, directCount}) {
       <span>
         <strong>{photos}</strong> 次搜图
       </span>
+      {boards > 0 && <span><strong>{boards}</strong> 次讲解请求</span>}
+      {summaries > 0 && <span><strong>{summaries}</strong> 次总结</span>}
       <span>
         {spend < 0 ? '净退回' : data.trial ? '试算消耗' : '已消耗'} <strong>{amount(Math.abs(spend))}</strong> 积分
       </span>

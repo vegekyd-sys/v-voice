@@ -15,7 +15,7 @@ import {extractTrial, restoreTrial} from '../cloud/hosted/import.mjs';
 import {credentials, identities} from '../cloud/identity.mjs';
 import {ledger} from '../cloud/ledger.mjs';
 import {orders} from '../cloud/orders.mjs';
-import {apiTariff} from '../cloud/api-prices.mjs';
+import {apiCost, apiTariff} from '../cloud/api-prices.mjs';
 import {nexusModel} from '../lab/realtime-direct-tools/cloud-wire.mjs';
 import {sessionCookies, signature} from '../cloud/hosted/link.mjs';
 
@@ -25,7 +25,7 @@ const origin = 'https://install.example',
 const profile = {
   tenant: 'trial',
   name: 'Fixture',
-  models: ['ultra', 'seedrealtime', 'seeduplex', 'reactions'],
+  models: ['ultra', 'seedrealtime', 'seeduplex', 'reactions','board','deepseek-images','summary'],
   concurrency: 1,
   enabled: true,
   tariff: apiTariff,
@@ -100,6 +100,8 @@ test(
       migration('20270101144421_voice_trial.sql'),
       '-f',
       migration('20270101150340_voice_meter_receipt.sql'),
+      '-f',
+      migration('20270101162400_voice_board.sql'),
       '-c',
       'alter role voice_meter login; alter role voice_web login;',
     ]);
@@ -122,9 +124,9 @@ test(
     await rootDb`insert into voice_trial.sites values('voice_meter','trial')`;
     const proxy = randomBytes(32).toString('hex');
     const serve = preview({
-      env: {VERCEL_ENV: 'preview', VERCEL_URL: host},
+      env: {VERCEL_ENV: 'preview', VERCEL_URL: host, VOICE_TRIAL_BOARD:'deepseek'},
       db: sql,
-      config: {tenant: 'trial', origin, services: profile.models, proxy},
+      config: {tenant: 'trial', origin, services: profile.models.slice(0,4), proxy},
     });
     server = createServer(serve);
     server.listen(0, '127.0.0.1');
@@ -306,6 +308,40 @@ test(
         assert.equal((await store.statement('trial', {limit: 1})).next, list.entries[0].seq);
       }
     );
+    await t.test('one active phone can draw, search and summarize with independent replay-safe receipts', async () => {
+      const start = (kind) => owner.open('trial', a.rates, kind, 1, kind === 'deepseek-images' ?
+        'deepseek/text_to_image' : 'deepseek-flash', undefined, apiTariff);
+      const before = (await store.profile('trial')).funds.balance;
+      const [call, board, summary, photo] = await Promise.all([open(),start('board'),start('summary'),start('deepseek-images')]);
+      const active = (await store.profile('trial')).funds;
+      assert.equal(active.active,1);
+      const searchCost = apiCost({imageSearch:1});
+      assert.equal(active.held,searchCost*2);
+      await assert.rejects(open());
+      const extra = await Promise.all(Array.from({length:5},()=>start('board')));
+      await assert.rejects(start('summary'));
+      await Promise.all(extra.map(x=>x.settle('failed')));
+      await call.settle();
+      assert.equal((await store.profile('trial')).funds.active,0);
+      const cached = {flashInput:120, flashCached:1400, flashOutput:67};
+      const peak = {flashPeakInput:801, flashPeakCached:300, flashPeakOutput:247};
+      for (const [job,units] of [[board,cached],[summary,peak]])
+        Object.assign(job.usage,{chatRequests:1, receipts:1, flashUnits:units});
+      photo.usage.images=1;
+      await Promise.all([board.settle(),summary.settle(),photo.settle()]);
+      const after = (await store.profile('trial')).funds;
+      assert.equal(after.held,0);
+      assert.equal(before-after.balance,2*(apiCost(cached)+apiCost(peak)+searchCost));
+      for(const [kind,qty] of [['board',cached],['summary',peak],['deepseek-images',{imageSearch:1}]]){
+        const list=(await api('/api/statement',{kind},customer)).data;
+        const paid=list.entries.filter(row=>row.delta<0);
+        assert.equal(paid.length,1);
+        assert.deepEqual(paid[0].detail.qty,qty);
+        assert.equal(paid[0].delta,-2*apiCost(qty));
+        assert.equal(paid[0].detail.cost,undefined);
+        assert.equal(paid[0].detail.usage,undefined);
+      }
+    });
     await t.test('crash recovery requires review, repeated confirmations debit once', async () => {
       const call = await open();
       call.usage.ttsChars = 12;

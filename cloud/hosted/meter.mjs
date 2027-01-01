@@ -63,6 +63,9 @@ export function siteMeter(sql, tenant, file) {
     timer.unref();
   }
   async function open(site, rates, kind, revision, route, meter, tariff) {
+    // A parallel writer may finish just as the next photo is requested.
+    // Wait for an in-flight delivery, but never reopen on an unacknowledged failure.
+    if (draining) await draining;
     if (site !== tenant || closing || pending.get(tenant)) throw Error('Billing not ready');
     const id = randomUUID();
     const metering = usageMeter({rates, kind, revision, route, meter, tariff});
@@ -101,7 +104,7 @@ export function siteMeter(sql, tenant, file) {
     recover,
     profile,
     byHash: (hash) => (current?.digest === hash ? profile(tenant) : null),
-    available: (id) => (!closing && id === tenant && current && !pending.get(tenant) ? current.available : 0),
+    available: (id) => (!closing && id === tenant && current && (draining || !pending.get(tenant)) ? current.available : 0),
     async close() {
       closing = true;
       clearInterval(timer);

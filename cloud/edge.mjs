@@ -6,6 +6,7 @@ import {WebSocketServer} from 'ws';
 import {limit, nexusModel, readAudio, write} from '../lab/realtime-direct-tools/cloud-wire.mjs';
 import {spokenPart} from '../lab/realtime-direct-tools/typed-speech.mjs';
 import {identify, permitted, siteApi, json} from './http.mjs';
+import {relayBoard} from './board.mjs';
 import {realtime, isCall} from './catalog.mjs';
 import {reactionChannel} from './reactions.mjs';
 import {grokTextMeter} from './api-prices.mjs';
@@ -112,6 +113,7 @@ export async function edgeService({tls, ledger, tenant, request, dial, reactions
       const list = data.enabled ? data.models : [];
       const ultra = list.includes('ultra') && data.ultraModel === nexusModel;
       Object.assign(providers, {
+        ...relayBoard(request, list),
         ultraModel: ultra ? nexusModel : undefined,
         chat: ultra,
         createAsr: ultra,
@@ -133,6 +135,7 @@ export async function edgeService({tls, ledger, tenant, request, dial, reactions
         ...(ultra ? ['ultra'] : []),
         ...Object.keys(providers.native),
         ...(providers.search ? ['images'] : []),
+        ...['board', 'deepseek-images', 'summary'].filter(id => providers[id]),
         ...(reactions ? ['reactions'] : [])
       );
       last = Date.now();
@@ -153,7 +156,7 @@ export async function edgeService({tls, ledger, tenant, request, dial, reactions
     const account = identify(ledger, req);
     return account?.tenant === tenant ? account : null;
   };
-  const api = siteApi(ledger, providers);
+  const api = siteApi(ledger, providers, 'delivered');
   const server = createServer(tls, async (req, res) => {
     if (!accepting()) return json(res, 503, {});
     if (ledger.refresh) {

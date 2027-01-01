@@ -9,6 +9,7 @@ import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {ledger} from '../cloud/ledger.mjs';
 import {adminServer} from '../cloud/admin.mjs';
+import {apiTariff} from '../cloud/api-prices.mjs';
 import {prices,models} from '../cloud/catalog.mjs';
 import {imageSearch} from '../cloud/http.mjs';
 import {localSubscription,hostedVoice} from '../lab/realtime-direct-tools/cloud-connector.mjs';
@@ -16,7 +17,7 @@ import {nexusModel} from '../lab/realtime-direct-tools/cloud-wire.mjs';
 
 const digest=token=>createHash('sha256').update(token).digest('hex');
 const rates=Object.fromEntries(Object.keys(prices).map(k=>[k,k.endsWith('In')?100:k.endsWith('Out')?200:3]));
-const profile={tenant:'tenant-a',name:'示例',concurrency:2,models:Object.keys(models),rates,enabled:true};
+const profile={tenant:'tenant-a',name:'示例',concurrency:2,models:Object.keys(models),tariff:apiTariff,rates,enabled:true};
 
 test('configuration and key rotation are revisioned, scoped, audited without secrets and survive bootstrap',()=>{
   const db=ledger(':memory:');

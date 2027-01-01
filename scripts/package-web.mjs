@@ -191,7 +191,8 @@ export async function packageWeb({connector=false,root,commit,names,target}) {
     if(start<0||end<0)throw Error('Review cloud boundary');
     overrides.set(h5+'server.mjs',server.slice(0,start)+`    const cloud=true;
     if (!web?.login || web.publicCalls || lessons) throw Error('Private phone required');
-    const ultraVoice=await (await import('../realtime-direct-tools/cloud-connector.mjs')).hostedVoice(process.env);
+    if (!managed) throw Error('Voice Cloud required');
+    const ultraVoice=managed;
 `+server.slice(end));
     const path='lab/realtime-direct-tools/session.mjs';
     const code=overrides.get(path).replace("import {UltraVoiceBridge, ULTRA_MODEL} from './ultra-voice-provider.mjs';",

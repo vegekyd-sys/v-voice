@@ -47,7 +47,7 @@ try {
     ],
   });
   if (
-    Object.keys(result.metafile.inputs).some((k) => /lab\/|stripe\.mjs|ledger\.mjs|reactions\.mjs/.test(k)) ||
+    Object.keys(result.metafile.inputs).some((k) => /lab\/|stripe\.mjs|ledger\.mjs|reactions\.mjs|cloud\/board\.mjs|cloud\/flash\.mjs/.test(k)) ||
     Object.values(result.metafile.outputs).some((x) => x.imports.some((i) => !isBuiltin(i.path)))
   )
     throw Error('Unexpected dependency in Voice preview');

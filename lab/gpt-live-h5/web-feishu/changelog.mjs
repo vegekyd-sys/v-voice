@@ -1,4 +1,13 @@
 // Only the hosted connector installs these entries into its customer feed.
+const MANAGED_BOARD_UPDATE = {
+  version:'voice-cloud.20270102.1',date:'2027-01-02',status:'candidate-validation',
+  title:'讲解、搜图和通话总结分别计费',
+  items:[
+    '实时讲解接入云端图片搜索。找到的照片可以边说边看，重复使用缓存图片不再搜图。',
+    '通话总结单独列账。讲解和总结按实际输入、缓存命中和输出计费，搜图只计有结果的成功请求。',
+    '在用量明细里可以分别查看这三项服务。管理员可以独立开关和试算费用。',
+  ],
+};
 const LESSON_UPDATE = {
   version:'voice-cloud.20270101.4',date:'2027-01-01',status:'candidate-validation',
   title:'恢复通话中的实时讲解',
@@ -73,7 +82,7 @@ const VOICE_PORTAL_CANDIDATE_UPDATE = {
   ],
 };
 // The standalone build displays only updates relevant to installed customers.
-export const CLOUD_UPDATES = [LESSON_UPDATE,TRIAL_PORTAL_UPDATE,NEXUS_UPDATE,RUN_UPDATE,ROLE_UPDATE,API_RATES_UPDATE,FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
+export const CLOUD_UPDATES = [MANAGED_BOARD_UPDATE,LESSON_UPDATE,TRIAL_PORTAL_UPDATE,NEXUS_UPDATE,RUN_UPDATE,ROLE_UPDATE,API_RATES_UPDATE,FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
   version:'voice-cloud.20261226.1', date:'2026-12-26', title:'语音服务与讲解配图',
   items:[
     '可以在设置里选择本站开通的语音模型。Ultra、豆包、Gemini Live 和 Grok Voice 由语音云提供，GPT Live 使用本站自己的登录。',

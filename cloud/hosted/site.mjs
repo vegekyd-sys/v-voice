@@ -1,6 +1,6 @@
 // Same-origin bridge for the phone's existing billing button. The standalone
 // Preview also works directly. No general proxy, OAuth cookie or bearer token.
-import {json} from '../http.mjs';
+import {json} from '../response.mjs';
 import {allowedPath, matches, payload, sessionCookies, sign, signature} from './link.mjs';
 
 const headersAllowed = [

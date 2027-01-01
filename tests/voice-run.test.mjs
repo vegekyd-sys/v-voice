@@ -26,10 +26,11 @@ import {phoneBoard} from '../scripts/candidate/phone-board.mjs';
 import {checkPhoneLessons} from '../scripts/candidate/check-phone-lessons.mjs';
 
 test('a ready audio service alone does not pass the signed-in lesson release check', () => {
-  const voiceCloud = {board:true, liveBoard:true, summary:true, images:false};
+  const voiceCloud = {board:true, liveBoard:true, summary:true, managedBoard:true, managedSummary:true, images:true, imageService:'deepseek-images'};
   const status = {ready:true, admission:{held:false}, gateway:{admitting:true, feishu:'per-conversation', voiceCloud}};
-  assert.deepEqual(checkPhoneLessons(status), {liveBoard:true, summary:true, managedImages:false});
-  for (const name of ['board', 'liveBoard', 'summary']) {
+  assert.deepEqual(checkPhoneLessons(status), {liveBoard:true, summary:true, managedImages:true, imageService:'deepseek-images'});
+  assert.throws(() => checkPhoneLessons({...status, gateway:{...status.gateway, voiceCloud:{...voiceCloud, imageService:'images'}}}), /DeepSeek/);
+  for (const name of ['board', 'liveBoard', 'summary','managedBoard','managedSummary','images']) {
     const gateway = {...status.gateway, voiceCloud:{...voiceCloud, [name]:false}};
     assert.throws(() => checkPhoneLessons({...status, gateway}), new RegExp(name));
   }
@@ -56,7 +57,7 @@ test('a board probe requires client content and excludes a missing photo, captio
         },
       })};
     };
-    const board = await phoneBoard({load, apiKey:'private-test-key', now:()=>1000,
+    const board = await phoneBoard({load, voice:{check:async()=>{},boardWriter:()=>async function* (){}}, now:()=>1000,
       playing:()=>true, log:(...args)=>events.push(args)});
     board.attach({unscripted:()=>false}, 'qa');
     board.event({type:'transcript', role:'user', final:true, text:'讲解一下地球为什么自转'});

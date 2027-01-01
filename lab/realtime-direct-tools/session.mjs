@@ -705,10 +705,12 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   };
   // V explains in its own words while the screen draws along: the service's parallel mode, or a function-tool model
   // whose traits say so (`explains:'speech'`). A delegation model is told this by its own bridge.
-  const ownWords=s=>Boolean(lesson?.available&&(lesson.source==='parallel'||traitsOf(s).explains==='speech'&&traitsOf(s).tools==='function')&&s.display&&!s.unidentified&&!s.publicVoice);
+  const cloudBoard=()=>ultra?.supports?.('board')===true;
+  const lessonReady=()=>lesson?.available&&(!ultra?.bridge||cloudBoard());
+  const ownWords=s=>Boolean(lessonReady()&&(lesson.source==='parallel'||traitsOf(s).explains==='speech'&&traitsOf(s).tools==='function')&&s.display&&!s.unidentified&&!s.publicVoice);
   // With the lite backend (lesson.think, VOICE_LESSON_THINK=1) the lesson tool is V's one tool for depth: the same tool, told so.
   const depthTool=lesson?.think?THINK_TOOL:LESSON_TOOL,depthRouting=lesson?.think?THINK_ROUTING:LESSON_ROUTING;
-  const lessonTools=s=>!s.teachLesson&&lesson?.available&&lesson.source!=='parallel'&&s.display&&traitsOf(s).explains==='lesson'&&(lesson.audience==='all'||!s.unidentified&&!s.publicVoice&&!s.actorScoped)?[depthTool]:[];
+  const lessonTools=s=>!s.teachLesson&&lessonReady()&&lesson.source!=='parallel'&&s.display&&traitsOf(s).explains==='lesson'&&(lesson.audience==='all'||!s.unidentified&&!s.publicVoice&&!s.actorScoped)?[depthTool]:[];
   // The call's shelf of made things (board-assets.mjs) is kept wherever the board is shown.
   const shelfFor=s=>Boolean(assets?.available&&s.display&&(assets.audience==='all'||!s.unidentified&&!s.publicVoice&&!s.actorScoped));
   // How pictures on the screen are named and used, and what V always has: read by a model that calls the
@@ -1795,7 +1797,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         // Lesson mode: the script and its picture are written together, then V
         // says the script word for word (the same hand-over a backend result uses).
         if(call.name==='explain_on_board'){
-          if(!lesson?.available)throw Error('讲解画面尚未就绪');
+          if(!lessonReady())throw Error('讲解画面尚未就绪');
           s.discussion?.thought();
           // "接着说"/"断了" after V's lesson was cut: the rest of that script, not a new one written from the
           // topic alone (call 6462905b: a second, different story with invented lore, after 11 s of silence).
@@ -1988,7 +1990,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         // a page about something else, and a report nobody was shown). The report itself stays on screen.
         // No script: the result is said as it always was.
         let told=false;
-        if(!page&&lesson?.available&&lesson.results!==false&&lessonTools(s).length&&target&&presentation&&!presentation.media&&!result?.cancelled&&typeof result?.error!=='string'&&Array.from(String(presentation.text)).length>=120){
+        if(!page&&lessonReady()&&lesson.results!==false&&lessonTools(s).length&&target&&presentation&&!presentation.media&&!result?.cancelled&&typeof result?.error!=='string'&&Array.from(String(presentation.text)).length>=120){
           // The result is in hand while its script is written: a voice that answers by itself is told so,
           // or it answers "still looking" in those seconds.
           target.backgroundResultReady?.(call.callId);
@@ -2127,7 +2129,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+depthRouting+(lesson?.think?'\n'+(s.discussionText=DISCUSSION_NONE):''):ownWords(s)&&!sharedProject?'\n'+PARALLEL_ROUTING:'')+(traitsOf(s).tools!=='delegation'&&voiceTools.some(tool=>tool.name===PLACES_TOOL.name)?'\n'+PLACES_ROUTING:'')+(voiceTools.some(tool=>tool.name===PLAY_LESSON_TOOL.name)?'\n'+PLAY_LESSON_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=screenContext()):''),tools:voiceTools,depth:Boolean(lesson?.think),inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,forcedTurnEnd:traitsOf(s).turnEnd==='forced',noiseGate:traitsOf(s).noiseGate==='storm',yieldToModel:Boolean(speechYield),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
       // A voice that explains in its own words with a picture hint for each line (Ultra): the board draws it like a lesson's script.
-      ...(lesson?.narrates&&traitsOf(s).explains==='speech'?{boardSkills:lesson.boardSkills,boardHintRules:lesson.hintRules||'',onBoardNotes:notes=>{if(current(s))lesson.narrate({owner:s.id,...notes});}}:{}),
+      ...(lessonReady()&&lesson.narrates&&traitsOf(s).explains==='speech'?{boardSkills:lesson.boardSkills,boardHintRules:lesson.hintRules||'',onBoardNotes:notes=>{if(current(s))lesson.narrate({owner:s.id,...notes});}}:{}),
       // Live ASR is display-only. Routed speakers keep their admitted captions,
       // and native-runtime clients get them only when they declared `caption`.
       // (Every recognised word, shown or not, is evidence the caller is speaking: a turn with words is not a room.)
@@ -2650,7 +2652,10 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     },
     // A disconnected client is not proof its cleanup or final reply delivery finished.
     cloudUltra:Boolean(ultra?.bridge),
-    cloudImages:()=>ultra?.supports?.('images')===true,
+    cloudBoard,
+    cloudSummary:()=>ultra?.supports?.('summary')===true,
+    cloudImages:()=>ultra?.supports?.('deepseek-images')===true||ultra?.supports?.('images')===true,
+    cloudImageService:()=>ultra?.supports?.('deepseek-images')?'deepseek-images':ultra?.supports?.('images')?'images':null,
     cloudReactions:()=>ultra?.supports?.('reactions')===true,
     cloudReaction(id,context,slots){
       const s=sessions.get(id);

@@ -1,21 +1,21 @@
 // Exercise an installed phone's transcript and live board with synthetic audio.
 // A visible change must reach the client, not just the server's scene. Do not
 // persist words, requests, pictures or provider replies in the probe result.
-export async function phoneBoard({load, apiKey, now, playing, log}) {
-  if (!apiKey) throw Error('The synthetic board probe requires a direct DeepSeek credential');
+export async function phoneBoard({load, voice, now, playing, log}) {
+  for(const feature of ['board','deepseek-images','summary'])await voice.check(feature);
   const {createTranscriptPresentation} = await load('gpt-live-h5/transcript-presentation');
   const {createBoardClient} = await load('gpt-live-h5/board-client');
   const {namedThings, scenePictures} = await load('gpt-live-h5/board-scene');
   const {createPhotoFinder} = await load('gpt-live-h5/board-photo');
-  const {boardCompletionFromEnv, boardDirectorFromEnv, boundedBoardRequest} = await load('gpt-live-h5/board-director');
+  const {boardDirectorFromEnv, boundedBoardRequest} = await load('gpt-live-h5/board-director');
   const {CANVAS_CUE_INSTRUCTIONS, CANVAS_SCRIPT_INSTRUCTIONS, cueTurns, refineCueOp} = await load('gpt-live-h5/board-cue');
   const {ASSET_NOTES, ASSET_MAKE_NOTES, ASSET_SCRIPT_NOTES, pictureName} = await load('gpt-live-h5/board-assets');
   const {createLessonWriter} = await load('gpt-live-h5/board-lesson');
-  const env = {VOICE_BOARD: '1', VOICE_BOARD_LESSON: '1', VOICE_BOARD_API_KEY: apiKey};
-  // Only public encyclopedia photos of the synthetic topic. Never use a
-  // caller's tools, paid image search or an existing customer's photo cache.
-  const photos = createPhotoFinder();
+  const env = {VOICE_BOARD: '1', VOICE_BOARD_LESSON: '1'};
+  const complete = voice.boardWriter(env);
+  const photos = createPhotoFinder({searchImages: voice.searchImages,canSearchImages:()=>voice.supports('deepseek-images')});
   const board = boardDirectorFromEnv(env, {
+    complete,
     defer: false,
     illustrate: args => lesson.illustrate(args),
     prefetch: query => photos.find(query),
@@ -26,7 +26,7 @@ export async function phoneBoard({load, apiKey, now, playing, log}) {
   });
   let hints = 0;
   const lesson = createLessonWriter({
-    director: board, complete: boardCompletionFromEnv(env),
+    director: board, complete,
     scriptInstructions: CANVAS_SCRIPT_INSTRUCTIONS + ASSET_SCRIPT_NOTES,
     record: e => { if (e.type === 'board.lesson' && e.writer === 'voice') hints++; },
     early: 2,
@@ -105,4 +105,34 @@ export async function phoneBoard({load, apiKey, now, playing, log}) {
         firstContentMs: firstAt == null ? null : Math.round(firstAt - endOfSpeech)};
     },
   };
+}
+// A separate, deterministic check. Never count this search as a photo
+// spontaneously selected in the synthetic phone conversation.
+export async function managedExtras({load,voice,now}) {
+  const {createPhotoFinder} = await load('gpt-live-h5/board-photo');
+  const {callSummarizerFromEnv} = await load('../lib/conversation-calls');
+  let searches=0;
+  const photos=createPhotoFinder({
+    languages:[], // require a real dedicated lookup and verified bytes, no encyclopedia
+    canSearchImages:()=>voice.supports('deepseek-images'),
+    async searchImages(query,signal){searches++;return voice.searchImages(query,signal);},
+    fetchImpl(url,options){
+      if(new URL(url).origin!=='https://search-image.deepseeksvc.com')throw Error('Unexpected picture service');
+      return fetch(url,options);
+    },
+  });
+  const query='Eiffel Tower Paris',start=now();
+  const photo=await photos.find(query);
+  if(!photo?.bytes?.length||!photo.type.startsWith('image/')||!searches)throw Error('Missing dedicated photo');
+  const imageMs=Math.round(now()-start);
+  const first=searches,repeat=await photos.find(query);
+  if(!repeat?.bytes?.length||first!==searches)throw Error('No cached picture');
+  const summarize=callSummarizerFromEnv({VOICE_CALL_SUMMARY_MODEL:'deepseek-flash'},{complete:voice.summarize});
+  const begin=now();
+  const result=await summarize({pendingTasks:0,turns:[
+    {role:'user',text:'为什么晴天的天空是蓝色的？'},
+    {role:'assistant',text:'阳光经过大气时，波长短的蓝光更容易被空气分子散射，所以我们看见蓝天。'},
+  ]});
+  if(!result.title||!/(蓝|散射|天空)/u.test(JSON.stringify(result)))throw Error('No relevant summary');
+  return {imageMs,searches,bytes:photo.bytes.length,type:photo.type,cacheHit:true,summaryMs:Math.round(now()-begin),summary:true};
 }

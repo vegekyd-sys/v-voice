@@ -4,6 +4,14 @@ import {apiCost, apiItems, apiKeys, cnyPerUsd, sources, usdCredits} from '../api
 
 const fx = cnyPerUsd / 10000;
 const currency = (value, code) => (code === 'USD' ? '$' : '¥') + number(value);
+const flashSample = (input, cached, output) => [
+  ['flashInput', '普通输入 · 空闲', input],
+  ['flashCached', '缓存输入 · 空闲', cached],
+  ['flashOutput', '输出 · 空闲', output],
+  ['flashPeakInput', '普通输入 · 高峰', 0],
+  ['flashPeakCached', '缓存输入 · 高峰', 0],
+  ['flashPeakOutput', '输出 · 高峰', 0],
+];
 const samples = {
   ultra: [
     ['asrSeconds', '上行音频（秒）', 60],
@@ -32,6 +40,9 @@ const samples = {
     ['grokText', '文本事件（条）', 1],
   ],
   images: [['images', '成功检索（次）', 1]],
+  'deepseek-images': [['imageSearch', '成功检索（次）', 1]],
+  board: flashSample(1200, 512, 200),
+  summary: flashSample(3000, 512, 500),
   reactions: [
     ['reactionInput', '普通输入 · 空闲', 318],
     ['reactionCached', '缓存输入 · 空闲', 1664],
@@ -50,6 +61,9 @@ const descriptions = {
     '按官方每分钟音视频参考价估算。当前接口未提供多轮上下文、转写、思考和其他文本 token 的完整回执。',
   grok: '按接通时长及发送的文本事件计算。开场问候可能产生一条文本事件，音频与工具结果不算文本事件。',
   images: '按成功的搜索请求计费，一次可返回多张图片。',
+  'deepseek-images': '按成功且有结果的请求计费，一次可返回多张图片。空结果、缓存命中、图片下载和请求失败不计费。',
+  board: '讲解脚本、白板和看图按每次请求的实际 token 分别计费。',
+  summary: '挂断后生成总结，按实际输入、缓存和输出（含推理）单独计费。',
   reactions:
     '由 V Voice Cloud 调用 DeepSeek Flash。按每次判断的实际 token 回执并入通话，高峰为北京时间周一至周五 9–12 时及 14–18 时，法定节假日除外。静态头像不产生表情费用。',
 };
@@ -129,7 +143,7 @@ export function PublicRates({data, account}) {
         2026 年 12 月 31 日价表 · 1 美元 = {usdCredits} 积分，1 美元折合 {fx} 元人民币。
         {staff
           ? '按公开 API 原价计算每笔用量，合计向上取整至百万分之一积分后乘 2。表中单价显示至多六位小数。'
-          : '按实际用量折算，通话开始时锁定单价。'}
+          : '按实际用量折算，每笔服务开始时锁定单价。'}
       </p>
       <div className="scroll">
         <table className="published">
@@ -179,6 +193,12 @@ export function PublicRates({data, account}) {
         {ids.includes('seeduplex') && <p>SeedDuplex · {descriptions.seeduplex}</p>}
         {ids.includes('gemini-4-live') && <p>Gemini 4 Live · {descriptions['gemini-4-live']}</p>}
         {ids.includes('grok') && <p>Grok · {descriptions.grok}</p>}
+        {ids.includes('deepseek-images') && <p>DeepSeek 搜图 · {descriptions['deepseek-images']}</p>}
+        {ids.includes('board') && <p>{descriptions.board}</p>}
+        {ids.includes('summary') && <p>{descriptions.summary}</p>}
+        {(ids.includes('board') || ids.includes('summary')) && (
+          <p>讲解与总结使用 DeepSeek Flash。按北京时间周一至周五 9–12 时及 14–18 时的高峰价计费，法定节假日及其余时间按空闲价计费。</p>
+        )}
         {ids.includes('reactions') && <p>动态表情 · {descriptions.reactions}</p>}
         {account.meter === 'delivered' && (
           <p>

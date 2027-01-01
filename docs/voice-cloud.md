@@ -1,6 +1,6 @@
 # V Voice Cloud 语音服务候选版
 
-`voice-cloud.20270101.4` 在[首尔网站和账本候选](releases/voice-cloud-20270101-portal/acceptance.md)上恢复了[两个电话入口的实时讲解和通话总结](voice-cloud-run.md#私测电话的实时讲解)。客户从「用量与充值」进入网站，用自己的账号查账、模拟充值、申请试用积分和导出明细。管理员从 `admin/` 进入后台，开通租户、邀请客户、配置模型、核对公开单价与售价、审批订单和复核异常账单。候选环境只用试用积分，未开通真实收款。
+`voice-cloud.20270102.1` 在[首尔网站和账本候选](releases/voice-cloud-20270101-portal/acceptance.md)上接入[云端讲解、专用搜图和独立计费的总结](voice-cloud-run.md#私测电话的实时讲解)。客户从「用量与充值」进入网站，用自己的账号查账、模拟充值、申请试用积分和导出明细。管理员从 `admin/` 进入后台，开通租户、邀请客户、配置模型、核对公开单价与售价、审批订单和复核异常账单。候选环境只用试用积分，未开通真实收款。
 
 | 运行方式 | 计量和账本 | 可用范围 |
 | --- | --- | --- |
@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | 浏览器 | 麦克风、播放、相机、讲解页 | 原站点登录 |
 | 客户站点 | 连接器、飞书身份、会话、工具授权、记忆检索、任务、讲解编排和图片缓存 | 本站 Gateway 和业务配置、独立租户令牌 |
-| 语音节点 | 音频流、模型适配、图片检索、表情判断、计量和账本 | 语音、搜图与表情服务密钥、受限订阅接口 |
+| 语音节点 | 音频流、模型适配、讲解推理、图片检索、总结、表情判断与计量 | 语音、搜图与表情服务密钥、受限订阅接口 |
 | 独立网站 | 登录、服务与接入、账单、充值、订单、管理与审计 | 客户账号和管理设备分别登录。只有网站服务端可选配支付密钥 |
 
 连接器只接受已验证的飞书会话。网页请求不会指定 Gateway 身份、工具权限或账本租户。每通电话建立独立 WSS 连接，握手可与本站加载上下文并行。连接器传送本次通话需要的音频、提示词、历史上下文、工具声明与结果。允许相机的模型还会接收用户分享的画面。相应内容会交给所选模型的上游服务。客户的长期记忆库、工具密钥和 Gateway 连接仍在客户侧。上线前需向客户说明这些数据流。
@@ -28,7 +28,9 @@
 | 豆包 SeedDuplex、SeedRealtime | 公开价表下，前者按上下行音频估算 token，后者区分纯语音和含语音的视频时长。另计独立合成字符。 |
 | Gemini 4 Live、Grok Voice 3.0 | 公开价表下，前者按音视频时长，后者按通话时间及文本事件估算。旧版自定义费率仍按上下行音频时长计费。 |
 | 动态表情 | 仅限已开通的云端语音通话。语音节点通过 DeepSeek 官方直连选择站点已安装的表情。费用并入同一条语音账单。 |
-| 讲解搜图 | 本站讲解板决定查询词。语音节点仅访问固定的 Brave 图片搜索接口。每次成功检索计一次，重试和不同查询分别记录。图片筛选、公开图片获取、缓存和其他来源沿用本站逻辑。浏览器只能读取当前通话画板已经放上的图片。 |
+| 实时讲解 | 站点决定何时绘板、如何展示和保存。Cloud 通过固定 DeepSeek Flash 接口生成讲解并看图。每次请求独立结算，流式文字先到先显示。 |
+| 讲解搜图 | 本站讲解板决定查询词。优先使用 Cloud 的 DeepSeek 文搜图，图片筛选和缓存沿用本站逻辑。未开通时兼容原有 Brave 权限。没有付费搜图权限时可以匹配百科图片。浏览器只能读取当前画板上已授权的图片。 |
+| 通话总结 | 挂断后，站点把需总结的本次通话转写交给 Cloud 生成摘要。Cloud 只返回总结，本站校验和保存。独立计费，不重放结果不明的请求。 |
 | GPT Live | 需要本站另行启用并提供可用的 ChatGPT 登录。登录暂不可用时不列出，之后会在读取目录时重新检查。不使用平台个人账号，不计入云端语音账单。 |
 
 Ultra 云端版暂不切换相机。访客、原生端、设备、互动课件及双向跨站通话不在连接器范围内。讲解编排、站点工具、记忆和后台任务的其他费用仍由本站承担。
@@ -74,7 +76,7 @@ node scripts/verify-cloud.mjs "$CLOUD_DIR" "$SITE_DIR"
 
 1. 参考 [私有配置示例](../cloud/config.example.json) 设置 `VOICE_CLOUD_CONFIG`。配置必须使用可写的专用 SQLite 路径、可读的证书和私钥，以及只允许受信进程进入的套接字目录。默认监听回环地址。跨节点时改为内网地址，限制来源并核验证书。不要把目录、环境文件或数据库放在静态资源目录下。
 2. 先用获准访问托管订阅的专用身份运行 `node nexus-broker.mjs serve-broker`。`VOICE_CLOUD_NEXUS_ADAPTER` 指向主机维护的 Nexus 模块，`VOICE_CLOUD_NEXUS_SOCKET` 为私有 Unix 套接字绝对路径。只赋予云端语音进程连接权限。该模块与账号凭据由主机管理，构建产物不含凭据。模型、推理设置和目标地址固定，调用失败时返回错误。
-3. 在独立低权限进程配置同一 `VOICE_CLOUD_NEXUS_SOCKET`、`VOLCENGINE_ASR_API_KEY`、`VOLCENGINE_REALTIME_API_KEY`，按需配置 `GOOGLE_API_KEY`、`XAI_API_KEY`、`VOICE_BOARD_BRAVE_KEY`。运行 `node main.mjs serve`。移除 `OPENROUTER_API_KEY` 和旧的 OpenRouter 决策配置。跨进程只传模型请求，云端服务不需要客户工具账号。
+3. 在独立低权限进程配置同一 `VOICE_CLOUD_NEXUS_SOCKET`、`VOLCENGINE_ASR_API_KEY`、`VOLCENGINE_REALTIME_API_KEY`，按需配置 `GOOGLE_API_KEY`、`XAI_API_KEY`、`VOICE_CLOUD_DEEPSEEK_KEY` 或旧版 `VOICE_BOARD_BRAVE_KEY`。运行 `node main.mjs serve`。移除 `OPENROUTER_API_KEY` 和旧的 OpenRouter 决策配置。跨进程只传模型请求，云端服务不需要客户工具账号。
 4. 语音进程和网站进程使用同一 `db` 和 `trial`。每个账本只启动一个计量进程，不能同时开启适配器。先建好私有运行目录，由进程管理器处理退出时的套接字清理。服务启动并独占监听端口后，会将未结束的记录按上次检查点补记为中断。升级前等待通话、握手和后台任务全部结束，备份原配置、服务单元和 SQLite 数据库（使用数据库备份接口，包含 WAL）。保留原版本以便回滚。回退优先更改流量入口，保留已有账本和租户状态，避免覆盖新产生的流水。
 5. `accounts` 仅供旧安装首次导入。每项含 `tenant`、原 64 位十六进制随机令牌的 SHA-256 摘要 `sha256`、`rates`，可选 `name`、`models` 和 `concurrency`。已有租户不会被启动配置覆盖。轮换后旧令牌在重新启动后仍然无效。不要用旧版静态凭据配置恢复已撤销租户。
 
@@ -99,7 +101,7 @@ ssh -N -L 127.0.0.1:37910:/run/voice-cloud/admin.sock "$VOICE_CLOUD_SSH"
 如果多个客户站点共用独立网站，只需在每个连接器设置 `VOICE_PORTAL_URL=https://voice.example.com/`。该配置与同源飞书登录用的 `VOICE_PORTAL_SITE_KEY`、`VOICE_PORTAL_PATH` 二选一。通过「用量与充值」前往网站时不会携带当前电话的身份、会话或令牌。网站可在私有配置里按租户填写 `"phones": {"demo": "https://customer.example.com/voice/"}`，让已登录的客户从「服务与接入」返回自己的网页电话。只接受固定的 HTTPS 电话入口，不允许查询参数或链接票据。电话仍需独立登录授权。
 
 - 按原 Web 和飞书部署配置 HTTPS、飞书登录、本站 Gateway、会话目录、助手名和可选静态头像。使用 `VOICE_DEPLOYMENT=web-feishu`、`VOICE_GUEST_CALLS=0` 和 `VOICE_LESSON_AGENT=0`。配置 `VOICE_CLOUD_URL` 为以 `/v1/ultra` 结尾的 WSS 地址，`VOICE_CLOUD_TOKEN` 只给站点服务进程。私有 CA 使用 `VOICE_CLOUD_CA` 文件，必要时通过 `VOICE_CLOUD_SERVER_NAME` 指定证书主机名。站点无需云端的模型或搜图密钥。
-- 讲解需要本站启用 `VOICE_BOARD=1`，配置绘板模型并按原站点授权设置 `VOICE_BOARD_AUDIENCE`。可选 GPT Live 1.2 需本站启用 `VOICE_ENABLE_GPT_LIVE_12=1`、`VOICE_GPT_LIVE_AUTH=gateway`，并设置本站的 `VOICE_GPT_LIVE_AUTH_AGENT`。仅本站登录有效时显示。移除 `OPENROUTER_API_KEY`、`VOICE_JEV_API_KEY`、`VOICE_CALL_CONTROL_API_KEY` 和旧 OpenRouter 地址。
+- 讲解需要本站启用 `VOICE_BOARD=1`，给租户开通云端讲解并按原站点授权设置 `VOICE_BOARD_AUDIENCE`。可选 GPT Live 1.2 需本站启用 `VOICE_ENABLE_GPT_LIVE_12=1`、`VOICE_GPT_LIVE_AUTH=gateway`，并设置本站的 `VOICE_GPT_LIVE_AUTH_AGENT`。仅本站登录有效时显示。移除 `OPENROUTER_API_KEY`、`VOICE_JEV_API_KEY`、`VOICE_CALL_CONTROL_API_KEY` 和旧 OpenRouter 地址。
 - 按锁文件安装运行依赖，配置隔离的端口、记录目录和发布控制套接字，再启动 `node lab/gpt-live-h5/server.mjs`。挂载原有登录入口。每次通话由站点验证身份，云端重新检查租户、凭据、余额、并发和模型权限。用站点私有发布接口 `GET /status` 的 `gateway.voiceCloud` 查看模型列表、绘板和搜图可用性。
 - 非付费网络探测在源码目录中以站点身份运行 `node cloud/probe.mjs`，核验 150 个有序音频包。只有获准的付费验收才能运行 `node cloud/acceptance.mjs "$PCM" --paid-synthetic ultra seeduplex seedrealtime gemini-4-live grok images`。对比本地和跨节点时分别运行 `node cloud/latency.mjs direct "$PCM" --paid-synthetic` 和 `remote`。使用相同的 24 kHz 单声道 S16LE 合成问题「为什么天空是蓝色的」。脚本不使用客户上下文、真实工具、麦克风或飞书发送。
 
@@ -143,6 +145,8 @@ node scripts/export-voice-role.mjs "$PRIVATE/animated" "V" --gallery
 | [Gemini 4 Live](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-live) | 每分钟输入音频 $0.005、输出音频 $0.018、视频 $0.002 | 按传输的媒体估算，视频最多每秒 1 帧。未包含[多轮上下文](https://ai.google.dev/gemini-api/docs/live-api/best-practices#pricing-billing)、转写、思考及其他文本费用。 |
 | [Grok Voice 3.0](https://docs.grok.com/developers/models/speech-to-speech) | 每分钟 $0.08，每个文本事件 $0.004 | 现有自动断句模式按接通时长计费。根据调用事件估算文本条数，开场问候可能计一条。音频与工具结果免计文本。 |
 | [DeepSeek Flash 表情判断](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) | 每百万 token 空闲普通输入 ¥1、缓存输入 ¥0.02、输出 ¥4。高峰原价各为两倍 | 以北京时间调用起点选择费率。工作日 9–12 时和 14–18 时为高峰，周末及[节假日](https://www.forestry.gov.cn/lyj/1/szxx/20261105/695102.html)除外。高峰日历核至 2027 年底，此后按空闲价，续期前复核。售价在各时段原价基础上乘 2。 |
+| [DeepSeek Flash 讲解和总结](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) | 同上。包含看图送入的 token 和总结的推理输出 | 分别按每次请求的回执核算。以推理服务发起请求的北京时间定档，输入扣除缓存命中数，推理输出已含在输出量中。缺少有效回执时不估算扣费。 |
+| [DeepSeek 文搜图](https://api-docs.deepseek.com/zh-cn/guides/search/) | 每千次 ¥5 | HTTP 200 且结果非空，每次原价 ¥0.005，售 ¥0.01，扣 0.149282 积分。按上游返回结果计，筛选和下载不另收费。请求失败、空结果、本地缓存命中均不计。 |
 | [Brave 图片检索](https://api-dashboard.search.brave.com/documentation/pricing) | 每千次 $5 | 每次成功检索收 1 积分，可包含多张图片。 |
 
 举例，Ultra 上行 60 秒、合成 120 字、非缓存输入 10,000、缓存输入 20,000、输出 300 个 token，原价约 ¥0.081806，售价约 ¥0.163613，扣 2.442422 积分。纯语音 SeedRealtime 接通 60 秒，原价 ¥0.20，售价 ¥0.40，扣 5.971220 积分。客户自带登录的 GPT Live 不经本账本扣费。
@@ -151,4 +155,4 @@ node scripts/export-voice-role.mjs "$PRIVATE/animated" "V" --gallery
 
 每笔服务按开始时的费率快照计算。1 积分等于 1,000,000 个最小单位。先将各项原价合计、向上取整到最小单位，再乘 2。单个 token 的价格可以小于一个最小单位。按音频量计价时包含已送达的静音和未播放的合成内容。上游未返回用量的 Ultra 推理标记待核对。当前接入点看到的用量只能用于试算，供应商的实际扣费以其账单为准。
 
-语音约每秒更新预留，搜图发起前全额预留，失败释放。账户余额耗尽时拒绝新通话并停止继续消费。语音用量超过可用积分的部分单列，不透支。崩溃可能丢失最近一次检查点之后的用量。回执不全的新记录先保留可核算的金额，管理员在「异常账单」填写依据，确认扣除或免收。历史已扣记录可确认原金额或退回，不重复扣款。按服务筛选时会包含该服务的核对变动。变动按实际入账日期汇总，不改变原扣记录或通话笔数。
+语音约每秒更新预留，搜图发起前全额预留，失败和 DeepSeek 空结果释放。讲解、总结与搜图合计最多同时运行 8 个请求，不占用通话并发。账户余额耗尽时拒绝新通话并停止继续消费。语音用量超过可用积分的部分单列，不透支。崩溃可能丢失最近一次检查点之后的用量。回执不全的新记录先保留可核算的金额，管理员在「异常账单」填写依据，确认扣除或免收。历史已扣记录可确认原金额或退回，不重复扣款。按服务筛选时会包含该服务的核对变动。变动按实际入账日期汇总，不改变原扣记录或通话笔数。

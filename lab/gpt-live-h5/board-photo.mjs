@@ -356,7 +356,8 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
         const tried = ranked.slice(start, start + 3).map(({item}) => (async () => {
           const signal = fileSignal;
           const thumbnail = new URL(item.thumbnail.src);
-          if (thumbnail.protocol !== 'https:' || thumbnail.hostname !== 'imgs.search.brave.com') return null;
+          if (thumbnail.protocol !== 'https:' || thumbnail.username || thumbnail.password ||
+              !['https://imgs.search.brave.com', 'https://search-image.deepseeksvc.com'].includes(thumbnail.origin)) return null;
           // The search's own thumbnail and the picture where it lives are asked
           // together: from this server one of the two is often seconds faster.
           const original = typeof item.properties?.url === 'string' ? await publicHttps(item.properties.url, {lookup}) : null;
@@ -364,7 +365,8 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
           // arrived and is no picture (an icon, a page) or that its site refuses (403, 404) does.)
           let unreachable = 0;
           const fetchOne = way => way.catch(error => { if (!(error?.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429)) unreachable++; return null; });
-          const ways = [picture(thumbnail.href, signal, 'Brave 图片搜索', item.title), ...(original ? [picture(original.href, signal, item.source || original.hostname, item.title)] : [])].map(fetchOne);
+          const engine = thumbnail.hostname === 'search-image.deepseeksvc.com' ? 'DeepSeek 图片搜索' : 'Brave 图片搜索';
+          const ways = [picture(thumbnail.href, signal, engine, item.title), ...(original ? [picture(original.href, signal, item.source || original.hostname, item.title)] : [])].map(fetchOne);
           const found = await firstPicture(ways);
           // (Where it is from: the page's site, for what looking at it teaches; both files, so a wrong one is known by either.)
           if (found) { found.host = siteOf(item); found.from = [thumbnail.href, ...(original ? [original.href] : [])]; }

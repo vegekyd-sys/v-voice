@@ -276,14 +276,18 @@ export function runRelay(env, {observe, renewMs} = {}) {
       throw Error('Expired or mismatched invoker token');
     return {authorization: 'Bearer ' + token, 'x-serverless-authorization': 'Bearer ' + jwt};
   }
-  async function request(path) {
-    if (path !== '/v1/catalog') throw Error('Unknown worker resource');
+  async function request(path, data, signal) {
+    const writer = path === '/v1/board' || path === '/v1/summary';
+    const post = writer || path === '/v1/deepseek-images';
+    if ((!post && path !== '/v1/catalog') || post !== Boolean(data)) throw Error('Unknown worker resource');
     await identity?.ready();
     const res = await fetch(new URL(path, url), {
-      headers: headers(),
+      headers: {...headers(), ...(post && {'content-type':'application/json'})},
+      ...(post && {method:'POST', body:JSON.stringify(data)}),
       redirect: 'error',
-      signal: AbortSignal.timeout(12000),
+      signal: signal ?? AbortSignal.timeout(12000),
     });
+    if (writer && res.ok) return {status:res.status, stream:res.body};
     return {status: res.status, data: await res.json()};
   }
   function dial(probe = false, model = 'ultra') {

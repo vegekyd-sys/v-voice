@@ -2,6 +2,7 @@
 // private certificates. Google terminates TLS and verifies the IAM invoker.
 import {worker} from './run-worker.mjs';
 import {runAsr, runNexus} from './run-provider.mjs';
+import {boardProviders} from './board.mjs';
 import {nativeProviders} from './realtime.mjs';
 import {createUltraSpeech} from '../lab/realtime-direct-tools/ultra-voice-provider.mjs';
 import {offered} from './http.mjs';
@@ -21,7 +22,7 @@ if (
   env.FIREWORKS_API_KEY
 )
   throw Error('Expected an isolated Cloud Run revision');
-const providers = {native: nativeProviders(env)};
+const providers = {native: nativeProviders(env), ...boardProviders(env.VOICE_RUN_DEEPSEEK_KEY)};
 let guard;
 if (typeof VOICE_GUARDED_COMPARISON !== 'undefined' && VOICE_GUARDED_COMPARISON) {
   // This operator-only test build is never the distributable image. It uses

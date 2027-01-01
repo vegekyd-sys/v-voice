@@ -2,6 +2,7 @@ import {readFileSync} from 'node:fs';
 import {ledger} from './ledger.mjs';
 import {voiceService} from './service.mjs';
 import {nexusRoute} from './nexus.mjs';
+import {boardProviders} from './board.mjs';
 import {nativeProviders} from './realtime.mjs';
 import {adminServer} from './admin.mjs';
 import {imageSearch,offered} from './http.mjs';
@@ -26,6 +27,7 @@ if (action==='credit'||action==='statement') {
   if (!speak||!env.VOLCENGINE_ASR_API_KEY) throw Error('Ultra credentials missing');
   const providers={
     ultraModel:route.model,chat:route.chat,speak,createAsr:opts=>new VolcAsrStream({...opts,apiKey:env.VOLCENGINE_ASR_API_KEY}),
+    ...boardProviders(env.VOICE_CLOUD_DEEPSEEK_KEY),
     native:nativeProviders(env),search:imageSearch(env.VOICE_BOARD_BRAVE_KEY),
     reactions:reactionProvider(env.VOICE_CLOUD_REACTION_KEY),
   };

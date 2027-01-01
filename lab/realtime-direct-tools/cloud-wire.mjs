@@ -33,3 +33,36 @@ export function readAudio(data) {
   if (offset>4098 || offset>=data.length || (data.length-offset)%2) throw Error('Invalid audio');
   return [data.subarray(offset),JSON.parse(data.toString('utf8',2,offset))];
 }
+// Read bounded UTF-8 lines even when TCP splits a multibyte character or
+// combines several frames. No raw SSE, provider errors or credentials cross
+// the site boundary.
+export async function* lines(stream, max = limit) {
+  const decoder = new TextDecoder('utf-8', {fatal:true});
+  let pending = '', size = 0;
+  for await (const chunk of stream) {
+    if ((size += chunk.byteLength) > max) throw Error('Response too large');
+    pending += decoder.decode(chunk, {stream:true});
+    let split;
+    while ((split = pending.indexOf('\n')) >= 0) {
+      yield pending.slice(0, split).trimEnd();
+      pending = pending.slice(split + 1);
+    }
+  }
+  pending += decoder.decode();
+  if (pending) yield pending.trimEnd();
+}
+
+export async function* writerFrames(stream) {
+  let receipt;
+  for await (const line of lines(stream)) {
+    if (!line) continue;
+    const part = JSON.parse(line);
+    if (receipt) throw Error('Unexpected trailing data');
+    if (part?.done === true && Number.isSafeInteger(part.at)) {
+      receipt = {done:true, at:part.at, finish:part.finish, usage:part.usage};
+    } else if (typeof part?.text === 'string' && part.text) yield {text:part.text};
+    else throw Error('Invalid writer response');
+  }
+  if (!receipt) throw Error('Missing writer result');
+  yield receipt;
+}

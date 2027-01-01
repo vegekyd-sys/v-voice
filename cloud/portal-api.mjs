@@ -1,8 +1,8 @@
 import {readFileSync} from 'node:fs';
 import {createHash, createHmac, timingSafeEqual} from 'node:crypto';
-import {models, prices, markup} from './catalog.mjs';
+import {models, prices, markup, isCall} from './catalog.mjs';
 import {apiTariff, usdCredits} from './api-prices.mjs';
-import {json} from './http.mjs';
+import {json} from './response.mjs';
 import {identities} from './identity.mjs';
 import {orders} from './orders.mjs';
 import {trialLooks} from './trial-looks.mjs';
@@ -84,7 +84,7 @@ function view(ledger, a, services) {
       balance: ledger.balance(a.tenant),
       held: ledger.held(a.tenant),
       reviewHold: ledger.reviewHold(a.tenant),
-      active: ledger.pending(a.tenant).filter(p => p.kind !== 'images').length,
+      active: ledger.pending(a.tenant).filter(p => isCall(p.kind)).length,
       available: ledger.available(a.tenant),
     }),
     supported: a.models.filter(m => services.includes(m)),

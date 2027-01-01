@@ -3,7 +3,7 @@ import {attachDatabasePool} from '@vercel/functions/db-connections';
 import {connect} from './database.mjs';
 import {billing} from './billing.mjs';
 import {portal} from '../portal-api.mjs';
-import {json} from '../http.mjs';
+import {json} from '../response.mjs';
 import {allowedPath, matches, payload, signature} from './link.mjs';
 
 export function preview({env, db, assets, config}) {
@@ -22,7 +22,11 @@ export function preview({env, db, assets, config}) {
     {label: 'Mirror V', href: origin + '/voice/run-mirror/'},
   ];
   const backend = billing(db, installations);
-  const options = {...backend, services, assets, edgeTenant: tenant};
+  // Opt in only on the Preview paired with a verified managed worker.
+  const available = env.VOICE_TRIAL_BOARD === 'deepseek'
+    ? [...new Set([...services, 'board', 'deepseek-images', 'summary'])]
+    : services;
+  const options = {...backend, services:available, assets, edgeTenant: tenant};
   const direct = new Map(
     hosts.map((host) => [host, portal({...options, publicURL: 'https://' + host + '/'})])
   );

@@ -13,7 +13,7 @@ export function worker({digest, providers, record = () => {}, concurrency = 8, v
   if (!/^[a-f0-9]{64}$/.test(digest) || !Number.isInteger(concurrency) || concurrency < 1 || concurrency > 32)
     throw Error('Invalid relay configuration');
   const models = offered(providers);
-  if (!models.length || models.some((id) => !isCall(id))) throw Error('Expected voice models');
+  if (!models.some(isCall) || models.some(id => !isCall(id) && !['board', 'summary', 'deepseek-images'].includes(id))) throw Error('Expected voice models');
   const account = {
     tenant: 'relay',
     models,
@@ -27,20 +27,22 @@ export function worker({digest, providers, record = () => {}, concurrency = 8, v
   const ledger = {
     trial: true,
     byHash: (hash) => (timingSafeEqual(expected, Buffer.from(hash, 'hex')) ? account : null),
-    available: () => 1,
+    available: () => Number.MAX_SAFE_INTEGER,
     open(_tenant, _rates, model) {
       const start = performance.now(),
         usage = initialUsage();
-      let readyMs = null;
+      let readyMs = null, settled = false;
       return {
         usage,
         connected() {
           readyMs ??= Math.round(performance.now() - start);
         },
         checkpoint: () => true,
-        settle(status) {
+        settle(status = 'complete') {
+          if (settled) return;
+          settled = true;
           record({
-            event: 'voice.stream',
+            event: isCall(model) ? 'voice.stream' : 'voice.request',
             model,
             status,
             readyMs,

@@ -9,18 +9,24 @@ export const models={
   seedrealtime:'豆包 SeedRealtime',
   'gemini-4-live':'Gemini 4 Live',
   grok:'Grok Voice 3.0',
-  images:'讲解图片搜索',
+  images:'Brave 图片搜索',
+  board:'实时讲解 · DeepSeek Flash',
+  'deepseek-images':'讲解搜图 · DeepSeek',
+  summary:'通话总结 · DeepSeek Flash',
   reactions:'动态表情判断',
 };
-export const isCall=id=>Object.hasOwn(models,id)&&!['images','reactions'].includes(id);
+export const isSearch=id=>id==='images'||id==='deepseek-images';
+export const isWriter=id=>id==='board'||id==='summary';
+export const isCall=id=>Object.hasOwn(models,id)&&!isSearch(id)&&!isWriter(id)&&id!=='reactions';
+export const searchHold=(id,rates)=>isSearch(id)?Math.ceil(id==='images'?rates.images:rates.imageSearch)*markup:0;
 export const realtime=Object.keys(models).filter(id=>id!=='ultra'&&isCall(id));
 export const prices={
   asrSeconds:'Ultra 识别 / 秒',ttsChars:'合成 / 字',
   prompt:'Ultra 输入 / token',cached:'Ultra 缓存 / token',completion:'Ultra 输出 / token',
   ...Object.fromEntries(realtime.flatMap(id=>[
     [id+'In',models[id]+' 输入 / 秒'],[id+'Out',models[id]+' 输出 / 秒']])),
-  images:'图片检索 / 次',
-  ...Object.fromEntries(apiKeys(['reactions']).map(k=>[k,apiItems[k].label+' / token'])),
+  images:'Brave 检索 / 次',imageSearch:'DeepSeek 检索 / 次',
+  ...Object.fromEntries(apiKeys(['reactions','board']).map(k=>[k,apiItems[k].label+' / token'])),
   seedVoice:'SeedRealtime 语音 / 秒',seedVideo:'SeedRealtime 视频含语音 / 秒',
   duplexInput:'SeedDuplex 输入音频 / token',duplexOutput:'SeedDuplex 输出音频 / token',
   geminiVideo:'Gemini 4 Live 视频 / 秒',grokSession:'Grok 通话 / 秒',grokText:'Grok 文本事件 / 条',
@@ -28,12 +34,14 @@ export const prices={
 export function rateKeys(id){
   if(id==='ultra')return ['asrSeconds','ttsChars','prompt','cached','completion'];
   if(id==='images')return ['images'];
-  if(id==='reactions')return apiKeys([id]);
+  if(id==='reactions'||isWriter(id)||id==='deepseek-images')return apiKeys([id]);
   if(!realtime.includes(id)) throw Error('未知模型');
   return [id+'In',id+'Out',...(['seeduplex','seedrealtime'].includes(id)?['ttsChars']:[])];
 }
 export function priced(id,rates,tariff) {
   if(tariff!=null)return tariff===apiTariff&&Object.entries(apiRates([id])).every(([k,v])=>rates?.[k]===v);
+  // These managed services require the public API tariff, including cache and peak rates.
+  if(isWriter(id)||id==='deepseek-images')return false;
   return rateKeys(id).every(k=>Number.isSafeInteger(rates?.[k])&&rates[k]>=0&&rates[k]<=1e9);
 }
 export function quantities(kind,u){
@@ -53,6 +61,7 @@ export function validateProfile(input){
     if(input.tariff!==apiTariff)throw Error('不支持的价目表版本');
     return {tenant,name:name.trim(),enabled,models:[...new Set(ids)],tariff:apiTariff,rates:apiRates(ids),concurrency};
   }
+  if(ids.some(id=>isWriter(id)||id==='deepseek-images'))throw Error('讲解、总结和 DeepSeek 搜图需要使用公开 API 价目表');
   if(!rates||typeof rates!=='object'||Array.isArray(rates)||Object.keys(rates).some(k=>!Object.hasOwn(prices,k))||
      Object.values(rates).some(v=>!Number.isSafeInteger(v)||v<0||v>1e9)||ids.some(id=>!priced(id,rates)))throw Error('请填写已选服务的单位成本，免费项填 0');
   return {tenant,name:name.trim(),enabled,models:[...new Set(ids)],rates,concurrency};

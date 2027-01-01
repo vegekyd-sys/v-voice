@@ -20,7 +20,22 @@ export const sources = Object.freeze({
   grok: 'https://docs.grok.com/developers/models/speech-to-speech',
   brave: 'https://api-dashboard.search.brave.com/documentation/pricing',
   reactions: 'https://api-docs.deepseek.com/zh-cn/quick_start/pricing/',
+  search: 'https://api-docs.deepseek.com/zh-cn/guides/search/',
 });
+const flashPrices = (prefix, name) =>
+  Object.fromEntries(
+    [
+      ['Input', '普通输入 · 空闲', 10000],
+      ['Cached', '缓存输入 · 空闲', 200],
+      ['Output', '输出 · 空闲', 40000],
+      ['PeakInput', '普通输入 · 高峰', 20000],
+      ['PeakCached', '缓存输入 · 高峰', 400],
+      ['PeakOutput', '输出 · 高峰', 80000],
+    ].map(([key, label, price]) => [
+      prefix + key,
+      item(name + ' · ' + label, 'CNY', price, 1000000, '百万 token', 'reactions'),
+    ])
+  );
 export const apiItems = Object.freeze({
   asrSeconds: item('Ultra · 豆包流式识别 2.0 / 2.5', 'CNY', 10000, 3600, '小时', 'volc'),
   ttsChars: item('豆包语音合成 2.0', 'CNY', 30000, 10000, '万字符', 'volc'),
@@ -37,12 +52,9 @@ export const apiItems = Object.freeze({
   grokSession: item('Grok Voice 3.0 · 通话', 'USD', 800, 60, '分钟', 'grok'),
   grokText: item('Grok Voice 3.0 · 文本事件', 'USD', 40, 1, '条', 'grok'),
   images: item('Brave · 图片检索', 'USD', 50000, 1000, '千次', 'brave'),
-  reactionInput: item('表情 · 普通输入 · 空闲', 'CNY', 10000, 1000000, '百万 token', 'reactions'),
-  reactionCached: item('表情 · 缓存输入 · 空闲', 'CNY', 200, 1000000, '百万 token', 'reactions'),
-  reactionOutput: item('表情 · 输出 · 空闲', 'CNY', 40000, 1000000, '百万 token', 'reactions'),
-  reactionPeakInput: item('表情 · 普通输入 · 高峰', 'CNY', 20000, 1000000, '百万 token', 'reactions'),
-  reactionPeakCached: item('表情 · 缓存输入 · 高峰', 'CNY', 400, 1000000, '百万 token', 'reactions'),
-  reactionPeakOutput: item('表情 · 输出 · 高峰', 'CNY', 80000, 1000000, '百万 token', 'reactions'),
+  imageSearch: item('DeepSeek · 图片检索', 'CNY', 50000, 1000, '千次', 'search'),
+  ...flashPrices('reaction', '表情'),
+  ...flashPrices('flash', '讲解与总结'),
 });
 const groups = {
   ultra: ['asrSeconds', 'ttsChars', 'prompt', 'cached', 'completion'],
@@ -51,7 +63,10 @@ const groups = {
   'gemini-4-live': ['gemini-4-liveIn', 'gemini-4-liveOut', 'geminiVideo'],
   grok: ['grokSession', 'grokText'],
   images: ['images'],
-  reactions: Object.keys(apiItems).filter(key => apiItems[key].source === 'reactions'),
+  'deepseek-images': ['imageSearch'],
+  board: Object.keys(apiItems).filter(key => key.startsWith('flash')),
+  summary: Object.keys(apiItems).filter(key => key.startsWith('flash')),
+  reactions: Object.keys(apiItems).filter(key => key.startsWith('reaction')),
 };
 export const apiKeys = ids => [
   ...new Set(
@@ -90,7 +105,9 @@ export function apiCost(qty) {
     const [n, d] = ratio(apiItems[k]);
     if (!Number.isSafeInteger(value) && !Number.isSafeInteger(Math.round(value * Number(scale))))
       throw Error('API 用量超出范围');
-    const units = Number.isSafeInteger(value) ? BigInt(value) * scale : BigInt(Math.round(value * Number(scale)));
+    const units = Number.isSafeInteger(value)
+      ? BigInt(value) * scale
+      : BigInt(Math.round(value * Number(scale)));
     total = total * d + units * n * denominator;
     denominator *= d;
   }
@@ -129,6 +146,11 @@ export function apiQuantities(model, usage) {
       return {'gemini-4-liveIn': input, 'gemini-4-liveOut': output, geminiVideo: Math.min(seconds, frames)};
     case 'grok':
       return {grokSession: seconds, grokText: usage.grokText ?? 0};
+    case 'board':
+    case 'summary':
+      return usage.flashUnits ?? {};
+    case 'deepseek-images':
+      return {imageSearch: usage.images};
     case 'images':
       return {images: usage.images};
     default:

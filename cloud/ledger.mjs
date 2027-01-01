@@ -1,7 +1,7 @@
 import {groupSummary} from './reports.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
-import {markup,quantities,validateProfile,models} from './catalog.mjs';
+import {markup,quantities,validateProfile,models,isCall,searchHold} from './catalog.mjs';
 import {apiCost,apiQuantities,apiTariff,apiRates,apiKeys} from './api-prices.mjs';
 
 const units=value=>Number.isSafeInteger(value) && value>=0 && value<=1e12;
@@ -16,13 +16,13 @@ export function usageMeter({kind,rates,revision,route,meter,tariff,trial=true}){
     if(!Object.hasOwn(models,kind)||kind==='reactions')throw Error('Unknown call or search');
     if(tariff!=null&&tariff!==apiTariff)throw Error('不支持的价目表版本');
     const usage=initialUsage(),started=Date.now();
-    const withReactions=kind!=='images'&&apiKeys(['reactions']).every(k=>rates?.[k]!=null);
+    const withReactions=isCall(kind)&&apiKeys(['reactions']).every(k=>rates?.[k]!=null);
     const snapshot=tariff?apiRates(withReactions?[kind,'reactions']:[kind]):{...rates};
     let connected;
     const detail=()=>{
       const now=Date.now();
       if(tariff){
-        if(kind!=='images')usage.connectedMs=connected===undefined?0:Math.max(0,now-connected);
+        if(isCall(kind))usage.connectedMs=connected===undefined?0:Math.max(0,now-connected);
         const qty={...apiQuantities(kind,usage),...usage.reactionUnits},cost=apiCost(qty);
         if(!Number.isSafeInteger(cost*markup))throw Error('Invalid estimate');
         return {tariff,route,meter,usage,qty,missing:[],unconfirmed:usage.chatRequests-usage.receipts,
@@ -170,7 +170,7 @@ export function ledger(file,{trial=true}={}) {
     transaction(()=>{
       // Reserve a complete fixed-price search before contacting the provider.
       // The usage counter is updated only on success. Failed searches release it.
-      const reserve=kind==='images'?snapshot.images*markup:0;
+      const reserve=searchHold(kind,snapshot);
       if(available(tenant)<Math.max(1,reserve))throw Error('No trial balance');
       db.prepare('INSERT INTO pending VALUES(?,?,?,?,?)').run(id,tenant,kind,reserve,JSON.stringify(detail()));
     });

@@ -1,7 +1,7 @@
 import {request as httpsRequest} from 'node:https';
 import {readFileSync} from 'node:fs';
 import {WebSocket} from 'ws';
-import {commands,events,limit,readAudio,write,nexusModel} from './cloud-wire.mjs';
+import {commands,events,limit,readAudio,write,nexusModel,writerFrames} from './cloud-wire.mjs';
 import {readOnly,statusProbe} from './conversation-tools.mjs';
 
 function credentials(env) {
@@ -33,10 +33,13 @@ export function siteRequest(env) {
   const endpoint=new URL(url);
   endpoint.protocol='https:';
   return (path,data,signal)=>new Promise((resolve,reject)=>{
-    if(!['/v1/catalog','/v1/images'].includes(path))throw Error('Unknown API');
+    const writer=path==='/v1/board'||path==='/v1/summary';
+    if(!writer&&!['/v1/catalog','/v1/images','/v1/deepseek-images'].includes(path))throw Error('Unknown API');
+    const timeout=path==='/v1/summary'?46000:writer?22000:data?9000:4000;
     const req=httpsRequest(new URL(path,endpoint),{...options,method:data?'POST':'GET',
       headers:{...options.headers,'content-type':'application/json'},
-      signal:AbortSignal.any([AbortSignal.timeout(data?9000:4000),...(signal?[signal]:[])])},res=>{
+      signal:AbortSignal.any([AbortSignal.timeout(timeout),...(signal?[signal]:[])])},res=>{
+      if(writer&&res.statusCode===200)return resolve({status:200,stream:res});
       const pieces=[];
       let length=0;
       res.on('error',reject);
@@ -84,10 +87,33 @@ export async function hostedVoice(env){
     if(Date.now()-last>5000&&!loading)loading=refresh().finally(()=>{loading=null;});
     return loading;
   };
+  const supports=id=>{update();return Boolean(catalog?.enabled&&catalog.models.includes(id));};
+  async function* generate(kind,input,signal){
+    await update();
+    if(!supports(kind)||!catalog.funded)throw Error('Cloud writer unavailable');
+    const {status,stream}=await request('/v1/'+kind,input,signal);
+    if(status!==200)throw Error(kind+'-http-'+status);
+    yield* writerFrames(stream);
+  }
   return {...voice,
     model:nexusModel,
     refresh:update,
-    supports(id){update();return Boolean(catalog?.enabled&&catalog.models.includes(id));},
+    supports,
+    boardWriter(settings){
+      const cap=Number(settings.VOICE_BOARD_MAX_TOKENS);
+      return settings.VOICE_BOARD!=='1'?null:async function* ({messages,signal}){
+        for await(const {text} of generate('board',{messages,...(cap>0?{maxTokens:cap}:{})},signal))
+          if(text)yield text;
+      };
+    },
+    async summarize(input,signal){
+      let content='',finish;
+      for await(const part of generate('summary',input,signal)){
+        if(part.done)finish=part.finish;
+        else content+=part.text;
+      }
+      return {choices:[{message:{content},finish_reason:finish}]};
+    },
     async check(id){
       await update();
       if(!catalog)throw Error('暂时无法连接语音服务，请检查站点配置');
@@ -96,7 +122,10 @@ export async function hostedVoice(env){
       if(!catalog.models.includes(id))throw Error('该模型未开通，请刷新后重选');
     },
     async searchImages(query,signal){
-      const {status,data}=await request('/v1/images',{query},signal);
+      await update();
+      const service=supports('deepseek-images')?'deepseek-images':'images';
+      if(!supports(service)||!catalog.funded)throw Error('Cloud search unavailable');
+      const {status,data}=await request('/v1/'+service,{query},signal);
       return {status,ok:status===200,headers:new Headers({'x-ratelimit-limit':String(data.perSecond??1)}),json:async()=>data};
     },
   };

@@ -135,10 +135,11 @@ function edit(account){
   const group=el('fieldset'),choices=el('div',null,'choices');
   group.append(el('legend','开通服务'),choices);
   const options=Object.entries(info.models).map(([key,label])=>{
-    const available=info.services.includes(key);
+    const publicOnly=['board','deepseek-images','summary'].includes(key)&&!account?.tariff;
+    const available=info.services.includes(key)&&!publicOnly;
     const box=Object.assign(input('model',key,'checkbox'),{checked:account?account.models.includes(key):available});
     if(!available&&!box.checked)box.disabled=true;
-    choices.append(field(label+(available?'':'（未配置）'),box));
+    choices.append(field(label+(publicOnly?'（需公开价）':available?'':'（未配置）'),box));
     return box;
   });
   const controls={};
@@ -244,7 +245,7 @@ function renderTenant(){
   $('balance').textContent=format(tenant.balance-tenant.held);
   $('frozen').textContent='账面 '+format(tenant.balance)+'  ·  已预留 '+format(tenant.held);
   $('services').replaceChildren(...tenant.models.map(id=>el('span',title(id)+(info.services.includes(id)?'':' · 暂不可用'),'chip')));
-  $('meter').textContent='通话中 '+tenant.pending.filter(t=>t.kind!=='images').length+' / '+tenant.concurrency+'  ·  按成本 × '+info.markup+' 试算';
+  $('meter').textContent='通话中 '+tenant.pending.filter(t=>info.calls.includes(t.kind)).length+' / '+tenant.concurrency+'  ·  按成本 × '+info.markup+' 试算';
   $('rates').replaceChildren(hint('按每笔服务开始时的价表计算，成本合计向上取整至百万分之一积分，再乘 '+info.markup+'。未开通的服务不会扣除积分。'),rateTable(tenant.rates));
 }
 function status(row){
@@ -254,7 +255,7 @@ function status(row){
   if(row.review)return '待核对';
   if(d.shortfall)return '余额不足';
   if(d.status==='interrupted')return '异常中断';
-  if(d.status&&d.status!=='complete')return ({balance:'余额用完',revoked:'授权失效',failed:'搜索失败','setup-failed':'连接失败','provider-error':'服务异常'})[d.status]||'已中断';
+  if(d.status&&d.status!=='complete')return ({balance:'余额用完',revoked:'授权失效',failed:'请求失败','setup-failed':'连接失败','provider-error':'服务异常'})[d.status]||'已中断';
   if(d.missing?.length||d.unconfirmed||d.usage?.ttsFailed)return '待核对';
   return d.usage?'已试算':'已入账';
 }
@@ -265,7 +266,8 @@ function usage(row){
   if(d.qty?.grokSession!=null)return number(d.qty.grokSession)+' 秒 · 文本 '+number(d.qty.grokText)+' 条';
   if(d.qty?.duplexInput!=null)return number(d.qty.duplexInput+d.qty.duplexOutput)+' 音频 tokens（估算）';
   if(!u)return d.note||'—';
-  if(row.kind==='images')return u.images+' 次';
+  if(row.kind==='images'||row.kind==='deepseek-images')return u.images+' 次';
+  if(row.kind==='summary'||row.kind==='board')return number(Object.values(d.qty??{}).reduce((a,b)=>a+b,0))+' tokens';
   if(row.kind==='ultra')return number(u.prompt+u.completion)+' tokens · '+u.ttsChars+' 字';
   return '收 '+number(Math.round(u.inputTicks/480)/100)+' s · 发 '+number(Math.round(u.outputBytes/480)/100)+' s';
 }
@@ -329,7 +331,7 @@ async function refresh(append=false){
     records.push(...data.entries);
     const sum=(list,k)=>list.reduce((n,row)=>n+row[k],0);
     const spent=data.serviceTotals;
-    const calls=spent.filter(r=>r.kind!=='images');
+    const calls=spent.filter(r=>info.calls.includes(r.kind));
     const totals=[['语音记录',sum(calls,'count')+' 笔'],['图片搜索',sum(spent,'count')-sum(calls,'count')+' 笔'],
       [info.trial?'试算消耗':'净消耗',format(-sum(spent,'net'))],['充值与调整',format(sum(data.summary,'delta')-sum(spent,'net'))]];
     $('totals').replaceChildren(...totals.map(([k,v])=>{const node=el('span',k+' ');node.append(el('b',v));return node;}));
