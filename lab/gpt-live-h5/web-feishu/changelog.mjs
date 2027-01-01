@@ -1,10 +1,12 @@
 // Only the hosted connector installs these entries into its customer feed.
 const RUN_UPDATE = {
   version:'voice-cloud.20270101.1',date:'2027-01-01',status:'candidate-validation',
-  title:'长通话自动续接',
+  title:'长通话续接与 Ultra 插话处理',
   items:[
     '使用新版云端引擎时，电话会在连接到期前尝试续接。成功续接后可以继续交谈，不用重新拨号。',
     '续接前后的通话用量合并为一笔账单。连接失败时可以在通话详单核对结算状态。',
+    'Ultra 说话时会根据正在识别的插话尝试提前暂停，听完再决定回答或续讲。',
+    'Ultra 忽略旁聊且没有对外回答时，账单不会因为缺少这次回答的回执而进入核对。',
   ],
 };
 const ROLE_UPDATE = {

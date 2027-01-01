@@ -5,6 +5,7 @@
 | 运行方式 | 计量和账本 | 可用范围 |
 | --- | --- | --- |
 | 新建语音节点 | `main.mjs` 和 `portal-main.mjs` 在同一主机共享运营方的私有数据库，由语音节点记录调用 | 多租户，默认试用。启用正式支付必须使用专用商户配置和全新正式账本 |
+| [Cloud Run 实时语音](voice-cloud-run.md) | `run.mjs` 只处理通话。站点的 `portal-main.mjs` 负责接入、续接和一笔试用账单 | 绑定一个试用站点。Cloud Run 端不保存客户钱包、登录和历史数据库 |
 | 已有 v1 语音接口 | 站点所在主机运行 `portal-main.mjs`，通过本地适配器记录接口可见的用量。上游原有额度独立保留 | 仅一个绑定的试用站点。其他租户可以开户、登录和查账，不能使用该站点的上游凭据 |
 
 ## 服务分工
@@ -135,7 +136,7 @@ node scripts/export-voice-role.mjs "$PRIVATE/animated" "V" --gallery
 | 服务 | 公开单价 | 核算方式 |
 | --- | --- | --- |
 | [Ultra 推理](https://fireworks.ai/pricing) | 每百万 token 的非缓存输入 $0.375、缓存输入 $0.0075、输出 $1.50 | DeepSeek V4.1 Flash 1214 Ultra-fast。输入拆分后只计一次。[Nexus](https://docs.fireworks.ai/nexus/plans) 按订阅额度使用，客户计价不分摊月费。 |
-| [豆包流式识别 2.0 与语音合成 2.0](https://docs.volcengine.com/docs/doubao-voice/billing-instructions?lang=zh) | 识别每小时 ¥1，合成每万字符 ¥3 | Ultra 按上行音频和送出的合成字符另计。其他模型调用独立合成时只计额外合成量。 |
+| [豆包流式识别 2.0、2.5 与语音合成 2.0](https://docs.volcengine.com/docs/doubao-voice/billing-instructions?lang=zh) | 识别每小时 ¥1，合成每万字符 ¥3 | 两个识别版本同价。Ultra 按上行音频和送出的合成字符另计。其他模型调用独立合成时只计额外合成量。 |
 | [豆包 SeedRealtime](https://docs.volcengine.com/docs/doubao-voice/billing-instructions?lang=zh) | 语音每分钟 ¥0.20，视频含语音每分钟 ¥0.40 | 只计接通时长。每张发送的画面最多折合 2 秒视频，合计不超过通话时长。语音和视频不重复计时。 |
 | [豆包 SeedDuplex](https://docs.volcengine.com/docs/doubao-voice/billing-instructions?lang=zh) | 每百万音频 token 输入 ¥80、输出 ¥300 | 每秒输入约 6.25、输出约 25 个音频 token。当前未收到完整文本、缓存与上下文回执，只按传输的音频估算。 |
 | [Gemini 4 Live](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-live) | 每分钟输入音频 $0.005、输出音频 $0.018、视频 $0.002 | 按传输的媒体估算，视频最多每秒 1 帧。未包含[多轮上下文](https://ai.google.dev/gemini-api/docs/live-api/best-practices#pricing-billing)、转写、思考及其他文本费用。 |
