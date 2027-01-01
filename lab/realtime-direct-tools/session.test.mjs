@@ -4989,7 +4989,7 @@ for (const [profile,options,allowed,ultraOnly] of [
  }
 });
 
-test('the VLab project describes its own authority and leaves normal account policy alone',()=>{
+test('the shared OpenClaw project describes its own authority and leaves normal account policy alone',()=>{
   const normal=directInstructions([], '', 'ultra');
   const test=directInstructions([], '', 'x',{workspace:true,sharedProject:true});
   assert.match(normal,/feishu_calendar/);
@@ -4998,7 +4998,8 @@ test('the VLab project describes its own authority and leaves normal account pol
   assert.ok(normal.includes(VOICE_OPERATION_CONSENT_POLICY));
   assert.match(test,/询问、假设.*不授权/);
   assert.match(test,/OpenClaw 会话权限/);
-  for(const key of ['VLab','旁人','openclaw','Skill','3D','show_app','shown=true','cancel_task','end_call']) assert.ok(test.includes(key),key);
+  assert.doesNotMatch(test,/VLab/);
+  for(const key of ['OpenClaw','旁人','openclaw','Skill','3D','show_app','shown=true','cancel_task','end_call']) assert.ok(test.includes(key),key);
   assert.ok(test.length < normal.length);
   const read=directInstructions([], '最近项目回执', 'x',{workspace:true,sharedProject:true});
   assert.match(read,/最近项目回执/);
@@ -5679,7 +5680,7 @@ for (const state of ['image','video','revoked','foreign']) test('X canvas keeps 
  if(assets)assets.share=async()=>({url:'https://example.test/fox.jpg'});
  const sessionKey='agent:makaron:explicit:vlab-dev-voice-d-test';
  const gateway={
-  labSession:state==='foreign'?'other':sessionKey,
+  projectSession:state==='foreign'?'other':sessionKey,
   openLibrary(){},
   async request(method){
    if(method==='tools.catalog')return {groups:[]};
@@ -5687,15 +5688,16 @@ for (const state of ['image','video','revoked','foreign']) test('X canvas keeps 
    throw Error('unexpected RPC '+method);
   }
  };
- const f=await fixture(undefined,'x',{gateway,sessionKey,workspaceOwner:true,ownerMedia:true,assets,
-  mediaCli:{sessionAccounts:true,forCall:async({scope})=>{
+ gateway.projectMedia={sessionAccounts:true,forCall:async({scope})=>{
    assert.equal(scope.owner,true);
    return {execute:async (command,signal,options)=>{
      checks.push(sessionKey);
      if(state==='revoked')throw Error('OpenClaw 已撤回');
      commands.push(command);return {isError:false,media:{kind:state,url:'https://example.test/art'}};
    }};
-  }},
+  }};
+ const f=await fixture(undefined,'x',{gateway,sessionKey,workspaceOwner:true,ownerMedia:true,assets,
+  mediaCli:{sessionAccounts:true,forCall:()=>assert.fail('X must not use the local account executor')},
   ultra:{workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,
    createAsr(){return {connect:async()=>{},append(){},close(){}};},
    chat:scriptedUltra(createUltraChat,async function*(r){
