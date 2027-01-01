@@ -1,3 +1,4 @@
+import {groupSummary} from './reports.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {markup,quantities,validateProfile,models} from './catalog.mjs';
@@ -9,6 +10,37 @@ const decode=row=>row&&({...JSON.parse(row.profile),revision:row.revision});
 const validId=id=>typeof id==='string' && /^[a-z0-9_-]{1,80}$/i.test(id);
 export const initialUsage=()=>({audioBytes16k:0,ttsChars:0,ttsFailed:0,prompt:0,cached:0,completion:0,
   chatRequests:0,receipts:0,reportedUsdMicros:0,inputTicks:0,outputBytes:0,images:0,frames:0});
+
+// The local and hosted stores share one meter, one tariff and identical rounding.
+export function usageMeter({kind,rates,revision,route,meter,tariff,trial=true}){
+    if(!Object.hasOwn(models,kind)||kind==='reactions')throw Error('Unknown call or search');
+    if(tariff!=null&&tariff!==apiTariff)throw Error('不支持的价目表版本');
+    const usage=initialUsage(),started=Date.now();
+    const withReactions=kind!=='images'&&apiKeys(['reactions']).every(k=>rates?.[k]!=null);
+    const snapshot=tariff?apiRates(withReactions?[kind,'reactions']:[kind]):{...rates};
+    let connected;
+    const detail=()=>{
+      const now=Date.now();
+      if(tariff){
+        if(kind!=='images')usage.connectedMs=connected===undefined?0:Math.max(0,now-connected);
+        const qty={...apiQuantities(kind,usage),...usage.reactionUnits},cost=apiCost(qty);
+        if(!Number.isSafeInteger(cost*markup))throw Error('Invalid estimate');
+        return {tariff,route,meter,usage,qty,missing:[],unconfirmed:usage.chatRequests-usage.receipts,
+          rates:snapshot,revision,cost,markup,trial,started,durationMs:Math.max(0,now-started),connected};
+      }
+      const qty={...quantities(kind,usage),...usage.reactionUnits};
+      const missing=Object.keys(qty).filter(k=>qty[k]>0&&!units(snapshot[k]));
+      // Integer ticks avoid rounding an exact microcredit up because of
+      // fractional PCM seconds. 96,000 is divisible by both sample byte rates.
+      const ticks=Object.entries(qty).reduce((sum,[k,n])=>
+        sum+BigInt(Math.round(n*96000))*BigInt(units(snapshot[k])?snapshot[k]:0),0n);
+      const cost=Number((ticks+95999n)/96000n);
+      if(!Number.isSafeInteger(cost*markup)||cost<0)throw Error('Invalid estimate');
+      return {route,meter,usage,qty,missing,unconfirmed:usage.chatRequests-usage.receipts,rates:snapshot,
+        revision,cost,markup,trial,started,durationMs:Date.now()-started};
+    };
+    return {snapshot,usage,detail,connected(){connected??=Date.now();}};
+}
 
 export function ledger(file,{trial=true}={}) {
   if(typeof trial!=='boolean')throw Error('Invalid wallet mode');
@@ -133,32 +165,8 @@ export function ledger(file,{trial=true}={}) {
     return final;
   }
   function open(tenant,rates,kind='ultra',revision=0,route,meter,tariff) {
-    if(!Object.hasOwn(models,kind)||kind==='reactions')throw Error('Unknown call or search');
-    if(tariff!=null&&tariff!==apiTariff)throw Error('不支持的价目表版本');
-    const id=randomUUID(),usage=initialUsage(),started=Date.now();
-    const withReactions=kind!=='images'&&apiKeys(['reactions']).every(k=>rates?.[k]!=null);
-    const snapshot=tariff?apiRates(withReactions?[kind,'reactions']:[kind]):{...rates};
-    let connected;
-    const detail=()=>{
-      const now=Date.now();
-      if(tariff){
-        if(kind!=='images')usage.connectedMs=connected===undefined?0:Math.max(0,now-connected);
-        const qty={...apiQuantities(kind,usage),...usage.reactionUnits},cost=apiCost(qty);
-        if(!Number.isSafeInteger(cost*markup))throw Error('Invalid estimate');
-        return {tariff,route,meter,usage,qty,missing:[],unconfirmed:usage.chatRequests-usage.receipts,
-          rates:snapshot,revision,cost,markup,trial,started,durationMs:Math.max(0,now-started),connected};
-      }
-      const qty={...quantities(kind,usage),...usage.reactionUnits};
-      const missing=Object.keys(qty).filter(k=>qty[k]>0&&!units(snapshot[k]));
-      // Integer ticks avoid rounding an exact microcredit up because of
-      // fractional PCM seconds. 96,000 is divisible by both sample byte rates.
-      const ticks=Object.entries(qty).reduce((sum,[k,n])=>
-        sum+BigInt(Math.round(n*96000))*BigInt(units(snapshot[k])?snapshot[k]:0),0n);
-      const cost=Number((ticks+95999n)/96000n);
-      if(!Number.isSafeInteger(cost*markup)||cost<0)throw Error('Invalid estimate');
-      return {route,meter,usage,qty,missing,unconfirmed:usage.chatRequests-usage.receipts,rates:snapshot,
-        revision,cost,markup,trial,started,durationMs:Date.now()-started};
-    };
+    const id=randomUUID();
+    const {snapshot,usage,detail,connected}=usageMeter({kind,rates,revision,route,meter,tariff,trial});
     transaction(()=>{
       // Reserve a complete fixed-price search before contacting the provider.
       // The usage counter is updated only on success. Failed searches release it.
@@ -168,7 +176,7 @@ export function ledger(file,{trial=true}={}) {
     });
     let done=false;
     return {id,usage,
-      connected(){connected??=Date.now();},
+      connected,
       checkpoint(){
         if(done)return false;
         return transaction(()=>{
@@ -232,17 +240,7 @@ export function ledger(file,{trial=true}={}) {
       sum(coalesce(json_extract(detail,'$.cost'),0)) AS cost,
       sum(coalesce(json_extract(detail,'$.shortfall'),0)) AS shortfall,
       sum(CASE WHEN r.entry IS NOT NULL AND r.decision IS NULL THEN 1 ELSE 0 END) AS review`+where+' GROUP BY kind,service').all(...range);
-    const summary=[],totals=new Map();
-    for(const {service,...row} of grouped){
-      summary.push(row);
-      const key=service??row.kind;
-      if(!Object.hasOwn(models,key))continue;
-      const total=totals.get(key)??{kind:key,count:0,cost:0,delta:0,correction:0,shortfall:0,review:0};
-      if(service)total.correction+=row.delta;
-      else Object.assign(total,row);
-      totals.set(key,total);
-    }
-    const serviceTotals=[...totals.values()].map(r=>({...r,net:r.delta+r.correction}));
+    const {summary,serviceTotals}=groupSummary(grouped);
     return {summary,serviceTotals,entries:entries.map(r=>({...r,detail:JSON.parse(r.detail)})),next:more?entries.at(-1).seq:null};
   }
   return {

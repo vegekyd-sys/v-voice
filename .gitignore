@@ -4,6 +4,8 @@ node_modules/
 !.env.example
 state/
 artifacts/
+supabase/.temp/
+.vercel/
 *.log
 .DS_Store
 

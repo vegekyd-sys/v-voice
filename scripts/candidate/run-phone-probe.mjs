@@ -10,6 +10,8 @@ import vm from 'node:vm';
 import * as wsModule from 'ws';
 import {runRelay} from '../../cloud/run-relay.mjs';
 import {ledger} from '../../cloud/ledger.mjs';
+import {connect} from '../../cloud/hosted/database.mjs';
+import {siteMeter} from '../../cloud/hosted/meter.mjs';
 import {apiTariff} from '../../cloud/api-prices.mjs';
 import {edgeService} from '../../cloud/edge.mjs';
 import {nexusModel} from '../../lab/realtime-direct-tools/cloud-wire.mjs';
@@ -61,9 +63,16 @@ const {idleHangupFromEnv} = await load('realtime-direct-tools/idle-hangup');
 const idleHangup = idleHangupFromEnv({VOICE_MAX_CALL_MS: '5400000'});
 if (idleHangup.maxCallMs !== 5400000 || idleHangup.idleMs !== 120000)
   throw Error('Unexpected phone time limits');
-const tenant = 'probe',
-  db = ledger(':memory:', {trial: true});
-const {token} = db.create({
+// A hosted probe must use a dedicated QA-only database login and tenant.
+// It neither seeds trial funds nor recovers an existing installation.
+const qa = process.env.VOICE_PROBE_TRIAL_FILE
+  ? JSON.parse(readFileSync(process.env.VOICE_PROBE_TRIAL_FILE, 'utf8')) : null;
+if (qa && (!/^[a-z0-9]+-qa-[a-z0-9-]+$/.test(qa.tenant) || !/^[a-f0-9]{64}$/.test(qa.token)))
+  throw Error('Isolated QA account required');
+const tenant = qa?.tenant ?? 'probe';
+const sql = qa ? connect(qa.database, 'voice_meter') : null;
+const db = qa ? siteMeter(sql,tenant,qa.outbox) : ledger(':memory:', {trial: true});
+const {token} = qa ?? db.create({
   tenant,
   name: 'Synthetic trial',
   enabled: true,
@@ -71,7 +80,17 @@ const {token} = db.create({
   concurrency: 1,
   tariff: apiTariff,
 });
-db.credit(tenant, 'fixture', 1000 * 1e6);
+let callId;
+if (!qa) db.credit(tenant, 'fixture', 1000 * 1e6);
+else {
+  const open=db.open;
+  db.open=async (...args)=>{
+    if (callId) throw Error('Unexpected second admission');
+    const call=await open(...args);
+    callId=call.id;
+    return call;
+  };
+}
 const capture = captureFile ? openSync(captureFile, 'wx', 0o600) : null;
 let edge,
   session,
@@ -418,13 +437,24 @@ try {
   client.close();
   await session?.dispose();
   await sleep(300);
-  for (let i = 0; i < 60 && db.pending(tenant).length; i++) await sleep(60);
-  const rows = db.recent(tenant).filter((x) => x.id.startsWith('call/'));
-  const held = db.held(tenant);
+  let rows=[], held;
+  if (qa && callId) {
+    for (let i=0;i<60&&!rows.length;i++) {
+      const [receipt]=await sql`select * from voice_trial.call_receipt(${tenant},${callId})`;
+      if (receipt) {
+        held=receipt.held;
+        rows.push({...receipt,detail:JSON.stringify(receipt.detail)});
+      } else await sleep(60);
+    }
+  } else if (!qa) {
+    for (let i = 0; i < 60 && db.pending(tenant).length; i++) await sleep(60);
+    rows = db.recent(tenant).filter((x) => x.id.startsWith('call/'));
+    held = db.held(tenant);
+  }
   relay.dispose();
   edge?.server.closeAllConnections();
   edge?.server.close();
-  db.close();
+  await db.close();
   let bill;
   try {
     bill = checkBill(rows, {

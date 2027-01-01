@@ -95,7 +95,8 @@ export function deliveryMeter(model, rate, u) {
   return {input, output, close};
 }
 
-export async function edgeService({tls, ledger, tenant, request, dial, reactions}) {
+export async function edgeService({tls, ledger, tenant, request, dial, reactions, accepting = () => true}) {
+  await ledger.refresh?.();
   if (!ledger.trial || !ledger.profile(tenant)) throw Error('An isolated trial account is required');
   const services = [];
   let loading,
@@ -154,6 +155,10 @@ export async function edgeService({tls, ledger, tenant, request, dial, reactions
   };
   const api = siteApi(ledger, providers);
   const server = createServer(tls, async (req, res) => {
+    if (!accepting()) return json(res, 503, {});
+    if (ledger.refresh) {
+      try {await ledger.refresh();} catch {return json(res, 503, {});}
+    }
     if (!allowed(req)) return json(res, 401, {});
     try {
       await refresh();
@@ -165,7 +170,15 @@ export async function edgeService({tls, ledger, tenant, request, dial, reactions
   });
   const sockets = new WebSocketServer({noServer: true, maxPayload: limit, perMessageDeflate: false});
   let active = 0;
-  server.on('upgrade', (req, socket, head) => {
+  server.on('upgrade', async (req, socket, head) => {
+    if (!accepting()) return socket.destroy();
+    if (ledger.refresh) {
+      const abort = () => socket.destroy();
+      socket.on('error', abort);
+      try {await ledger.refresh();} catch {return socket.destroy();}
+      finally {socket.off('error', abort);}
+      if (socket.destroyed) return;
+    }
     const account = allowed(req);
     const probe = req.url === '/v1/probe';
     const model = req.url === '/v1/ultra' ? 'ultra' : /^\/v1\/call\/([a-z0-9-]+)$/.exec(req.url)?.[1];
@@ -189,12 +202,19 @@ export async function edgeService({tls, ledger, tenant, request, dial, reactions
         outcome;
       const probeQueue = [];
       const setup = setTimeout(() => stop('setup-failed'), 16000);
-      const progress = setInterval(() => {
+      let checking = false;
+      const progress = setInterval(async () => {
+        if (checking || outcome) return;
+        checking = true;
         try {
+          if (!call && ledger.refresh) await ledger.refresh();
           if (!allowed(req)?.enabled) return stop('revoked', 4003);
-          if (call && !call.checkpoint()) stop('balance', 4002);
+          if (call && !(await call.checkpoint())) stop('balance', 4002);
+          if (!allowed(req)?.enabled) stop('revoked', 4003);
         } catch {
           stop('accounting');
+        } finally {
+          checking = false;
         }
       }, 1000);
       function stop(reason, code = 1011) {
@@ -203,7 +223,7 @@ export async function edgeService({tls, ledger, tenant, request, dial, reactions
         if (upstream?.readyState < 2) upstream.close();
       }
       ws.on('error', () => stop('interrupted'));
-      ws.once('close', code => {
+      ws.once('close', async code => {
         clearInterval(progress);
         clearTimeout(setup);
         // A logical Cloud Run socket can acknowledge close synchronously.
@@ -215,7 +235,7 @@ export async function edgeService({tls, ledger, tenant, request, dial, reactions
         if (upstream?.readyState < 2) upstream.close();
         try {
           meter?.close();
-          call?.settle(outcome);
+          await call?.settle(outcome);
         } catch {
           console.error('Trial settlement pending', call?.id);
         }
@@ -261,12 +281,14 @@ export async function edgeService({tls, ledger, tenant, request, dial, reactions
           stop('provider-error');
         }
       });
-      const sendOpen = () => {
-        if (!opening || !upstream || upstream.readyState !== 1 || ws.readyState !== 1 || outcome) return;
+      let admitting = false;
+      const sendOpen = async () => {
+        if (admitting || !opening || !upstream || upstream.readyState !== 1 || ws.readyState !== 1 || outcome) return;
+        admitting = true;
         try {
           const a = allowed(req);
           if (!ok(a) || active > a.concurrency) return stop('revoked', 4003);
-          call = ledger.open(
+          call = await ledger.open(
             tenant,
             a.rates,
             model,
@@ -275,6 +297,10 @@ export async function edgeService({tls, ledger, tenant, request, dial, reactions
             'delivered',
             a.tariff
           );
+          if (outcome || ws.readyState !== 1 || upstream.readyState !== 1) {
+            await call.settle('setup-failed');
+            return stop('setup-failed');
+          }
           meter = deliveryMeter(model, opening.inputSampleRate, call.usage);
           if (permitted(a, providers).includes('reactions'))
             channel = reactionChannel({

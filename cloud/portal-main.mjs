@@ -13,6 +13,9 @@ import {runRelay} from './run-relay.mjs';
 import {reactionProvider} from './reactions.mjs';
 import {cloudConnection, siteRequest} from '../lab/realtime-direct-tools/cloud-connector.mjs';
 import {models} from './catalog.mjs';
+import {connect} from './hosted/database.mjs';
+import {siteMeter} from './hosted/meter.mjs';
+import {sitePortal} from './hosted/site.mjs';
 
 process.umask(0o077);
 const env = process.env;
@@ -26,8 +29,12 @@ if (
   (!trial && base.protocol !== 'https:')
 )
   throw Error('Invalid wallet configuration');
-const wallet = ledger(db, {trial});
 const [action, argument, tenant = null] = process.argv.slice(2);
+const hosted = env.VOICE_TRIAL_HOSTED_FILE && JSON.parse(readFileSync(env.VOICE_TRIAL_HOSTED_FILE, 'utf8'));
+if (hosted && (!trial || !edge || action !== 'serve' || edge.worker !== 'cloud-run' ||
+    !site?.tenant || site.tenant !== edge.tenant || env.VOICE_STRIPE_KEY || env.VOICE_STRIPE_WEBHOOK))
+  throw Error('Hosted mode requires an isolated Cloud Run trial and a dedicated operator CLI');
+const wallet = hosted ? siteMeter(connect(hosted.database,'voice_meter'),edge.tenant,db+'.outbox') : ledger(db, {trial});
 const operator = env.VOICE_OPERATOR ?? '@operator';
 if (!/^@[a-z0-9_-]{1,64}$/i.test(operator)) throw Error('Choose a local operator ID');
 
@@ -47,7 +54,9 @@ if (action === 'serve') {
       (edge.worker !== undefined && edge.worker !== 'cloud-run')
     )
       throw Error('Invalid trial adapter');
+    let accepting = false;
     const adapter = await edgeService({
+      accepting: () => accepting,
       tls: {cert: readFileSync(edge.cert), key: readFileSync(edge.key)},
       ledger: wallet,
       tenant: edge.tenant,
@@ -56,15 +65,14 @@ if (action === 'serve') {
     });
     services = adapter.services;
     await new Promise((resolve, reject) =>
-      adapter.server.once('error', reject).listen(edge.port, '127.0.0.1', () => {
-        wallet.recover();
-        resolve();
-      })
+      adapter.server.once('error', reject).listen(edge.port, '127.0.0.1', () =>
+        Promise.resolve().then(() => wallet.recover()).then(resolve,reject))
     );
+    accepting = true;
   }
   if (!Array.isArray(services) || !services.every(k => Object.hasOwn(models, k)))
     throw Error('Check the service catalog');
-  const app = portal({
+  const app = hosted ? {handle:sitePortal(config,hosted),shop:{mode:'hosted trial'}} : portal({
     ledger: wallet,
     publicURL,
     site,

@@ -78,16 +78,16 @@ export function siteApi(ledger,providers){
       if((waiting.get(tenant)??0)>=8)return json(res,429,{});
       const price=current.rates.images*markup;
       if(ledger.available(tenant)<Math.max(1,price))return json(res,402,{});
-      job=ledger.open(tenant,current.rates,'images',current.revision,'brave-images',undefined,current.tariff);
+      job=await ledger.open(tenant,current.rates,'images',current.revision,'brave-images',undefined,current.tariff);
       waiting.set(tenant,(waiting.get(tenant)??0)+1);
       const abort=new AbortController();
       res.once('close',()=>abort.abort());
       const result=await providers.search(query,AbortSignal.any([AbortSignal.timeout(8000),abort.signal]));
       job.usage.images=1;
-      job.settle();
+      await job.settle();
       json(res,200,result);
     } catch(error){
-      job?.settle('failed');
+      try{await job?.settle('failed');}catch{}
       json(res,error.status===429?429:502,{error:'图片检索暂不可用'});
     } finally{
       if(job)waiting.set(tenant,waiting.get(tenant)-1);

@@ -97,7 +97,7 @@ function Header({active, data, who, refresh, notify}) {
             <Icon name="down" size={16} />
           </summary>
           <div>
-            <strong>{userLabel(who.actor)}</strong>
+            <strong>{userLabel(who.actor, staff)}</strong>
             <small>
               {modes[data.mode]}
               {who.tenant && ' · ' + who.tenant}
@@ -107,6 +107,9 @@ function Header({active, data, who, refresh, notify}) {
                 打开网页电话
               </a>
             )}
+            {!staff && data.installations?.map(({label,href}) => (
+              <a key={href} href={href} target="_blank" rel="noreferrer">{label} 电话</a>
+            ))}
             {who.auth === 'password' && (
               <button
                 className="plain"
@@ -200,6 +203,15 @@ function Customer({page, data, version, sync, notify, payment}) {
         <section className="services">
           <div className="line">
             <h2>{a.name}</h2>
+            {data.installations?.length > 0 && (
+              <div className="actions">
+                {data.installations.map(({label,href}) => (
+                  <a className="button" key={href} href={href} target="_blank" rel="noreferrer">
+                    <Icon name="phone" /> {label}
+                  </a>
+                ))}
+              </div>
+            )}
             {data.phone && (
               <a className="button primary" href={data.phone} target="_blank" rel="noreferrer">
                 <Icon name="phone" />

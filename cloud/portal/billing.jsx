@@ -50,7 +50,7 @@ function usage(row) {
       ? '退款与争议'
       : row.detail.method === 'application'
         ? '试用积分'
-        : row.detail.order
+        : row.detail.method === 'simulation' ? '模拟支付' : row.detail.order
           ? '在线充值'
           : row.detail.source
             ? '账单核对'
@@ -236,7 +236,7 @@ export function Breakdown({row, data}) {
             <div>
               <dt>来源</dt>
               <dd>
-                {d.method === 'application' ? '试用申请' : d.method === 'live' ? 'Stripe 支付' : 'Stripe 测试'}
+                {d.method === 'application' ? '试用申请' : d.method === 'simulation' ? '模拟支付' : d.method === 'live' ? 'Stripe 支付' : 'Stripe 测试'}
               </dd>
             </div>
           )}

@@ -1,5 +1,7 @@
 # 在 Cloud Run 运行 V Voice 实时引擎
 
+最新试用网站和账本可按[独立网站与云端账本](voice-trial-preview.md)部署，兼容下文的语音接口。下文的本地账本配置适用于未迁移的站点。
+
 本版面向一个绑定租户的试用站点。浏览器保留一个电话会话，站点保留一条通话账目。Cloud Run 可以在这通电话期间处理多个接续的 WebSocket 请求。个人 V 和 Mirror V 继续使用同一个连接器，名称和素材按站点配置。
 
 [首尔订阅直连实测](releases/voice-cloud-20270101-nexus/acceptance.md)记录当前候选的模型、播放器首音、套餐复核和单笔结算。[首轮对照](releases/voice-cloud-20270101/acceptance.md)保留使用原有 Ultra 订阅接口的长测与成本数据。

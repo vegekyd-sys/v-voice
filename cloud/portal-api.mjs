@@ -63,8 +63,8 @@ const clientEntry = ({seq, id, kind, delta, created, detail: d, review, reserved
     ),
   },
 });
-function customerStatement(ledger, tenant, body) {
-  const result = ledger.statement(tenant, filter(body));
+async function customerStatement(ledger, tenant, body) {
+  const result = await ledger.statement(tenant, filter(body));
   return {
     next: result.next,
     entries: result.entries.map(clientEntry),
@@ -80,11 +80,13 @@ function view(ledger, a, services) {
     concurrency: a.concurrency,
     revision: a.revision,
     tariff: a.tariff,
-    balance: ledger.balance(a.tenant),
-    held: ledger.held(a.tenant),
-    reviewHold: ledger.reviewHold(a.tenant),
-    active: ledger.pending(a.tenant).filter(p => p.kind !== 'images').length,
-    available: ledger.available(a.tenant),
+    ...(a.funds ?? {
+      balance: ledger.balance(a.tenant),
+      held: ledger.held(a.tenant),
+      reviewHold: ledger.reviewHold(a.tenant),
+      active: ledger.pending(a.tenant).filter(p => p.kind !== 'images').length,
+      available: ledger.available(a.tenant),
+    }),
     supported: a.models.filter(m => services.includes(m)),
     prices: Object.fromEntries(Object.entries(a.rates).map(([k, v]) => [k, v * markup])),
   };
@@ -117,6 +119,7 @@ export function portal({
   assets,
   clock,
   edgeTenant,
+  hosted,
 }) {
   const base = validateSite(publicURL);
   const ssl = base.protocol === 'https:';
@@ -124,7 +127,7 @@ export function portal({
   const previews = trialLooks(looks, {trial: ledger.trial, site, edgeTenant, prefix});
   if (
     site &&
-    (!ledger.profile(site.tenant) ||
+    (!(hosted ? site.tenant === edgeTenant : ledger.profile(site.tenant)) ||
       !/^https:\/\//.test(site.phone) ||
       new URL(site.phone).origin !== base.origin ||
       new URL(site.phone).pathname !== '/voice/cloud/' ||
@@ -151,7 +154,7 @@ export function portal({
   if (site) phoneLinks.set(site.tenant, site.phone);
   const files = new Map();
   if (assets) {
-    const load = name => readFileSync(new URL(name, assets));
+    const load = name => assets instanceof Map ? assets.get(name) : readFileSync(new URL(name, assets));
     const html = load('index.html').toString().replaceAll('%%BASE%%', prefix);
     files.set('', [html.replace('%%AREA%%', 'customer'), 'text/html; charset=utf-8']);
     files.set('admin/', [html.replace('%%AREA%%', 'admin'), 'text/html; charset=utf-8']);
@@ -164,10 +167,10 @@ export function portal({
     ])
       files.set(file, [load(file), mime]);
   }
-  const auth = identities(ledger, {now: clock});
-  const shop = orders(ledger, auth, {processor, base: publicURL, offers});
+  const auth = hosted?.auth ?? identities(ledger, {now: clock});
+  const shop = hosted?.shop ?? orders(ledger, auth, {processor, base: publicURL, offers});
   const publicTariff = shop.offers.every(o => o.cents * usdCredits === o.credits * 100) ? apiTariff : null;
-  if (!publicTariff && ledger.tenants().some(a => a.tariff))
+  if (!publicTariff && (hosted || ledger.tenants().some(a => a.tariff)))
     throw Error('API prices require the published USD to credit conversion');
   const config = {
     trial: ledger.trial,
@@ -250,13 +253,14 @@ export function portal({
         reject('无法识别该操作', 404);
     }
   };
-  const customer = (who, route, body) => {
+  const customer = async (who, route, body) => {
     const tenant = who.tenant;
     switch (route) {
       case 'overview':
         return {
           ...config,
-          account: account(ledger.profile(tenant)),
+          account: account(await ledger.profile(tenant)),
+          ...(hosted && tenant === edgeTenant ? {installations: hosted.installations} : {}),
           ...(phoneLinks.has(tenant) ? {phone: phoneLinks.get(tenant)} : {}),
           ...(previews && tenant === edgeTenant ? {looks: previews.list} : {}),
         };
@@ -289,7 +293,7 @@ export function portal({
       if (req.headers.host !== base.host || !req.url.startsWith(prefix)) return json(res, 404, {});
       const path = req.url.slice(prefix.length).split('?')[0];
       if (path.startsWith('api/preview/') && req.method === 'GET') {
-        const session = auth.session(cookie(req, (ssl ? '__Secure-' : '') + 'vv_customer'), false);
+        const session = await auth.session(cookie(req, (ssl ? '__Secure-' : '') + 'vv_customer'), false);
         const asset = previews?.images.get(path);
         if (!asset || !session || session.tenant !== edgeTenant) return json(res, 404, {});
         res.writeHead(200, {
@@ -339,9 +343,9 @@ export function portal({
             (ssl ? '; Secure' : '')
         );
       const result = data => json(res, 200, data);
-      const enter = issued => {
+      const enter = async issued => {
         if (!issued) return result({waiting: true});
-        auth.logout(value);
+        await auth.logout(value);
         writeCookie(key, issued.value, issued.age);
         return result({ok: true});
       };
@@ -352,7 +356,7 @@ export function portal({
         reject('无法读取请求');
       }
       if (!body || typeof body !== 'object' || Array.isArray(body)) reject('请求无效');
-      const who = auth.session(value, staff);
+      const who = await auth.session(value, staff);
       // Only a trusted reverse proxy can reach the loopback listener. It
       // overwrites the visitor address and forwards no browser Authorization.
       const ip = String(req.headers['x-real-ip'] || req.socket.remoteAddress).slice(0, 64);
@@ -368,37 +372,39 @@ export function portal({
       if (req.headers['x-voice-view'] && req.headers['x-voice-view'] !== viewId)
         return json(res, 401, {error: '登录状态已改变，请刷新后核对当前账号'});
       if (route === 'logout') {
-        auth.logout(value);
+        await auth.logout(value);
         writeCookie(key, '', 0);
         return result({ok: true});
       }
       if (['login', 'activate', 'pair', 'ticket', 'challenge', 'feishu'].includes(route))
-        auth.throttle('auth:' + ip, 30, 5);
-      if (!staff && route === 'login') return enter(await auth.login(body));
-      if (!staff && route === 'activate') return enter(await auth.activate(body.code, body.password));
-      if (!staff && site?.key && route === 'challenge') return result({nonce: auth.grant('feishu').value});
+        await auth.throttle('auth:' + ip, 30, 5);
+      if (!staff && route === 'login') return await enter(await auth.login(body));
+      if (!staff && route === 'activate') return await enter(await auth.activate(body.code, body.password));
+      if (!staff && site?.key && route === 'challenge') return result({nonce: (await auth.grant('feishu')).value});
       if (!staff && site?.key && route === 'feishu') {
         if (!/^[a-f0-9]{64}$/.test(body.proof) || typeof body.proof !== 'string') reject('飞书登录未确认', 403);
         const expected = createHmac('sha256', site.key)
           .update(JSON.stringify(['vvoice-owner-v1', base.origin, body.nonce]))
           .digest();
         if (!timingSafeEqual(Buffer.from(body.proof, 'hex'), expected)) reject('登录请求不匹配', 403);
-        return enter(auth.consume(body.nonce, 'feishu', false, site.tenant));
+        return await enter(await auth.consume(body.nonce, 'feishu', false, site.tenant));
       }
-      if (route === 'ticket') return enter(auth.consume(body.ticket, 'ticket', staff));
+      if (route === 'ticket') return await enter(await auth.consume(body.ticket, 'ticket', staff));
       const deviceKey = key + '_pending';
       const pairing = staff ? 'operator-pair' : 'customer-pair';
       if (route === 'pair') {
-        const grant = auth.grant(pairing);
+        const grant = await auth.grant(pairing);
         writeCookie(deviceKey, grant.value, 180);
         return result({code: grant.code, expires: grant.expires});
       }
-      if (route === 'poll') return enter(auth.consume(cookie(req, deviceKey), pairing, staff));
+      if (route === 'poll') return await enter(await auth.consume(cookie(req, deviceKey), pairing, staff));
       if (!who) return json(res, 401, {error: '登录已失效，请重新登录'});
-      if (!staff && route === 'password') return enter(await auth.change(value, body));
-      auth.throttle('actor:' + who.actor + ':' + who.tenant, 300, 1);
-      if (route === 'order' || route === 'refresh') auth.throttle('pay:' + who.actor, 24, 1);
+      if (!staff && route === 'password') return await enter(await auth.change(value, body));
+      await auth.throttle('actor:' + who.actor + ':' + who.tenant, 300, 1);
+      if (route === 'order' || route === 'refresh') await auth.throttle('pay:' + who.actor, 24, 1);
       if (staff) {
+        if (hosted) return result(await hosted.admin(who.actor, route, body,
+          {config,services,defaults,publicTariff,markup,edgeTenant,account}));
         // Changes and their audit entries commit together. No DB transaction
         // spans a network call.
         const run = () => admin(who.actor, route, body);
@@ -408,6 +414,8 @@ export function portal({
     } catch (error) {
       const safe = /^[\p{Script=Han}]/u.test(error.message);
       const status = [400, 401, 403, 404, 413, 429].includes(error.status) ? error.status : safe ? 400 : 503;
+      if (hosted && status === 503)
+        console.warn('Voice portal unavailable',/^[A-Z0-9_]{1,40}$/.test(error.code) ? error.code : 'INTERNAL');
       json(res, status, {error: safe ? error.message : '服务暂不可用，请刷新后核对订单状态'});
     }
   }

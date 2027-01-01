@@ -1,4 +1,13 @@
 // Only the hosted connector installs these entries into its customer feed.
+const TRIAL_PORTAL_UPDATE = {
+  version:'voice-cloud.20270101.3',date:'2027-01-01',status:'candidate-validation',
+  title:'电话和网站共用同一本账',
+  items:[
+    '从电话里打开账单，或登录独立网站，都能核对通话模型、用量和剩余积分。个人 V 和 Mirror V 共用同一租户的余额。',
+    '试用期间可以模拟支付，也可以申请积分并等待管理员审批。模拟支付只增加试用积分，不会实际扣款。',
+    '通话结束后如果结算暂时失败，站点会补交同一笔用量。回执不完整的账单会留给管理员核对。',
+  ],
+};
 const NEXUS_UPDATE = {
   version:'voice-cloud.20270101.2',date:'2027-01-01',status:'candidate-validation',
   title:'Ultra 直连和长通话响应',
@@ -55,7 +64,7 @@ const VOICE_PORTAL_CANDIDATE_UPDATE = {
   ],
 };
 // The standalone build displays only updates relevant to installed customers.
-export const CLOUD_UPDATES = [NEXUS_UPDATE,RUN_UPDATE,ROLE_UPDATE,API_RATES_UPDATE,FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
+export const CLOUD_UPDATES = [TRIAL_PORTAL_UPDATE,NEXUS_UPDATE,RUN_UPDATE,ROLE_UPDATE,API_RATES_UPDATE,FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
   version:'voice-cloud.20261226.1', date:'2026-12-26', title:'语音服务与讲解配图',
   items:[
     '可以在设置里选择本站开通的语音模型。Ultra、豆包、Gemini Live 和 Grok Voice 由语音云提供，GPT Live 使用本站自己的登录。',

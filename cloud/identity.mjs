@@ -20,6 +20,8 @@ const slow = () => Object.assign(Error('操作过于频繁，请稍后重试'), 
 const hashPassword = async (password, salt) =>
   kdf(password, salt, 32, {N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024});
 
+export const credentials = {token, digest, valid, loginName, passwordOk, hashPassword, invalid, expired, slow};
+
 export function identities(ledger, {now = Date.now} = {}) {
   const {db, transaction} = ledger.store;
   db.exec(`

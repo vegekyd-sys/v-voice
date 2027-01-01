@@ -1,0 +1,21 @@
+{
+  "version": "voice-cloud.20270101.3",
+  "date": "2027-01-01",
+  "status": "candidate-validation",
+  "title": "电话和网站共用同一本账",
+  "items": [
+    "从电话里打开账单，或登录独立网站，都能核对通话模型、用量和剩余积分。个人 V 和 Mirror V 共用同一租户的余额。",
+    "试用期间可以模拟支付，也可以申请积分并等待管理员审批。模拟支付只增加试用积分，不会实际扣款。",
+    "通话结束后如果结算暂时失败，站点会补交同一笔用量。回执不完整的账单会留给管理员核对。"
+  ],
+  "base": "35b71f4ca158bdd48f1d9360386a4fe1b7c76f50",
+  "surface": "web-feishu-private-candidate",
+  "gatewayRestart": false,
+  "productionDeployment": false,
+  "web": "vercel-preview",
+  "database": "supabase-postgres",
+  "voice": "cloud-run",
+  "payments": ["simulation", "application"],
+  "tariff": "api-20261231",
+  "markup": 2
+}

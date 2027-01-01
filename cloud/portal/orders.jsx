@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {api, amount, number, Dialog, Buttons, Steps, Warning, staff, useRows, useTask, userLabel} from './ui.jsx';
 
-const methods = {application: '申请试用积分', test: 'Stripe 测试支付', live: 'Stripe 在线支付'};
+const methods = {application: '申请试用积分', simulation: '模拟支付', test: 'Stripe 测试支付', live: 'Stripe 在线支付'};
 const labels = {
   pending: '待审批',
   starting: '创建中',
@@ -44,7 +44,8 @@ export function Recharge({data, account, close, done}) {
         attempt.current = {fingerprint, request: crypto.randomUUID()};
       const receipt = await api('order', {...order, request: attempt.current.request});
       if (receipt.url) return location.assign(receipt.url);
-      done(manual ? '申请已提交，可在充值记录查看进度' : labels[receipt.order.status]);
+      done(manual ? '申请已提交，可在充值记录查看进度' : method === 'simulation'
+        ? number(receipt.order.credits) + ' 试用积分已入账，未实际扣款' : labels[receipt.order.status]);
     });
   };
   return (
@@ -118,6 +119,8 @@ export function Recharge({data, account, close, done}) {
         <p className="muted">
           {manual
             ? '由管理员审核，不会扣款。'
+            : mode === 'simulation'
+              ? '仅模拟支付。确认后立即增加 ' + number(pack.credits) + ' 试用积分，不会扣款。'
             : mode === 'test'
               ? '仅支持测试支付，不扣真钱，积分仅供试用。'
               : '一次性付款 ' +
@@ -129,7 +132,7 @@ export function Recharge({data, account, close, done}) {
         <Warning>{task.error}</Warning>
         <Buttons close={close} busy={task.busy}>
           <button disabled={task.busy} className="primary">
-            {task.busy ? '正在提交…' : manual ? '提交申请' : mode === 'test' ? '前往测试支付' : '前往支付'}
+            {task.busy ? '正在提交…' : manual ? '提交申请' : mode === 'simulation' ? '确认模拟支付' : mode === 'test' ? '前往测试支付' : '前往支付'}
           </button>
         </Buttons>
       </form>
@@ -246,7 +249,7 @@ function Detail({data, order, close, done}) {
               关闭
             </button>
           )}
-          {isOnline(order) && order.method === data.mode && (
+          {isOnline(order) && order.method === data.mode && order.method !== 'simulation' && (
             <button disabled={task.busy} className="primary" onClick={() => settle('refresh')}>
               {restorable(order) && !staff && status !== 'processing' ? '继续支付' : '核对支付状态'}
             </button>

@@ -2,13 +2,13 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 
 export const {base, area} = document.documentElement.dataset;
 export const staff = area === 'admin';
-export const modes = {trial: '试用积分', test: '测试支付', live: '正式积分'};
+export const modes = {trial: '试用积分', simulation: '试用积分 · 模拟支付', test: '测试支付', live: '正式积分'};
 export const amount = value => (value / 1e6).toLocaleString('en-US', {maximumFractionDigits: 6});
 export const unitAmount = value => (value / 1e6).toLocaleString('en-US', {maximumFractionDigits: 12});
 export const number = value => Number(value).toLocaleString('en-US', {maximumFractionDigits: 6});
 export const signed = value => (value > 0 ? '+' : '') + amount(value);
-export const userLabel = actor =>
-  actor === '@feishu-owner' ? '飞书所有者' : actor?.startsWith('@') ? (staff ? '管理员' : '授权设备') : actor;
+export const userLabel = (actor, operator = false) =>
+  actor === '@feishu-owner' ? '飞书所有者' : actor?.startsWith('@') ? (operator ? '管理员' : '授权设备') : actor;
 export const modelName = (data, id) =>
   ({
     ultra: 'Ultra',
@@ -21,7 +21,12 @@ export const modelName = (data, id) =>
   data.models[id] ??
   id;
 let viewId = null;
-export async function api(route, body = {}, signal) {
+const reads = new Set(['status','overview','statement','orders','reviews','users','audit']);
+export async function api(route, body = {}, signal, retry = true) {
+  // Resume an idle serverless connection once on a read. A write may have
+  // committed even when the response was lost, so never replay it here.
+  const canRetry = retry && reads.has(route) && !signal?.aborted;
+  const requestedView = viewId;
   let res;
   try {
     res = await fetch(base + (staff ? 'control/' : 'api/') + route, {
@@ -37,9 +42,12 @@ export async function api(route, body = {}, signal) {
       body: JSON.stringify(body),
     });
   } catch {
+    if (canRetry && !signal?.aborted && requestedView === viewId) return api(route,body,signal,false);
     throw Error('连接失败，请检查网络后刷新核对');
   }
   const data = await res.json().catch(() => null);
+  if (canRetry && [502,503,504].includes(res.status) && !signal?.aborted && requestedView === viewId)
+    return api(route,body,signal,false);
   if (res.status === 401) {
     viewId = null;
     window.dispatchEvent(new Event('logout'));
