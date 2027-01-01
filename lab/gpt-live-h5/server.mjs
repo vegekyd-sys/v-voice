@@ -1651,7 +1651,8 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
         const classroom = lessonRoutes && teach?.get?.(params.voiceSessionId)?.lesson;
         const found = classroom && Object.hasOwn(classroom.images ?? {},query)
           ? await lessonRoutes.picture(classroom,query) : await boardPhotos.find(query,{search,
-              ...(scoped && {completePrefetch:true,subject:pictureName(pages,query)})});
+              ...((scoped || directVoice?.cloudUltra && !directVoice.cloudImages?.()) &&
+                {completePrefetch:true,subject:pictureName(pages,query)})});
         // 404: there is no such picture. 503: it could not be looked for just now (the image
         // search refused or timed out), so the page may ask again (11/20: a "show me more"
         // gallery lost pictures that were found the second time).
@@ -1988,7 +1989,10 @@ export function createLiveH5Server({ web = null, gateway, offer, directVoice, li
       admitting:web.admitsCalls(),
       ...(directVoice?.cloudUltra?{voiceCloud:{
         models:phoneModels().filter(m=>m.available).map(m=>m.id),
-        board:Boolean(board?.available),images:directVoice.cloudImages?.()===true,
+        board:Boolean(board?.available && boardAudience==='all'),
+        liveBoard:Boolean(board?.available && boardAudience==='all' && board.streams),
+        summary:Boolean(callReportsDirectory && typeof callSummarize==='function'),
+        images:directVoice.cloudImages?.()===true,
       }}:{}),
       tasks:gateway?.supportsMethod?.('voice.product.task.start')===true,
       // voice.feishu.resolve is middleware and never appears in hello.methods.
@@ -2289,7 +2293,7 @@ export async function startVoicePhone({connectCandidate,modelStandby} = {}) {
     bridge = createLiveH5Server({ web, gateway, deviceEndpoint,lessons,teach,backendDeviceEndpoint:process.env.VOICE_BACKEND_DEVICE_ENDPOINT??'',
       candidateRelease:process.env.VOICE_CANDIDATE_RELEASE_FILE?JSON.parse(await readFile(process.env.VOICE_CANDIDATE_RELEASE_FILE,'utf8')):undefined,
       listening:process.env.VOICE_LISTENING_DIR ? await (await import('./listening.mjs')).loadVoiceListening(process.env.VOICE_LISTENING_DIR) : undefined,
-      directVoice, speakerRouting, avatarLog,board,boardAssets:assets,boardAudience:process.env.VOICE_BOARD_AUDIENCE==='all'?'all':'owner',boardPhotos:board?photos=createPhotoFinder({...(cloud?{searchImages:ultraVoice.searchImages}:{braveKey:process.env.VOICE_BOARD_BRAVE_KEY??''}),directory:process.env.VOICE_BOARD_PHOTO_DIR??(process.env.RTC_H5_TRANSCRIPT_DIR?join(process.env.RTC_H5_TRANSCRIPT_DIR,'board-photos'):''),keepUnchecked:!assets?.canLook,observe:event=>board.log?.(event)}):null,callControlAudit:transcriptLog.audit,
+      directVoice, speakerRouting, avatarLog,board,boardAssets:assets,boardAudience:process.env.VOICE_BOARD_AUDIENCE==='all'?'all':'owner',boardPhotos:board?photos=createPhotoFinder({...(cloud?{searchImages:ultraVoice.searchImages,canSearchImages:directVoice.cloudImages}:{braveKey:process.env.VOICE_BOARD_BRAVE_KEY??''}),directory:process.env.VOICE_BOARD_PHOTO_DIR??(process.env.RTC_H5_TRANSCRIPT_DIR?join(process.env.RTC_H5_TRANSCRIPT_DIR,'board-photos'):''),keepUnchecked:!assets?.canLook,observe:event=>board.log?.(event)}):null,callControlAudit:transcriptLog.audit,
       phoneInputPolicy:process.env.VOICE_PHONE_INPUT_POLICY ?? 'speaker',
       enableGrok: cloud || process.env.VOICE_ENABLE_GROK === '1',
       // Keep the old switch intact for rollback. Only the new profile is offered after the upgrade.

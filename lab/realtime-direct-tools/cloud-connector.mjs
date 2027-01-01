@@ -154,6 +154,10 @@ export class CloudBridge {
     }
     for (const op of commands) this[op]=(...args)=>{
       if (this.ready) {
+        // JSON turns an omitted options argument into null inside an array.
+        // Keep provider defaults (e.g. SeedDuplex lessons) and preserve
+        // positional arguments and explicit nulls.
+        while (args.length && args.at(-1)===undefined) args.pop();
         write(this.ws,{op,args});
         if (op.startsWith('playback') || op==='floorVerdict') this.sync();
       }

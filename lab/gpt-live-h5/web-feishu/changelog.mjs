@@ -1,4 +1,13 @@
 // Only the hosted connector installs these entries into its customer feed.
+const LESSON_UPDATE = {
+  version:'voice-cloud.20270101.4',date:'2027-01-01',status:'candidate-validation',
+  title:'恢复通话中的实时讲解',
+  items:[
+    '两个试用入口都能边讲边画。挂断后，可以在新通话的记录里查看讲解和总结。',
+    '修复 SeedDuplex 开始讲解时可能断线的问题。',
+    '未开通专用搜图时，讲解板会直接尝试匹配百科配图，减少等待。',
+  ],
+};
 const TRIAL_PORTAL_UPDATE = {
   version:'voice-cloud.20270101.3',date:'2027-01-01',status:'candidate-validation',
   title:'电话和网站共用同一本账',
@@ -64,7 +73,7 @@ const VOICE_PORTAL_CANDIDATE_UPDATE = {
   ],
 };
 // The standalone build displays only updates relevant to installed customers.
-export const CLOUD_UPDATES = [TRIAL_PORTAL_UPDATE,NEXUS_UPDATE,RUN_UPDATE,ROLE_UPDATE,API_RATES_UPDATE,FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
+export const CLOUD_UPDATES = [LESSON_UPDATE,TRIAL_PORTAL_UPDATE,NEXUS_UPDATE,RUN_UPDATE,ROLE_UPDATE,API_RATES_UPDATE,FEISHU_BILLING_UPDATE,VOICE_PORTAL_CANDIDATE_UPDATE,{
   version:'voice-cloud.20261226.1', date:'2026-12-26', title:'语音服务与讲解配图',
   items:[
     '可以在设置里选择本站开通的语音模型。Ultra、豆包、Gemini Live 和 Grok Voice 由语音云提供，GPT Live 使用本站自己的登录。',

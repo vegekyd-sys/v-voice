@@ -15,6 +15,7 @@ import {siteMeter} from '../../cloud/hosted/meter.mjs';
 import {apiTariff} from '../../cloud/api-prices.mjs';
 import {edgeService} from '../../cloud/edge.mjs';
 import {nexusModel} from '../../lab/realtime-direct-tools/cloud-wire.mjs';
+import {phoneBoard} from './phone-board.mjs';
 import {packet, trimSpeech, longSchedule, lengthSeconds, checkProbe, checkBill, playbackLatency} from './phone-probe.mjs';
 
 const [root, tlsDir, fixtures, consent, model, scenario, captureFile] = process.argv.slice(2);
@@ -25,11 +26,11 @@ if (
   consent !== '--paid-synthetic' ||
   process.argv.length > 9 ||
   !['seedrealtime', 'seeduplex', 'ultra'].includes(model) ||
-  !['first', 'interrupt', 'long', 'refresh'].includes(scenario) ||
+  !['first', 'interrupt', 'long', 'refresh', 'board'].includes(scenario) ||
   (['interrupt', 'refresh'].includes(scenario) && model !== 'ultra')
 )
   throw Error(
-    'Expected pack root, TLS directory, synthetic PCM directory, --paid-synthetic, model, first|interrupt|long|refresh and optional new stereo file'
+    'Expected pack root, TLS directory, synthetic PCM directory, --paid-synthetic, model, first|interrupt|long|refresh|board and optional new stereo file'
   );
 process.umask(0o077);
 const now = () => performance.now(),
@@ -59,6 +60,9 @@ const load = (name) => import(pathToFileURL(join(phone, 'lab', name + '.mjs')));
 const {hostedVoice} = await load('realtime-direct-tools/cloud-connector');
 const {createDirectVoiceService} = await load('realtime-direct-tools/session');
 const {createRelayAudio} = await load('gpt-live-h5/relay-audio');
+const board = scenario === 'board'
+  ? await phoneBoard({load, apiKey: process.env.VOICE_BOARD_API_KEY, now, playing: () => playing, log})
+  : null;
 const {idleHangupFromEnv} = await load('realtime-direct-tools/idle-hangup');
 const idleHangup = idleHangupFromEnv({VOICE_MAX_CALL_MS: '5400000'});
 if (idleHangup.maxCallMs !== 5400000 || idleHangup.idleMs !== 120000)
@@ -150,6 +154,7 @@ async function dial() {
   await voice.check(model);
   if (model === 'ultra' && voice.model !== nexusModel) throw Error('Unexpected model');
   session = createDirectVoiceService({
+    ...board?.services,
     gateway,
     wsModule,
     ultra: voice,
@@ -185,6 +190,7 @@ let connected,
   startedAt,
   endsAt,
   first,
+  lastSound,
   lastAudible,
   quietAt,
   cleared = false,
@@ -344,6 +350,7 @@ function render(pump, samples, stereo) {
     writeSync(capture, stereo);
   if (volume / 480 <= 130) return;
   const t = now();
+  lastSound = t;
   if (question === 'cut' && !cleared) lastAudible = t + 20;
   if (!question || replied || t <= endsAt || question === 'aside' || (question === 'cut' && !cleared)) return;
   if (question === 'cut' && lastAudible) quietAt = Math.round(lastAudible - askAt);
@@ -367,6 +374,7 @@ let stats,
 try {
   startedAt = now();
   const reservation = await dial();
+  board?.attach(session, reservation.voiceSessionId);
   const admission = now();
   stage = 'player';
   relayAudio = createRelayAudio({
@@ -384,7 +392,7 @@ try {
     onClosed: () => {
       if (!ending) failed = true;
     },
-    onEvent: () => {},
+    onEvent: (e) => board?.event(e),
     onPlaybackActivity: (active) => {
       playing = active;
     },
@@ -403,7 +411,7 @@ try {
   const pump = nodes.find((n) => n.name === 'v-direct-speaker').processor;
   const samples = [],
     stereo = Buffer.alloc(packet * 2);
-  const total = (long ? lengthSeconds : interrupt ? 47 : refresh ? 74 : 21) * 50;
+  const total = (long ? lengthSeconds : interrupt ? 47 : refresh ? 74 : board ? 42 : 21) * 50;
   stage = 'stream';
   while (!failed && frames < total) {
     const target = connected + frames * 20;
@@ -424,6 +432,9 @@ try {
     }
     if (refresh && !schedule.length && replies === expected && now() - askAt > 7950 && !playing) break;
     if (scenario === 'first' && first && now() - first > 9000 && !playing) break;
+    // A short acknowledgement may precede a separate narrated lesson.
+    if (board?.visible && first && now()-first > 9000 && !playing && now()-lastSound > 1200 &&
+        questions.every(q => !q.requiresMatch || q.matched)) break;
   }
   const {inputFrames, droppedInputFrames, underflows, nativePauses} = relayAudio.stats;
   stats = {inputFrames, droppedInputFrames, underflows, nativePauses};
@@ -432,6 +443,7 @@ try {
   log('probe-failed', {stage});
 } finally {
   ending = true;
+  const visual = board?.finish(endsAt);
   if (capture !== null) closeSync(capture);
   relayAudio?.dispose();
   client.close();
@@ -472,6 +484,7 @@ try {
   const mismatches = probes.filter((q) => !q.matched).map((q) => q.name);
   const ok =
     !failed &&
+    (!board || (visual.updates > 0 && visual.failures === 0)) &&
     !!first &&
     !schedule.length &&
     !mismatches.length &&
@@ -485,6 +498,7 @@ try {
     (!interrupt || (asideIgnored && !asideHeld && stopped && cleared && question === 'more' && quietAt > 0));
   log('result', {
     ok,
+    ...(board ? {visual} : {}),
     frames,
     replies,
     playbackLatency: replies === expected ? playbackLatency(questions) : null,

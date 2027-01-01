@@ -9,12 +9,37 @@ import {randomBytes,createHash} from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
 import {voiceService} from '../cloud/service.mjs';
 import {ledger} from '../cloud/ledger.mjs';
-import {cloudConnection,cloudUltra} from '../lab/realtime-direct-tools/cloud-connector.mjs';
-import {SEEDUPLEX_VOICES} from '../lab/seeduplex-realtime-provider.mjs';
+import {CloudBridge,cloudConnection,cloudUltra} from '../lab/realtime-direct-tools/cloud-connector.mjs';
+import {SEEDUPLEX_VOICES,SeeduplexRealtimeVoiceBridge} from '../lab/seeduplex-realtime-provider.mjs';
 import {readAudio,write} from '../lab/realtime-direct-tools/cloud-wire.mjs';
 import {createDirectVoiceService} from '../lab/realtime-direct-tools/session.mjs';
 
 const rates={asrSeconds:100,ttsChars:3,prompt:2,cached:1,completion:4};
+test('verified phone preserves optional lesson arguments across JSON and SeedDuplex can still speak',()=>{
+  const bridge=new CloudBridge({},{modelId:'seeduplex'});
+  const acks=[], frames=[];
+  bridge.ready=true;
+  bridge.ws={readyState:1,bufferedAmount:0,send:data=>frames.push(JSON.parse(data))};
+  const native={backgroundTools:new Map(),submitToolResult:(...args)=>acks.push(args)};
+  const begin=(...args)=>{
+    bridge.beginBackgroundTool(...args);
+    const frame=frames.shift();
+    assert.equal(frame.op,'beginBackgroundTool');
+    SeeduplexRealtimeVoiceBridge.prototype.beginBackgroundTool.call(native,...frame.args);
+  };
+  // A plain SeedDuplex lesson gets no options, while SeedRealtime holds the
+  // call for a script. Neither path should close the native provider.
+  begin('plain','月相',undefined);
+  assert.equal(acks.length,1);
+  assert.equal(acks[0][2].backgroundAck,true);
+  begin('held','月相',{hold:true});
+  assert(native.heldTools.has('held'));
+  assert.equal(acks.length,1);
+  begin('host','月相',{host:true});
+  assert.equal(acks.length,1);
+  bridge.submitToolResult('other',null,{backgroundAck:false});
+  assert.deepEqual(frames.pop().args,['other',null,{backgroundAck:false}]);
+});
 test('Trial credits are tenant-scoped and idempotent, markup applied once and missing data explicit',()=>{
   const db=ledger(':memory:');
   assert.throws(()=>db.open('a',rates));

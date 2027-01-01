@@ -22,6 +22,57 @@ import {deliveryMeter, edgeService} from '../cloud/edge.mjs';
 import {ledger} from '../cloud/ledger.mjs';
 import {apiRates, apiTariff} from '../cloud/api-prices.mjs';
 import {runAsr} from '../cloud/run-provider.mjs';
+import {phoneBoard} from '../scripts/candidate/phone-board.mjs';
+import {checkPhoneLessons} from '../scripts/candidate/check-phone-lessons.mjs';
+
+test('a ready audio service alone does not pass the signed-in lesson release check', () => {
+  const voiceCloud = {board:true, liveBoard:true, summary:true, images:false};
+  const status = {ready:true, admission:{held:false}, gateway:{admitting:true, feishu:'per-conversation', voiceCloud}};
+  assert.deepEqual(checkPhoneLessons(status), {liveBoard:true, summary:true, managedImages:false});
+  for (const name of ['board', 'liveBoard', 'summary']) {
+    const gateway = {...status.gateway, voiceCloud:{...voiceCloud, [name]:false}};
+    assert.throws(() => checkPhoneLessons({...status, gateway}), new RegExp(name));
+  }
+  assert.throws(() => checkPhoneLessons({...status, admission:{held:true}}));
+});
+
+test('a board probe requires client content and excludes a missing photo, captions and keys from its evidence', async () => {
+  const run = async found => {
+    const events = [];
+    let looked = false;
+    const load = async name => {
+      const real = await import('../lab/' + name + '.mjs');
+      if (name.endsWith('/board-photo')) return {createPhotoFinder:()=>({find:async () => {
+        looked = true;
+        return found ? {type:'image/jpeg', bytes:Buffer.alloc(5000)} : null;
+      }})};
+      if (!name.endsWith('/board-director')) return real;
+      return {...real, boardDirectorFromEnv:()=>({
+        available:true, streams:true, forget(){}, observe(){},
+        async run({onOp}) {
+          onOp({op:'scene', title:'private-test-title', rev:1});
+          onOp({op:'put', rev:2, block:{t:'photo', id:'p', query:'private-test-name'}});
+          return {reason:'drawn',durationMs:120};
+        },
+      })};
+    };
+    const board = await phoneBoard({load, apiKey:'private-test-key', now:()=>1000,
+      playing:()=>true, log:(...args)=>events.push(args)});
+    board.attach({unscripted:()=>false}, 'qa');
+    board.event({type:'transcript', role:'user', final:true, text:'讲解一下地球为什么自转'});
+    await until(() => looked);
+    const result = board.finish(600);
+    assert.doesNotMatch(JSON.stringify({events,result}), /private-test|地球/);
+    return result;
+  };
+  const empty = await run(false), shown = await run(true);
+  assert.equal(empty.requests,1);
+  assert.equal(empty.updates,0);
+  assert.equal(empty.firstContentMs,null);
+  assert.equal(shown.firstContentMs,400);
+  assert.equal(shown.pictures,1);
+  assert.equal(shown.duringAudio,true);
+});
 
 test('hosted Ultra pins one ASR transport per deployment with isolated transcription windows', () => {
   const key = {VOLCENGINE_REALTIME_API_KEY: 'fixture'};

@@ -1,0 +1,108 @@
+// Exercise an installed phone's transcript and live board with synthetic audio.
+// A visible change must reach the client, not just the server's scene. Do not
+// persist words, requests, pictures or provider replies in the probe result.
+export async function phoneBoard({load, apiKey, now, playing, log}) {
+  if (!apiKey) throw Error('The synthetic board probe requires a direct DeepSeek credential');
+  const {createTranscriptPresentation} = await load('gpt-live-h5/transcript-presentation');
+  const {createBoardClient} = await load('gpt-live-h5/board-client');
+  const {namedThings, scenePictures} = await load('gpt-live-h5/board-scene');
+  const {createPhotoFinder} = await load('gpt-live-h5/board-photo');
+  const {boardCompletionFromEnv, boardDirectorFromEnv, boundedBoardRequest} = await load('gpt-live-h5/board-director');
+  const {CANVAS_CUE_INSTRUCTIONS, CANVAS_SCRIPT_INSTRUCTIONS, cueTurns, refineCueOp} = await load('gpt-live-h5/board-cue');
+  const {ASSET_NOTES, ASSET_MAKE_NOTES, ASSET_SCRIPT_NOTES, pictureName} = await load('gpt-live-h5/board-assets');
+  const {createLessonWriter} = await load('gpt-live-h5/board-lesson');
+  const env = {VOICE_BOARD: '1', VOICE_BOARD_LESSON: '1', VOICE_BOARD_API_KEY: apiKey};
+  // Only public encyclopedia photos of the synthetic topic. Never use a
+  // caller's tools, paid image search or an existing customer's photo cache.
+  const photos = createPhotoFinder();
+  const board = boardDirectorFromEnv(env, {
+    defer: false,
+    illustrate: args => lesson.illustrate(args),
+    prefetch: query => photos.find(query),
+    stream: {
+      instructions: CANVAS_CUE_INSTRUCTIONS + ASSET_NOTES + ASSET_MAKE_NOTES,
+      refine: refineCueOp, turns: cueTurns, cue: true, canvas: true,
+    },
+  });
+  let hints = 0;
+  const lesson = createLessonWriter({
+    director: board, complete: boardCompletionFromEnv(env),
+    scriptInstructions: CANVAS_SCRIPT_INSTRUCTIONS + ASSET_SCRIPT_NOTES,
+    record: e => { if (e.type === 'board.lesson' && e.writer === 'voice') hints++; },
+    early: 2,
+  });
+  if (!board?.available || !lesson.narrates) throw Error('No live board');
+  lesson.audience = 'all';
+  lesson.source = 'service';
+  lesson.results = true;
+  const transcript = createTranscriptPresentation(), ids = {};
+  let session, owner, firstAt, duringAudio = false, updates = 0, requests = 0, failures = 0;
+  let tools = 0, pictures = 0, closed = false;
+  const types = new Set(), pending = new Map();
+  function content(count) {
+    if (closed) return;
+    updates++;
+    if (playing()) duringAudio = true;
+    if (firstAt == null) {
+      firstAt = now();
+      log('board.content', {blocks: count, playing: playing()});
+    }
+  }
+  const client = createBoardClient({
+    onScene(scene, canvas) {
+      const pages = canvas?.zones ?? [scene], blocks = pages.flatMap(page => page.blocks);
+      if (!blocks.length) return;
+      for (const b of blocks) types.add(b.t);
+      const drawn = blocks.filter(b => b.t !== 'photo');
+      if (drawn.length) content(drawn.length);
+      for (const page of pages) for (const query of scenePictures(page)) {
+        if (pending.has(query)) continue;
+        pending.set(query, photos.find(query, {
+          completePrefetch:true, subject:pictureName(pages, query), search:async () => [],
+        }).then(photo => {
+          if (closed || !photo?.bytes?.length || !photo.type?.startsWith('image/')) return;
+          pictures++;
+          content(1);
+        }).catch(() => {}));
+      }
+    },
+    observe(e) { if (e.type === 'failed') failures++; },
+    async request(payload, {signal, onEvent}) {
+      requests++;
+      const input = boundedBoardRequest(payload);
+      if (!input) throw Error('Invalid board request');
+      const unscripted = session.unscripted(owner);
+      const result = await board.run({owner, ...input, signal, unscripted, quiet: true, onOp: onEvent});
+      if (input.trigger === 'user' && unscripted && !signal.aborted)
+        session.boardOpening(owner, result.reason === 'drawn' ? namedThings(board.scene(owner)) : []);
+      log('board.request', {trigger: input.trigger, reason: result.reason, ms: result.durationMs});
+    },
+  });
+  return {
+    services: {lesson, audit(e) {
+      if (e.type === 'tool.call' && e.name === 'explain_on_board') tools++;
+      board.observe(e);
+    }},
+    get visible() { return updates > 0; },
+    attach(service, id) { session = service; owner = id; },
+    event(e) {
+      if (e.type === 'tool.result') client.evidence();
+      if (e.type !== 'transcript') return;
+      const {role, text, final, responseId} = e;
+      const id = role === 'assistant' && responseId ? 'relay:' + responseId : (ids[role] ??= crypto.randomUUID());
+      const snapshot = transcript.consume(final
+        ? {type: 'turn.done', turn: {id, role, transcript: text}}
+        : {type: 'output_transcript.delta', turn_id: id, delta: text});
+      if (final) delete ids[role];
+      client.update({snapshot});
+    },
+    finish(endOfSpeech) {
+      closed = true;
+      client.dispose();
+      if (owner) board.forget(owner);
+      return {requests, updates, failures, hints, tools, pictures, requestedPictures: pending.size,
+        types: [...types], duringAudio,
+        firstContentMs: firstAt == null ? null : Math.round(firstAt - endOfSpeech)};
+    },
+  };
+}

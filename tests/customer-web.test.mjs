@@ -76,7 +76,8 @@ async function fixture(t,options={}) {
     cloudReaction:options.cloudReaction,cloudReactions:()=>!!options.cloudReaction,
     close:async()=>{},dispose:async()=>{}};
   const bridge=createLiveH5Server({web,basePath:'/voice',publicOrigin:web.origin,directVoice,gateway,defaultModel:'seeduplex',
-    callReportsDirectory:join(dir,'reports'),board:{available:true,...options.board},boardPhotos:options.photos,enableGrok:!!options.cloud,boardAudience:'all',publicTools:true});
+    callReportsDirectory:join(dir,'reports'),callSummarize:options.summarize??null,board:{available:true,...options.board},
+    boardPhotos:options.photos,enableGrok:!!options.cloud,boardAudience:options.boardAudience??'all',publicTools:true});
   await new Promise(r=>bridge.server.listen(0,'127.0.0.1',r));
   t.after(()=>bridge.dispose());
   const send=(url,body,host=new URL(web.origin).host,headers={})=>new Promise((resolve,reject)=>{
@@ -347,6 +348,16 @@ test('hosted Ultra without a camera is dialable only in the resolved Feishu sess
   assert.equal(f.calls[0].sessionBound,true);
   assert.equal(f.calls[0].toolIdentity.openId,owner);
   assert.equal(f.calls[0].sessionKey,'agent:makaron:feishu:direct:'+owner);
+});
+
+test('a hosted phone reports what verified callers can use, independently of voice model readiness',async t=>{
+  const features=async options=>(await fixture(t,{cloud:true,...options})).bridge.gatewayFeatures().voiceCloud;
+  const base={models:['ultra'],images:false,board:false,liveBoard:false,summary:false};
+  assert.deepEqual(await features({board:{available:false}}),base);
+  assert.deepEqual(await features({boardAudience:'owner',board:{streams:true}}),base);
+  assert.deepEqual(await features({}),{...base,board:true});
+  assert.deepEqual(await features({board:{streams:true},summarize:async()=>({})}),
+    {...base,board:true,liveBoard:true,summary:true});
 });
 
 test('only the active verified phone may see images the director placed on the board',async t=>{
