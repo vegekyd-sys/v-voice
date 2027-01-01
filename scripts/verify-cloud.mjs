@@ -32,7 +32,7 @@ const connector=await verify(site,'v-voice-web-v1');
 assert.equal(connector.commit,service.commit);
 assert.equal(connector.version,service.version);
 assert.match(connector.version,/^voice-cloud\./);
-assert.ok(!connector.files.some(f=>/^(cloud\/|lab\/realtime-direct-tools\/(ultra-|qwen-|seed3-speech))/.test(f.path)));
+assert.ok(!connector.files.some(f=>/^(cloud\/|lab\/realtime-direct-tools\/(ultra-|qwen-|seed-asr\.mjs|seed3-speech))/.test(f.path)));
 const browser=await readFile(join(site,'lab/gpt-live-h5/app-bundle.mjs'),'utf8');
 assert.ok(browser.includes(connector.version));
 assert.doesNotMatch(browser,/VOICE_CLOUD_TOKEN|X-Subscription-Token|VOICE_BOARD_BRAVE_KEY|VOICE_CLOUD_NEXUS_SOCKET|VOICE_CLOUD_REACTION_KEY|api\.deepseek\.com|v-operator-/i);
