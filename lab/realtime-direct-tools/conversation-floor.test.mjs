@@ -1487,3 +1487,20 @@ test('a device drain can identify only the completed reply on the active playbac
   s.playback.snapshot=()=>null;
   assert.equal(request.completedPlayout(),undefined);
 });
+
+test('hosted Ultra can keep side speech out of the playing reply without a local judge key',t=>{
+  const {s,events,request,say}=fixture(t,{model:'ultra',judge:null});
+  s.agentFloor=true;
+  const outcomes=[];
+  s.bridge={agentFloor:true,answersFloor:true,floorVerdict:outcome=>outcomes.push(outcome)};
+  assert.equal(request.scriptedPlaying(),true);
+  say('这句话是跟旁边的人说的');
+  assert.equal(request.onFloorAnswer(false),true);
+  assert.equal(events.some(e=>e.type==='audio.clear'),false);
+  assert.deepEqual(outcomes,['dropped']);
+  const other=fixture(t,{model:'ultra',judge:null});
+  other.s.bridge={answersFloor:true};
+  assert.equal(other.request.scriptedPlaying(),false);
+  other.say('普通通话');
+  assert.equal(other.request.onFloorAnswer(true),false);
+});

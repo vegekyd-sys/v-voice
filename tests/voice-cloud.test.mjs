@@ -130,10 +130,12 @@ test('Real TLS, PCM, Ultra and local tool roundtrip with synthetic providers, no
   };
   class Relay {handleUpgrade(req,socket,head,accept){accept(socket);}close(){}}
   const session=createDirectVoiceService({gateway,wsModule:{WebSocketServer:Relay},ultra:cloudUltra(env),
-    backendPollMs:1,contentAckTimeoutMs:50,loadContext:async()=>''});
+    nativePlaybackPolicy:'assisted',backendPollMs:1,contentAckTimeoutMs:50,loadContext:async()=>''});
   t.after(()=>session.dispose());
   const r=await session.reserve({model:'ultra',sessionKey,sessionBound:true,actorScoped:true,
     toolIdentity:{openId:'ou_fixture'},gateway,inputPolicy:'native'});
+  assert.equal(r.agentYield,true);
+  assert.equal(r.localSpeechYield,'pause');
   const client=Object.assign(new EventEmitter(),{readyState:1,
     send(raw){frames.push(JSON.parse(raw));},
     close(){this.readyState=3;this.emit('close');}});

@@ -30,6 +30,7 @@ if (env.VOICE_RUN_NEXUS_KEY || env.VOICE_RUN_NEXUS_ACCOUNT_SHA256) {
   const route = runNexus({apiKey: env.VOICE_RUN_NEXUS_KEY, accountHash: env.VOICE_RUN_NEXUS_ACCOUNT_SHA256});
   await route.check();
   Object.assign(providers, {
+    turnContext: true,
     ultraModel: route.model,
     chat: route.chat,
     speak,

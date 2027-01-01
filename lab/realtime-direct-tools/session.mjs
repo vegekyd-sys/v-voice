@@ -856,8 +856,11 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const providerTurns=traits.providerTurnEvents===true;
     // Both existing clients support reversible pause. Only the agent commits
     // a cut. Keep the ordinary policy on every other model and transport.
+    // A hosted Ultra bridge already answers floor questions on its own
+    // authenticated model stream. Its site does not own a second model key.
+    const hostedFloor=model==='ultra' && ultra?.bridge && ultra?.agentYield===true;
     s.agentFloor=Boolean(ultra?.agentFloor && providerTurns && traits.floorOverSpeech && surface==='phone' &&
-      !s.unidentified && nativePlaybackPolicy==='assisted' && floorJudge && speechYield);
+      !s.unidentified && nativePlaybackPolicy==='assisted' && (floorJudge || hostedFloor) && speechYield);
     const duck=speechYield && !s.agentFloor;
     const localSpeechYield=s.agentFloor && !nativeRuntimeVersion && !s.teachLesson ? 'pause' :
       surface==='phone'&&s.liveVideo&&gptLive.videoApiKey ? 'duck' : null;
