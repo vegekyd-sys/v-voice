@@ -1,0 +1,21 @@
+{
+  "version": "glimmer-legato-0101",
+  "date": "2027-01-01",
+  "title": "微光 · 连读",
+  "status": "candidate-validation",
+  "items": [
+    "快速说话时，嘴角会提前收放，双唇合拢后下巴自然回落。",
+    "保留微光原来的脸、声音、表情和对坐手势。"
+  ],
+  "base": "1053f67915db0b685c19bd28d6a7de17cff1ccdf",
+  "surface": "personal-web",
+  "provider": "ultra",
+  "productionDeployment": false,
+  "gatewayRestart": false,
+  "portrait": {
+    "sourceCommit": "76f1e9451ab134cdfbbb78d66e262fdc9e222f8a",
+    "manifestSha256": "9ef6e7d6c1079a60b85cfaec8224ea5befe490eca69345f2b8f166b32d2b47f7",
+    "assetCount": 19
+  },
+  "validation": "docs/candidates/glimmer-legato-0101.md"
+}

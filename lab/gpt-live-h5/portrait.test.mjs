@@ -10,13 +10,13 @@ import {portraitChannel,portraitView} from './portrait-channel.mjs';
 import {createCallView} from './call-view.mjs';
 import {VOICE_UPDATES} from './changelog.mjs';
 
-test('Rounded speech portrait is listed as a private candidate only',async()=>{
-  const registry=new URL('../../docs/releases/glimmer-round-0101/candidate.json',import.meta.url);
+test('Connected speech portrait is listed as a private candidate only',async()=>{
+  const registry=new URL('../../docs/releases/glimmer-legato-0101/candidate.json',import.meta.url);
   const item=JSON.parse(await readFile(registry,'utf8'));
   assert.equal(item.productionDeployment,false);
   assert.equal(item.gatewayRestart,false);
   assert.equal(item.portrait.assetCount,19);
-  assert.equal(item.version,'glimmer-round-0101');
+  assert.equal(item.version,'glimmer-legato-0101');
   assert.equal(item.status,'candidate-validation');
   assert.equal(item.provider,'ultra');
   assert.equal(item.surface,'personal-web');
@@ -124,7 +124,7 @@ test('private likeness needs a real owner cookie, the selected build and an exac
   const manifest=JSON.stringify(files);
   await writeFile(join(dir,'assets.json'),manifest);
   const portrait=await loadPortrait(dir,sum(manifest));
-  const {get,cookie}=await owner(t,'glimmer-round-0101',portrait);
+  const {get,cookie}=await owner(t,'glimmer-legato-0101',portrait);
   assert.equal((await get(prefix+'portrait.bin')).status,401);
   assert.equal((await get(prefix+'scene.mjs?callerId=tianyi')).status,401);
   assert.equal((await get(prefix+'seat.bin')).status,401);
@@ -147,6 +147,9 @@ test('private likeness needs a real owner cookie, the selected build and an exac
   assert.equal(gunzipSync(r.body).toString(),'portrait.bin');
   assert.equal(JSON.parse((await get('/voice/api/status',cookie)).body).glimmer,true);
   for (const path of ['assets.json','raw.dna','body.npz','gestures.npz','gestures.json','Glimmer-Atelier.blend','Glimmer-Hands.blend','child/scene.mjs','other.webp',''])assert.equal((await get(prefix+path,cookie)).status,404);
+  const rounded=await owner(t,'glimmer-round-0101',portrait);
+  assert.equal((await rounded.get(prefix+'scene.mjs',rounded.cookie)).status,404);
+  assert.equal(JSON.parse((await rounded.get('/voice/api/status',rounded.cookie)).body).glimmer,undefined);
   const speech=await owner(t,'glimmer-speech-0101',portrait);
   assert.equal((await speech.get(prefix+'scene.mjs',speech.cookie)).status,404);
   assert.equal(JSON.parse((await speech.get('/voice/api/status',speech.cookie)).body).glimmer,undefined);
