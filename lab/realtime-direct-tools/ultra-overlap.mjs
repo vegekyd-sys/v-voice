@@ -155,7 +155,7 @@ async function decideOverlap(chat, {disposition=false, cue, adjoining, recent, b
 // One per interrupted line. A newer hypothesis replaces the pending text;
 // one preview at a time. Never let an obsolete ASR revision resume audio.
 // A partial can save the final read only when the final says the same thing.
-export function createOverlap({chat, recent, aside, position, bookmark, choices, normalize, resume, report, now, agentYield=false, previewYield, previewHeld, openRoom=false, paused, nativeDisposition=false, turnObservation}) {
+export function createOverlap({chat, recent, aside, position, bookmark, choices, normalize, resume, report, now, agentYield=false, previewYield, previewHeld, openRoom=false, streamingPreviews=openRoom, paused, nativeDisposition=false, turnObservation}) {
   let lifetime = new AbortController();
   const fastFinal=agentYield || (nativeDisposition && openRoom);
   let lastProbe=-Infinity, refreshed=0, cue, adjoining, revised;
@@ -179,7 +179,7 @@ export function createOverlap({chat, recent, aside, position, bookmark, choices,
     timer=burstAt=undefined;
   }
   function partial(text) {
-    if (!openRoom) return observe(text);
+    if (!streamingPreviews) return observe(text);
     if (sealed || released || text===latest) return;
     update(text); // invalidate a pending K synchronously
     if (count>=2 && refreshed>=2) return;
@@ -206,7 +206,7 @@ export function createOverlap({chat, recent, aside, position, bookmark, choices,
     // In semantic-yield mode the player is still audible after two
     // inconclusive drafts. Spend the same two refresh slots on new
     // evidence *before* a pause. Keep the legacy paused-player policy.
-    const canRefresh = !quiet && count>=2 && openRoom && refreshed<2;
+    const canRefresh = !quiet && count>=2 && streamingPreviews && refreshed<2;
     // A revised hypothesis can be shorter than the rejected one. If its
     // last packet lands in the cooldown, revisit it without waiting for
     // more speech. The normal burst/quiet/close paths cancel this timer.
@@ -230,7 +230,7 @@ export function createOverlap({chat, recent, aside, position, bookmark, choices,
     verdict = null;
     if (refresh) refreshed++; else count++;
     const start = lastProbe = now();
-    quickRead=openRoom && !quiet;
+    quickRead=streamingPreviews && !quiet;
     // L on a partial means "give way now", not "merge with the next
     // utterance". Even identical final words need a turn disposition.
     draftRead=!quiet;

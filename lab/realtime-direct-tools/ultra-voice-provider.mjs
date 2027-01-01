@@ -935,6 +935,10 @@ export class UltraVoiceBridge {
             (!this.holdingForRead(id) || !this.request.pausedOnDevice?.())) this.holdForRead(id);
       },
       openRoom:Boolean(this.asr?.contextualListening),
+      // The hosted recognizer also emits growing partials. It does not
+      // provide microphone separation, speaker tags or a room tracker.
+      ...(this.request.streamingPreviews && this.request.agentYield && this.turnContext &&
+        {streamingPreviews:true}),
       paused:()=>this.request.pausedOnDevice?.()===true,
       resume:(id,extendedKeep,quickRead) => {
         const end=this.input?.end;

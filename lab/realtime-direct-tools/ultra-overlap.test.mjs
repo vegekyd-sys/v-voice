@@ -445,12 +445,12 @@ test('a language observation goes only to a fresh final read and cannot invalida
   assert.equal(b.sent.length,1);
 });
 
-test('two agreeing previews on one growing source can pause live audio, never decide the final',async()=>{
+for (const openRoom of [true,false]) test('two agreeing previews can only pause live audio '+(openRoom?'in a room':'on a single hosted stream'),async()=>{
   for(const mode of ['growing','old','rewrite','label','countervote','ambiguous','closed']) {
     const gates=[Promise.withResolvers(),Promise.withResolvers()];
     const seen=[],sent=[];
     let tick=0,reads=0;
-    const overlap=createOverlap({agentYield:true,openRoom:true,now:()=>tick,normalize:s=>s,
+    const overlap=createOverlap({agentYield:true,openRoom,streamingPreviews:true,now:()=>tick,normalize:s=>s,
       ...(mode==='old'?{}:{turnObservation:()=>({summary:'【设备已播到「第一段」】'})}),
       recent:[],position:{responseId:'voice'},choices:[],previewYield:id=>seen.push(id),report(){},
       chat:async function*({messages,tools}) {
