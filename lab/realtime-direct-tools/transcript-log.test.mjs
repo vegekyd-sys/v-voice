@@ -516,7 +516,7 @@ test('room isolation and dialect receipts retain only bounded labels',async t=>{
  const f=await fixture(t); f.created('v1','ultra');
  const event={type:'call.provider-status',voiceSessionId:'v1',stage:'ultra-room',kind:'activity',
    text:'SECRET',raw:'SECRET',sample:'SECRET',voice:'SECRET',score:.92,vector:['SECRET'],reason:'SECRET'};
- for(const via of ['ready','isolate','reference','other','overlap','catchup','unavailable','SECRET'])
+ for(const via of ['ready','isolate','reference','other','overlap','conflict','catchup','unavailable','SECRET'])
    assert(f.log.audit({...event,via}));
  for(const language of ['zh-CN-x-sichuan','yue','zh-CN-x-constructor','zh-CN-x-SECRET','SECRET',42])
    assert(f.log.audit({...event,stage:'ultra-tts-seed3',transport:'ws',language}));
@@ -525,7 +525,7 @@ test('room isolation and dialect receipts retain only bounded labels',async t=>{
  assert(!JSON.stringify(rows).includes('SECRET'));
  assert(!rows.some(r=>'score'in r||'vector'in r||'sample'in r));
  assert.deepEqual(rows.filter(r=>r.stage==='ultra-room').map(r=>r.via),
-   ['ready','isolate','reference','other','overlap','catchup','unavailable',undefined]);
+   ['ready','isolate','reference','other','overlap','conflict','catchup','unavailable',undefined]);
  assert.deepEqual(rows.filter(r=>r.stage==='ultra-tts-seed3').map(r=>r.language),
    ['zh-CN-x-sichuan','yue',undefined,undefined,undefined,undefined]);
 });
@@ -795,4 +795,17 @@ test('program receipts retain dimensions without code, filename, button labels o
  const rows=(await f.rows()).filter(r=>r.type==='tool.app');
  assert.deepEqual(rows.map(r=>[r.shown,r.width,r.height]),[[true,640,360],[false,undefined,undefined]]);
  assert.doesNotMatch(JSON.stringify(rows),/SECRET/);
+});
+
+test('speaker review keeps only the bounded result, never local voice evidence',async t=>{
+  const f=await fixture(t);f.created('r1','ultra');
+  for (const review of ['linked','presence','weak','conflict','mixed','SECRET']) {
+    assert(f.log.audit({type:'call.provider-status',voiceSessionId:'r1',stage:'ultra-room',
+      kind:'participant',review,local:'SECRET',score:.55,segments:['SECRET'],linked:'SECRET',via:'asr'}));
+  }
+  await f.log.close();
+  const rows=await f.rows();
+  assert(!JSON.stringify(rows).includes('SECRET'));
+  assert.deepEqual(rows.filter(e=>e.kind==='participant').map(e=>e.review),
+    ['linked','presence','weak','conflict','mixed',undefined]);
 });

@@ -1,0 +1,24 @@
+{
+  "version": "voice-ultra-speakers.20270101.1",
+  "date": "2027-01-01",
+  "title": "Ultra 多人聊天时更容易认出同一个人",
+  "status": "pending",
+  "candidate": "468dadd06554a40266f6cd2430210029803d2265",
+  "previousRunningCommit": "9c06622efa58257e4fdd005fbdad28fee96a955c",
+  "gatewayRestartRequired": false,
+  "scope": [
+    "web",
+    "devices"
+  ],
+  "nativeInstall": false,
+  "validationGuide": "docs/acceptance/ultra-speaker-review.md",
+  "recognition": "seed-asr-realtime-2.5-261225",
+  "delay": "medium",
+  "streams": 1,
+  "speakerReview": {
+    "web": true,
+    "devicePolicy": "unchanged",
+    "switch": "VOICE_ULTRA_SPEAKER_REVIEW",
+    "windowTurns": 24
+  }
+}

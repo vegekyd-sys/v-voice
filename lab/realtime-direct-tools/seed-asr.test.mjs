@@ -211,6 +211,22 @@ test('one packet preserves two voices and retains the original text if attributi
   assert.equal(out[1][0].text,'続けて。');assert.equal(out[1][0].additions.speaker_id,undefined);
 });
 
+test('one millisecond of speaker boundary rounding stays inside the original item',async t=>{
+  const {wire,out,open}=await make(t);await open();
+  wire.start('a',121);wire.stop('a',990);
+  wire.final('a','ab',{extension:{segments:[
+    {...w('a',120,540),speaker:'1'},{...w('b',540,991),speaker:'2'},
+  ]}});
+  assert.deepEqual(out[0].map(u=>[u.start_time,u.end_time,u.additions.speaker_id]),[[121,540,'1'],[540,990,'2']]);
+  for (const [i,[start,end,expected]] of [[999,1900,'3'],[998,1900],[1000,1902],[999,1000],[1000,2001]].entries()) {
+    const id='b'+i;
+    wire.start(id,1000);wire.stop(id,1900);
+    wire.final(id,'x',{extension:{segments:[{...w('x',start,end),speaker:'3'}]}});
+    const [row]=out.at(-1);
+    assert.deepEqual([row.text,row.start_time,row.end_time,row.additions.speaker_id],['x',1000,1900,expected]);
+  }
+});
+
 test('timing excludes room padding and stale camera audio and never accepts future words',async t=>{
   const {stream,wire,out,open}=await make(t);await open(1000);
   const clock=recognitionClock();stream.append(clock.pause(1000,400));stream.append(Buffer.alloc(32000));

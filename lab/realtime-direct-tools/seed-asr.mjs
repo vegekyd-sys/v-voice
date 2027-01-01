@@ -32,6 +32,7 @@ export function seedMedium(env,estimateLanguage) {
     timing:true,...(guard && mix && {pairedVoiceProbe:true}),
     createAsr(options) {
       const stream=new SeedStream({...options,model,apiKey,estimateLanguage,transcriptionPreference,wuDialect,multilingual,rolling});
+      if (options.speakerInfo && env.VOICE_ULTRA_SPEAKER_REVIEW==='1') stream.speakerReview=true;
       if (context && options.speechEvidence)
         Object.assign(stream,{contextualListening:true,guardEnrollment:guard,preserveMix:mix});
       return stream;
@@ -101,9 +102,18 @@ function finals(item,event,limit,options) {
   const text=clean(event.transcript);
   if (!text) return [];
   const segments=event.extension?.segments;
-  const spans=Array.isArray(segments) ? segments.filter(s=>clean(s?.text) &&
-    ms(s.start_ms) && ms(s.end_ms) && s.start_ms>=item.start && s.end_ms>s.start_ms &&
-    s.end_ms<=limit && /^[0-9]{1,2}$/.test(String(s.speaker))) : [];
+  // The segment and VAD clocks occasionally round the same boundary
+  // one millisecond apart. Clamp only that discrepancy inside the item.
+  // Never extend the upload clock or move a word to rescue a label.
+  const spans=[];
+  for (const s of Array.isArray(segments) ? segments : []) {
+    if (!clean(s?.text) || !ms(s.start_ms) || !ms(s.end_ms) || s.end_ms>limit ||
+        !/^[0-9]{1,2}$/.test(String(s.speaker))) continue;
+    const start_ms=Math.max(s.start_ms,item.start);
+    const end_ms=Math.min(s.end_ms,item.end??limit);
+    if (start_ms-s.start_ms>1 || s.end_ms-end_ms>1 || end_ms<=start_ms) continue;
+    spans.push({...s,start_ms,end_ms});
+  }
   const words=timed(event.words,item.start,limit);
   const end=item.end ?? spans.reduce((end,s)=>Math.max(end,s.end_ms),words.at(-1)?.end_time??0);
   if (!(end>item.start && end<=limit)) return [];

@@ -1089,7 +1089,7 @@ export class UltraVoiceBridge {
       try {
         this.asrClock=recognitionClock();
         this.room=observeRoom({tracker:this.makeRoom(),localSpeakers:this.asr.speakerInfo===false,
-          speakerTurns:this.asr.speakerTurns===true,evidence:this.evidence,
+          speakerTurns:this.asr.speakerTurns===true,speakerReview:this.asr.speakerReview===true,evidence:this.evidence,
           preserveMix:this.asr.preserveMix===true, guardEnrollment:this.asr.guardEnrollment===true,
           followingSpeech:this.asr.contextualListening && this.asr.followingSpeech ?
             (end,at)=>this.asr.followingSpeech(end,this.asrClock.mic,at) : undefined,
@@ -1991,7 +1991,8 @@ export class UltraVoiceBridge {
     const prepared=observed && speculation?.stream && this.asr?.estimateLanguage?.(speculation.text);
     const adopt = speculation?.stream && (!observed || prepared===observed ||
       (!prepared && observed==='zh' && ['zh','auto'].includes(this.spokenLanguage))) &&
-      speculation.roomPrompt===this.roomPrompt() && !resumed && !observation?.streaming && !observation?.contrast && !observation?.island && !observation?.clockSequence && !observation?.focusGap && !observation?.filteredFor && (aligned || !observation?.parts && !observation?.mixed &&
+      // A speculative answer cannot claim an identity the final withdrew.
+      !observation?.review?.reason && speculation.roomPrompt===this.roomPrompt() && !resumed && !observation?.streaming && !observation?.contrast && !observation?.island && !observation?.clockSequence && !observation?.focusGap && !observation?.filteredFor && (aligned || !observation?.parts && !observation?.mixed &&
       (!this.room || speculation.person===this.room.speaker(null,false,observation) &&
         speculation.cue===this.room.activityCue?.(false,observation))) &&
       words(speculation.text) === words(text) && !this.calls.size &&
