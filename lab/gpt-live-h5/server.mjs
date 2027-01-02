@@ -1542,7 +1542,8 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           const task=pending.find(t=>t.callId===id&&t.name==='delegate_to_v');
           const step=task?.lookup;
           if(!step||!['memory','web'].includes(step.activity)||!Number.isSafeInteger(step.sequence)||step.sequence<1)return null;
-          return {activity:step.activity,sequence:step.sequence};
+          return {activity:step.activity,sequence:step.sequence,
+            ...(Number.isSafeInteger(step.since)&&step.since>0?{since:step.since}:{})};
         });
         return json(res,200,{steps});
       }

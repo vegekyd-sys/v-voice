@@ -877,9 +877,15 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         if(stage.visualOnly&&!visual)return;
         // Swift already sends the ordinal of a task update in its snapshot.
         // It is only a freshness signal. No activity is inferred from its value.
-        const step=(s.presentation.pending.get(stage.callId)?.step??0)+1;
+        const prior=s.presentation.pending.get(stage.callId);
+        const step=(prior?.step??0)+1;
+        // Keep the first native update of the same child across mirrored
+        // item/tool events. A delayed read cannot move it past a speech cut.
+        const lookup=s.nativeScene&&stage.lookup
+          ?{...stage.lookup,since:prior?.lookup?.sequence===stage.lookup.sequence?prior.lookup.since:step}
+          :stage.lookup;
         emit(s,{type:'tool.progress',callId:stage.callId,name:'delegate_to_v',
-          ...(!stage.visualOnly&&stage.latest?{stage:stage.latest}:{}),...(visual?{lookup:stage.lookup,...(s.nativeScene?{step}:{})}:{})});
+          ...(!stage.visualOnly&&stage.latest?{stage:stage.latest}:{}),...(visual?{lookup,...(s.nativeScene?{step}:{})}:{})});
       }});
     // Only a server-admitted Voice room can set this flag. Receiving
     // the character's rendered pose requires no personal media authority.

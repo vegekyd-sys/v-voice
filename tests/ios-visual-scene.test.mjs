@@ -108,3 +108,35 @@ test('a recovered delegate without a step refreshes once after a transient page 
  assert.equal(last[0].activity,'memory');
  work.dispose();
 });
+
+for(const fresh of [false,true])for(const reverse of [false,true]){
+ test('a late native child stays on its original side of an interruption, fresh='+fresh+', reverse='+reverse,async()=>{
+  let turn=0;
+  const events=[],pending=[];
+  const work=sceneWork({workStamp:()=>turn,work:rows=>events.push(rows[0]?.activity)},()=>new Promise(resolve=>pending.push(resolve)));
+  const step=n=>work.update([{callId:'p',activity:'background',step:n}]);
+  step(0);pending.shift()({steps:[null]});await Promise.resolve();
+  step(3);
+  turn++;step(4);
+  const before={activity:'web',sequence:1,since:3};
+  const after=fresh?{activity:'memory',sequence:2,since:4}:before;
+  for(const i of reverse?[1,0]:[0,1]){
+   pending[i]({steps:[i?after:before]});await Promise.resolve();
+  }
+  assert(!events.includes('web'));
+  assert.equal(events.includes('memory'),fresh);
+  work.dispose();
+ });
+}
+
+test('an old read cannot consume a new query before its native update arrives',async()=>{
+ let turn=0;
+ const events=[],pending=[];
+ const work=sceneWork({workStamp:()=>turn,work:(rows,stamp)=>events.push([rows[0].activity,stamp])},()=>new Promise(resolve=>pending.push(resolve)));
+ const step=n=>work.update([{callId:'p',activity:'background',step:n}]);
+ const current={steps:[{activity:'web',sequence:1,since:1}]};
+ step(0);turn++;pending.shift()(current);await Promise.resolve();
+ step(1);pending.shift()(current);await Promise.resolve();
+ assert.deepEqual(events.filter(([activity])=>activity==='web'),[['web',1]]);
+ work.dispose();
+});

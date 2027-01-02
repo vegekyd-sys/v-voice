@@ -59,7 +59,16 @@ export function sceneWork(meaning,read) {
     for(const id of keys.keys())if(!rows.some(t=>t.callId===id))keys.delete(id);
     for(const task of rows){
       if(!keys.has(task.callId))keys.set(task.callId,{key:{}});
-      if(task.activity==='background')parents.push(task.callId);
+      if(task.activity==='background'){
+        const parent=keys.get(task.callId);
+        // Remember the boundary even if a read was still in flight at the cut.
+        if(parent.turn!==stamp){
+          parent.retired=parent.latest??0;
+          parent.turn=stamp;
+        }
+        parent.latest=Math.max(parent.latest??0,task.step??0);
+        parents.push(task.callId);
+      }
     }
     function publish() {
       meaning.work?.(rows.map(({callId,activity})=>{
@@ -87,7 +96,11 @@ export function sceneWork(meaning,read) {
         const parent=keys.get(id),item=steps[index];
         if(!item)parent.child=undefined;
         else if(['web','memory'].includes(item.activity)&&Number.isSafeInteger(item.sequence)&&item.sequence>(parent.sequence??0)){
+          // The server may already be ahead of this native snapshot.
+          const since=item.since??item.sequence;
+          if(!Number.isSafeInteger(since)||since<1||item.since>parent.latest&&(parent.latest>0||stamp!==meaning.workStamp?.()))return;
           parent.sequence=item.sequence;
+          if(since<=parent.retired){parent.child=undefined;return;}
           parent.child={key:{},activity:item.activity};
         }
       });
