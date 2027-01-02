@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {gzipSync,brotliDecompressSync,gunzipSync} from 'node:zlib';
 import {pieceSize} from './room/transfer.mjs';
 
-export const glimmerRelease = 'f95c9b67d714cca6fdfa6c2e22bb9a7712912510a7eaeb4585c22cd27b34eb7d';
+export const glimmerRelease = 'd866dc6fdb19cdecb23ca833fb2397cc0631307f5ac8039c3baebca8de5b37bb';
 export const portraitPrefix = '/api/glimmer/';
 export const roomNames=Object.freeze([
   'room.mjs','room.css','portal.mjs','still.webp','near.webp','wide.webp','horizon.webp',
