@@ -1,0 +1,43 @@
+{
+  "version": "voice-glimmer-hand10.20270103.1",
+  "date": "2027-01-03",
+  "title": "微光「文静 2」手形 v10",
+  "status": "released",
+  "sourceCommit": "b490b5d0b5c4231ad1630dc2ef142f7c4d1fe48e",
+  "previousRunningCommit": "414bc4695c29ae36461161179309d8f82d7d74c7",
+  "filesSha256": "27528db5d3296ba88e274d52c1c737361cb8186c050ccc79d276a3601a2749d1",
+  "artifactFiles": 436,
+  "iosShellRevision": "14aa2fc2894bf74a0a3ce43bed2d62e0ac3d60b964db63c0cbec7818b50abf76",
+  "glimmerManifestSha256": "d866dc6fdb19cdecb23ca833fb2397cc0631307f5ac8039c3baebca8de5b37bb",
+  "scope": [
+    "web",
+    "devices"
+  ],
+  "gatewayRestartRequired": false,
+  "gatewayUnchangedDuringSwitch": true,
+  "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/53347432865",
+  "validatedAt": "2027-01-03T03:43:40+08:00",
+  "ios": {
+    "distribution": "H5",
+    "bridgeVersion": 1,
+    "newBinary": false,
+    "minimumRoomBuild": 76,
+    "preserved": "未覆盖现有客户端，原生通话、绑定、手机控制和小组件沿用。"
+  },
+  "verification": {
+    "voice": 3878,
+    "speaker": 96,
+    "fleet": 15,
+    "handTests": 13,
+    "signals": 72,
+    "roomFiles": 14,
+    "pieces": 42,
+    "iosFiles": 115,
+    "local": "回编原房间，15 项仅渲染模块变化。打包后模拟访客、群线路和已确认飞书群入口。未新增实拨、样片或真机验收。",
+    "production": "双节点统一发布，确认服务可用、版本相符。通过 HTTPS 核对首页、更新日志、房间文件和 iOS 界面。"
+  },
+  "knownIssues": [
+    "不增加指定手势能力，原生音频和插话处理未变。"
+  ],
+  "rollback": "使用统一发布控制器切回前一版及其配套房间，核对双节点、iOS 界面包和公开入口。保留现有绑定。"
+}
