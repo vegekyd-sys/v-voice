@@ -2,7 +2,7 @@
   "version": "voice-glimmer.20270102.1",
   "date": "2027-01-02",
   "title": "点一下头像，和微光面对面",
-  "status": "pending",
+  "status": "released",
   "previousRunningCommit": "13cef1a84478dcbead22ae8b343bafe2422ef95f",
   "validationGuide": "docs/acceptance/voice-glimmer-20270102.md",
   "gatewayRestartRequired": false,
@@ -13,5 +13,41 @@
   "enablement": "All admitted Voice web entries with Ultra. The room uses Ultra and restores the previous home model. Existing X, device, lesson and account permissions are unchanged.",
   "glimmerManifestSha256": "c0e25275635a10c6a290e73bc7b9ca18d0edcd7f5b880f254a8feb60b42f9b4f",
   "nativeInstall": false,
-  "physicalDevice": "No new physical device call during release validation."
+  "physicalDevice": "No new physical device call during release validation.",
+  "sourceCommit": "05f0523fa1e624ea957abdfac84af941316acf0d",
+  "mergePRs": [
+    523
+  ],
+  "filesSha256": "676fcc1bf87d5eb68c63c171f63ee7b4de5e05f95eeef378fd9f1c904c1a4420",
+  "iosShellRevision": "13fbfe9ad7bb571624719182ba6ea2681435430696bd31bea2edefe56211befc",
+  "verifiedAt": "2027-01-02T17:58:25+08:00",
+  "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/53279424845",
+  "gatewayIdentityPreserved": false,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2027-01-02 17:55:57 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2027-01-02 17:44:40 CST"
+    }
+  },
+  "deploymentCheck": {
+    "verifiedAt": "2027-01-02T17:45:02+08:00",
+    "gatewayIdentityPreservedDuringPublish": true,
+    "webStartedAt": "Sat 2027-01-02 17:44:33 CST",
+    "additionalGatewayRestartObservedAfterPublish": true,
+    "gatewayRestartedByVoiceRelease": false,
+    "reverifiedAt": "2027-01-02T17:58:25+08:00"
+  },
+  "validation": [
+    "合入后主线 Voice 和 Android TV 检查通过。435 个文件通过产物校验。发布器在通话保护下完成双节点切换，确认提交、产物摘要、iOS 共享页面版本和准入状态均一致。",
+    "网页运行账号只读校验角色包。角色资源按需加载，服务端配置不会由房间资源接口分发。入口验证通过后可访问指定资源，未通过准入的资源请求被拒绝。",
+    "发布完成后另有一次 Gateway 重启，网页服务随之重连，期间入口曾返回 502。恢复后再次确认两端就绪、准入开放且运行版本不变。",
+    "正式 HTTPS 核对 Public 首页、更新日志、房间模块和 iOS 页面包内 115 个文件。WebKit 与 Chromium 手机尺寸验证首次进入、半身与近景切换、眼球追踪默认关闭、表演 E9、动作记录、退出与重入。四组角色数据的解压内容与候选一致。",
+    "本地用模拟媒体验证个人、Public 和飞书通话、动作归属与清除、字幕交替、讲解页返回和 X 恢复。未自动实拨或安装原生客户端。"
+  ]
 }
