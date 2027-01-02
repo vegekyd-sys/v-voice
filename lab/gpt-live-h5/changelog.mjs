@@ -287,6 +287,13 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-glimmer-hand10.20270103.1',date:'2027-01-03',
+    title:'微光的手指更自然了',status:'released',
+    items:[
+      '微光挥手、收拢手指时，指腹贴合得更自然。抬起手腕时，拇指和指甲的轮廓也更柔和了。',
+    ],
+  },
+  {
     version:'voice-glimmer-quiet2.20270102.1',date:'2027-01-02',
     title:'微光有了六种带笑的回应',status:'released',
     items:[
