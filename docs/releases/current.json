@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-glimmer-quiet2-20270102",
-  "version": "voice-glimmer-quiet2.20270102.1",
-  "entryCommit": "414bc4695c29ae36461161179309d8f82d7d74c7",
-  "deviceEntryCommit": "414bc4695c29ae36461161179309d8f82d7d74c7",
-  "filesSha256": "f04b938afae5b0d44442fa94377f35c23571d03f3885ed0528c04844c4f3c058",
-  "registration": "voice-glimmer-quiet2-20270102/release.json",
-  "previousEntryCommit": "e285225efea7c0b8203a77ef7e023ff6000a1812",
+  "release": "voice-glimmer-hand10-20270103",
+  "version": "voice-glimmer-hand10.20270103.1",
+  "entryCommit": "b490b5d0b5c4231ad1630dc2ef142f7c4d1fe48e",
+  "deviceEntryCommit": "b490b5d0b5c4231ad1630dc2ef142f7c4d1fe48e",
+  "filesSha256": "27528db5d3296ba88e274d52c1c737361cb8186c050ccc79d276a3601a2749d1",
+  "registration": "voice-glimmer-hand10-20270103/release.json",
+  "previousEntryCommit": "414bc4695c29ae36461161179309d8f82d7d74c7",
   "gatewayRestartRequired": false,
-  "validatedAt": "2027-01-02T21:47:29+08:00",
-  "runtimeDifference": "微光房间支持六种带笑回应和跟随任务的视线。iOS 通过共用页面更新，未发布新原生包。"
+  "validatedAt": "2027-01-03T03:43:40+08:00",
+  "runtimeDifference": "微光沿用文静 2 的原有表演，更新为 v10 手形。iOS 通过共用页面更新，未发布新原生包。"
 }
