@@ -74,3 +74,42 @@ export function wideBoardScale(width, height) {
   if (width < 760 || height < 330) return 1;
   return Math.max(1, Math.min(width / 820, height / 445, 4));
 }
+
+// Estimate how much room the headings and values want before laying the
+// page out. CJK glyphs occupy about an em, Latin letters and digits less.
+// Bound the influence of one long sentence: it can wrap. No text measurement
+// or synchronous browser layout on speech/pointer updates.
+function textWidth(value) {
+  let width = 0;
+  for (const ch of String(value).replaceAll('*','')) width += /[\x00-\x7f]/u.test(ch) ? .56 : 1;
+  return width;
+}
+
+export function gridSpace(block) {
+  const vs = block.t === 'versus';
+  const labels = vs ? block.items.map(row => (row.icon || '') + row.h) : block.rows.map(row => row[0]).concat(block.cols[0]);
+  const columns = vs ? block.sides.map((s,i) => [(s.icon || '') + s.h, ...block.items.map(r => r.cells[i])])
+    : block.cols.slice(1).map((h,i) => [h, ...block.rows.map(r => r[i + 1])]);
+  const label = Math.ceil(Math.min(7, Math.max(3.5, ...labels.map(s => textWidth(s) + 1))) * 15);
+  const wants = columns.map(([head, ...values]) =>
+    Math.min(12, Math.max(4, textWidth(head) * 1.12, ...values.map(textWidth))));
+  const preferred = label + Math.ceil(wants.reduce((sum, w) => sum + w + 1.45, 0) * 16);
+  // A comparison can split into horizontal bands on a narrow page.
+  // Keep about half the widest cell plus its gutter on each line.
+  const minimum = Math.ceil(Math.max(4.2, Math.max(...wants) / 2 + 1.3) * 15);
+  return {preferred, label, minimum};
+}
+
+// Keep the original column indices for the pointer. Balance bands to
+// avoid a final option by itself, even for odd numbers of columns.
+export function comparisonBands(count, space, width) {
+  const fit = width ? Math.max(2, Math.floor((width - space.label) / space.minimum)) : count;
+  const rows = Math.max(1, Math.min(Math.floor(count / 2), Math.ceil(count / fit)));
+  const bands = [];
+  let index = 0;
+  for (let r = 0; r < rows; r++) {
+    const length = Math.ceil((count - index) / (rows - r));
+    bands.push(Array.from({length}, () => index++));
+  }
+  return bands;
+}

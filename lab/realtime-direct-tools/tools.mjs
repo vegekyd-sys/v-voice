@@ -6,6 +6,35 @@ import {buildLarkReadArgv,calendarReadArgs} from './lark-readonly.mjs';
 import {VOICE_TASK_CONTROL_TOOL,validateVoiceTaskControl} from '../../lib/voice-task-control.mjs';
 const object=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});
 const str={type:'string'};
+// A local capability of the current call only. Never goes into TOOLS, the
+// backend's generic executor, or the tools of a screenless call.
+export const BOARD_REQUEST={type:'function',name:'ask_board',
+  description:'对已有讲解页查、改、增删、补图换图、合并重画、指圈、翻页、撤销。不改外部数据。先定用户想听什么，再把绘制交给原作者。',
+  parameters:object({
+    answer:{type:'string',enum:['explain','ack','silent'],description:'默认 explain 接着聊，尤其加入新对象、重新比较、讲原理。仅纯操作如改字、换图、圈选用 ack。明确不要出声才 silent。'},
+    scope:{type:'string',enum:['part','related','page'],description:'只动指定区块 part，增删对象默认同步相关位置 related，重排整页 page。'},
+    request:{type:'string',description:'将连着说的要求合为一句，保留目标、范围和新事实。画法交给原作者。'},
+  },['request'])};
+// Only a committed, purely visual change may finish without a spoken turn.
+// Treat every other receipt (including malformed and failed ones) normally.
+export const isVisualBoardReceipt=(name,r)=>name==='ask_board' && r?.visualOnly===true && r.changed===true &&
+  typeof r.result==='string' && Boolean(r.result.trim()) && !r.error && !r.isError && !r.failed &&
+  !r.cancelled && !r.ignored && !r.newLesson && r.ok!==false;
+const BOARD_DELIVERY='补充半句话、要保留或恢复素材、反馈没显示也要调用，没回执不能说在改或已改。结合上下文判断。比较、追问、引入新对象都在继续讲解，即便没说“讲”，用 explain 拿到结果后直接讲新信息，详略听用户的。只动画面才简短应声一次。失败不重试不猜原因。';
+const ON_BOARD='改已有页、补图、换画法、指圈或撤销必须调用 ask_board，带上页名和上文。'+BOARD_DELIVERY+'问原文照读最新页，页顶只读页顶大标题原文，缺信息再查。直播仅限明确要求开播。';
+export const BOARD_FOLLOW_UP='新主题自己讲，即使用现有讲解页也不查旧页，图表随讲解画，不另做图片。用户只要哪几项就只讲这几项，不额外推算。'+ON_BOARD;
+export const BOARD_LESSON_FOLLOW_UP='讲新内容、另起主题做表格、清单或流程图，一律直接调用 explain_on_board，保留形式与范围，绝不先查旧页。只说一句“好，我来讲。”，等讲稿到了再讲正文。不要预讲，不重复讲，不另做图片或卡片。'+ON_BOARD;
+// The native duplex providers already have LESSON_ROUTING for the short
+// preamble. Repeating a literal example can elicit that line alone.
+export const NATIVE_BOARD_LESSON_FOLLOW_UP='另起主题讲解、做表或清单直接调用 explain_on_board，保留用户的形式与范围，不查旧页、不另做卡片。发起讲解后再简短应声，不要自己再讲一遍。改已有页、补图、换画法、指圈或撤销必须调用 ask_board。问当前页的标题或原文，先用 ask_board 查当前页，只照读回执，不猜旧页。带上页名和上文。'+BOARD_DELIVERY+'直播仅限明确要求开播。';
+export const withBoardRequest=tool=>tool.name==='show_content'?{...tool,description:tool.description.replace('用户要求放屏幕时必须实际调用','只放独立报告卡片。编辑、重画或指向已有讲解只能用 ask_board，讲新内容按正常讲解方式')}:tool;
+// A router that has no page to act on sees exactly the old tool definitions
+// and instructions. The live call and the offline comparison share this gate.
+export function withBoardRoute(input, active) {
+  if (!input.tools.some(t=>t.name===BOARD_REQUEST.name)) return input;
+  if (!active) return {...input,tools:input.tools.filter(t=>t.name!==BOARD_REQUEST.name)};
+  return {...input,tools:input.tools.map(withBoardRequest),notes:[input.notes,BOARD_FOLLOW_UP].filter(Boolean).join('\n')};
+}
 export const TOOLS=[
  VOICE_TASK_CONTROL_TOOL,
  {type:'function',name:'read',description:'直接读取工作目录中的文件。文件名区分大小写，AGENTS.md 是指引文件；可用 offset/limit 分页。',parameters:object({path:str,offset:{type:'integer',minimum:1,maximum:100000},limit:{type:'integer',minimum:1,maximum:300}},['path'])},
@@ -66,7 +95,7 @@ export function withExecutionLines(tool) {
   }}};
 }
 export function validateTool(name,args){
- let tool=name==='exec'&&(Object.hasOwn(args??{},'completionLine')||Object.hasOwn(args??{},'failureLine'))?withExecutionLines(TOOLS.find(t=>t.name==='exec')):Object.hasOwn(args??{},'use_current_location')&&['delegate_to_v','openclaw_agent_control'].includes(name)?(name==='delegate_to_v'?LOCATION_DELEGATE_TOOL:LOCATION_CONTROL_TOOL):[...TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,LESSON_TOOL,IMPROV_TOOL,PLACES_TOOL,ROUTE_TOOL].find(t=>t.name===name);if(!tool)throw Error('不支持这个工具');
+ let tool=name==='exec'&&(Object.hasOwn(args??{},'completionLine')||Object.hasOwn(args??{},'failureLine'))?withExecutionLines(TOOLS.find(t=>t.name==='exec')):Object.hasOwn(args??{},'use_current_location')&&['delegate_to_v','openclaw_agent_control'].includes(name)?(name==='delegate_to_v'?LOCATION_DELEGATE_TOOL:LOCATION_CONTROL_TOOL):[...TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,LESSON_TOOL,BOARD_REQUEST,IMPROV_TOOL,PLACES_TOOL,ROUTE_TOOL].find(t=>t.name===name);if(!tool)throw Error('不支持这个工具');
  if(Object.hasOwn(args??{},'use_camera_frame'))tool=withCameraFrame(tool);
  if(!args||typeof args!=='object'||Array.isArray(args))throw Error('工具参数必须是对象');
  // Realtime models sometimes serialize a whole number as text ("120"). Accept the

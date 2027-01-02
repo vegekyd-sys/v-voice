@@ -140,7 +140,9 @@ export function refineCueOp(op, {said = '', trigger = '', raw = null, unscripted
   }
   const source = raw.block, own = Number.isInteger(source.cue) ? source.cue : null;
   const hang = (item, inherit = own) => {
-    const {cue, q, ...rest} = item ?? {};
+    // Only objects carry cues. Preserve plain table headings, formula parts and list entries.
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    const {cue, q, ...rest} = item;
     const at = Number.isInteger(cue) ? cue : inherit;
     const words = at === null ? '' : quote(at);
     return words ? {...rest, q: words} : rest;

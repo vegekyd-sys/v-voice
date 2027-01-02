@@ -287,6 +287,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-board.20270102.1',date:'2027-01-02',
+    title:'讲解页可以接着改了',status:'released',
+    items:[
+      '听到一半，可以说“把这几项排成表，图片留着”。接着补一列、换张图或撤销上一步，都能在同一页完成。',
+      '说出名字，让 V 指给你看或圈出重点。配图上的标记，点开放大也能看到。',
+      '想听细节，可以接着问“刚加的这项是什么意思”。只想看变化，也可以说“只改图，不用讲”。',
+    ],
+  },
+  {
     version:'voice-x.20270101.3',date:'2027-01-01',
     title:'iPhone 上也能选 X',status:'released',
     items:[

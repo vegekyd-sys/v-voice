@@ -2,7 +2,7 @@ import {TURN_GUIDANCE} from './live-dialogue-policy.mjs';
 import {toolBriefs} from './capabilities.mjs';
 import {randomUUID} from 'node:crypto';
 import {compactSearchResult,plainText as plain,searchDigest,memoryDigest,shanghaiDate,TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
-import {processExited} from './tools.mjs';
+import {isVisualBoardReceipt,processExited} from './tools.mjs';
 import {ApiVideoLeg} from './gpt-live-api-video.mjs';
 import {GptLivePeer} from './gpt-live-peer.mjs';
 import {GPT_LIVE_SELF_TOOL} from './gpt-live-router.mjs';
@@ -80,6 +80,7 @@ export function gptLiveDelegationPolicy(names,{display=true,depth=false}={}){
     '- 用户自己的事或最近的事，拿不准要不要查，就查。',
     '- 来电者提到你这通电话里还没有资料的人（名字、小名、“我儿子”“我爸”这类称呼）、他的公司和项目、他的计划和安排：先委派去查记忆再答，不要猜是谁、多大、在做什么，也不要当成同名的名人或一个数字。问题没点名、可要答好得先知道这些（带孩子去哪玩、他公司的项目接下来怎么做）也一样，先查。听不懂某个叫法指什么，也先委派去查，不先反问；查了没有再问。查记忆只要一两秒。',
     thinks?'':'- 讨论他的项目、公司或计划（下一步做什么、先做哪个）：先委派去查它现在的进展、卡点和最近的决定，拿到后再给有取舍的看法——选哪个、为什么、代价是什么，用查到的事实撑住，不泛泛地列方向。',
+    has('ask_board')&&display?'- 要在已有讲解画面上修改、换配图、换画法、重画、撤销、圈、指、翻回去，必须委派，一句话说清原页目标和完整要求。按对话目的回应。加入新对象、比较或探究时拿到结果直接讲内容，详略听用户的。纯操作简短应声一次，已应声不复述，失败只说卡点。问原文优先照读最新画面，页顶只读页顶大标题原文，不加区块标题，不确定委派查询。讲解用的表和流程图会随讲解出现，用户没有要求单独创作时，不另生成图片，不开直播。':'',
     has('explain_on_board')?'- 用户要你讲解、解释、科普、介绍一个东西（原理、来历、为什么、是什么、有什么区别），要你讲个故事，要看图（配上图、找几张图、给我看看），或者说没听懂、换个说法、再讲一遍：委派给后台准备讲解稿，不要自己直接讲——只有讲稿才带得出画面和图片。':'',
     thinks?'- 用户问你的看法、要你出主意、做判断、比较取舍、定计划、问下一步怎么做，或者在跟你认真讨论、反驳你、让你展开说：委派出去，几秒后会拿到想好的话（结合了他的记忆、最近在做的事和网上的资料），比你凭第一反应答得深。委派时先用你自己的话说一句很短的话，不说内容。':'',
     has('end_call')?'- 用户说再见、拜拜、先这样、挂了吧，要结束这通电话：必须委派给后台去挂断——你自己说“拜拜”并不会挂断电话。先委派，收到确认后只说一句简短的告别。讨论挂断功能、转述别人的告别、换话题继续聊都不算。':'',
@@ -344,7 +345,7 @@ export class GptLiveBridge {
   // A line the service wants said as it is (task progress, a notice).
   speakProgress(text){this.append(verbatim(String(text).slice(0,1200)),{channel:'speakable'});}
   updateTerminalContext(text,previous){
-    this.request.instructions=this.request.instructions.replace(previous,text);
+    this.request.instructions=this.request.instructions.replace(previous,()=>text);
     this.append(`[设备状态更新，仅供参考，不用念出来]\n${text}`,{channel:'commentary'});
   }
   // A client-side (or host-side) interruption. The model stops by itself when it
@@ -613,7 +614,7 @@ export class GptLiveBridge {
     // says itself stay the model's to delegate.
     void guess.choice.then(choice=>{
       const duringTask=(working||telling)&&!UNPROMPTED_NEVER.has(choice?.name);
-      if(!choice||choice.via==='fallback'||!(choice.name==='explain_on_board'||(typed||duringTask)&&![GPT_LIVE_SELF_TOOL.name,'end_call'].includes(choice.name)))return;
+      if(!choice||choice.via==='fallback'||!(choice.name==='explain_on_board'||choice.name==='ask_board'||(typed||duringTask)&&![GPT_LIVE_SELF_TOOL.name,'end_call'].includes(choice.name)))return;
       const timer=setTimeout(()=>{
         if(this.closed||this.guess!==guess)return;
         this.guess=null;this.serve(text);
@@ -779,9 +780,33 @@ export class GptLiveBridge {
       this.append(entry.own?'电话马上挂断。你已经道过别了：现在只说两三个字（比如“拜拜～”），说完就停。':'电话马上挂断。现在只说一句很短的告别（比如“好，拜拜～下次聊”），说完就停，不要再提别的事。',{...this.on(id),channel:'speakable'});
       return;
     }
-    const text=gptLiveResultText(entry.name,result);
+    // A speculative read can finish after Live has already read the exact
+    // page text from its silent context. A second spoken answer is redundant.
+    // A delegated request, a correction and every change still get a receipt.
+    if(entry.name==='ask_board'&&entry.own&&result?.changed===false){
+      const said=this.history.slice(this.history.findLastIndex(t=>t.role==='user')+1).filter(t=>t.role==='assistant').map(t=>t.text);
+      if(this.turnOpen)said.push(gptLiveText(this.replyText));
+      const value=String(result.result??'').match(/^(?:页顶大标题)?原文"([^"]+)"$/u)?.[1];
+      // The printed list may include its own ordinal ("3. 系好丝带").
+      // Ignore only that marker when the complete body has already been
+      // spoken. Keep headings, decimal numbers and requested numbering.
+      const body = value && result.result.startsWith('原文"') &&
+        !/编号|序号|数字|第几|numbering|item number/iu.test(entry.text) &&
+        value.match(/^[1-9]\d?(?:[.．]\s+|[、)]\s*)(\p{L}.+)$/u)?.[1];
+      if(value&&said.some(line=>{
+        const spoken=line.trim().replace(/[。！？!?]+$/u,'');
+        return spoken===value || spoken===body;
+      }))return;
+    }
+    const visualOnly=isVisualBoardReceipt(entry.name,result);
+    const text=visualOnly?result.result:gptLiveResultText(entry.name,result);
     // (Kept for a call that follows this one if it is cut: what was found is not looked up again, nor contradicted from memory.)
     this.found=[...(this.found??[]),{name:entry.name,text:Array.from(text).slice(0,1500).join('')}].slice(-2);
+    if(visualOnly){
+      this.append(`画面已更新，供追问时参考，不要念出来。\n${text}`,{...this.on(id),channel:'commentary',whole:true});
+      if(result.ack)this.append(verbatim(result.ack),{...this.on(id),channel:'speakable'});
+      return;
+    }
     this.append(`${entry.name}：${text}${Array.from(text).length>=200?this.answerNow():''}`,{...this.on(id),channel:'speakable',whole:true});
   }
   fail(message){if(this.closed)return;this.reject?.(Error(message));this.request.onError?.(Error(message));this.close();}

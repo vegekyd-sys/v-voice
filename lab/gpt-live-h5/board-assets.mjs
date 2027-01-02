@@ -12,7 +12,7 @@
 // Nothing here decides what V does: the shelf records what the call's own
 // tools did and tells the same facts to everyone who needs them.
 import {mediaReferences} from './media-references.mjs';
-import {scenePictures} from './board-scene.mjs';
+import {photoName, scenePictures} from './board-scene.mjs';
 
 const OWNER_TTL_MS = 30 * 60000, MAX_ASSETS = 24;
 export const ASSET_ID = /^a[1-9]\d{0,2}$/u;
@@ -370,6 +370,8 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
     value.swaps++;
     const started = now(), key = photo.query;
     photo.fits = false;
+    // Remove locations on the rejected image before searching for a substitute.
+    if (director?.dialogue) director.unpin?.(heirOf(owner), key);
     photo.replacing = (async () => {
       let tries = 0, outcome = 'gone', reason = why, holdingWrong = false;
       try {
@@ -418,6 +420,40 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
      * as looked at and right.
      */
     again: null,
+    alternative: null,
+    // Unlike a rejected search hit, a request for another illustration
+    // leaves the current one valid. Stage the bytes before changing any
+    // reference. The director commits only while the turn still owns the page.
+    async prepareSwap(owner,{query,name,words,exclude,signal}) {
+      if(!api.alternative || signal?.aborted)return null;
+      const value=row(owner), previous=value.photos.find(photo=>photo.query===query);
+      const search=previous && searches.get(previous);
+      const subject=bounded(name || previous?.name || photoName(query),24);
+      // On “another one” don't just cycle back to the picture the user
+      // replaced last. Keep this history on this call's bounded shelf.
+      const seen=value.photos.filter(p=>p.name===subject || photoName(p.query)===photoName(query));
+      const skip=[...new Set([...(exclude ?? []), ...seen.map(p=>p.query)])];
+      const started=now(),rejected=[];
+      for(let attempt=0;attempt<2 && !signal?.aborted;attempt++) {
+        const staged=await api.alternative(query,{words,signal,subject,exclude:skip,rejected,...search && {search}});
+        if (!staged?.picture?.bytes?.length || signal?.aborted || value!==owners.get(owner))break;
+        const {picture}=staged;
+        const checked=see ? await see({bytes:picture.bytes,type:picture.type,check:{query:words||photoName(query),name:subject},signal}).catch(()=>null) : null;
+        if (signal?.aborted || value!==owners.get(owner)) break;
+        if (checked && !checked.fits){rejected.push(picture);continue;}
+        return {query:staged.query,fingerprint:staged.fingerprint,commit(){
+          staged.commit();
+          api.found(owner,{query:staged.query,name:subject,search,checked:checked || false});
+          if(checked)void Promise.resolve(api.confirm?.(staged.query)).catch(()=>{});
+          const replacement=value.photos.find(photo=>photo.query===staged.query);
+          audit({type:'board.photo-swap',voiceSessionId:owner,photo:replacement?.id,why:'asked',outcome:'replaced',
+            tries:attempt+1,durationMs:now()-started});
+        }};
+      }
+      audit({type:'board.photo-swap',voiceSessionId:owner,photo:previous?.id,why:'asked',outcome:'retained',
+        tries:Math.min(2,rejected.length+1),durationMs:now()-started});
+      return null;
+    },
     confirm: null,
     /**
      * The caller or V said a photograph on the board is not the thing (the board's director heard it): it is
@@ -434,16 +470,20 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       return (value?.photos ?? []).filter(photo => wanted.has(photo.query)).slice(-8).map(photo => ({img: photo.query, ...(photo.see ? {see: bounded(photo.see, 40)} : {}), ...(photo.fits === false ? {wrong: true} : {}), ...(photo.swapped ? {swapped: true} : {})}));
     },
     /** The page has been given a photograph the board asked for: it is something V can now work from. */
-    found(owner, {query, name = '', search} = {}) {
+    found(owner, {query, name = '', search, checked} = {}) {
       const value = row(owner), key = bounded(query, 60);
       if (!key || value.photos.some(photo => photo.query === key)) return;
       const photo = {id: `p${++value.shots}`, kind: 'image', state: 'ready', query: key, name: bounded(name || key, 24), url: '', source: 'search'};
+      if (checked!==undefined) {
+        photo.swapped=true;
+        if(checked){photo.fits=checked.fits;photo.see=checked.see;}
+      }
       if (typeof search==='function') searches.set(photo,search);
       value.photos.push(photo);
       while (value.photos.length > MAX_PHOTOS) value.photos.shift();
       changed(owner, value);
       // Looked at once, two at a time: V is told when what came back is not the thing it was searched for.
-      if (see && api.picture && value.checks < 40) {
+      if (checked===undefined && see && api.picture && value.checks < 40) {
         const lane = value.checks++ % 2, started = now();
         const check = async () => {
           let found = null;
@@ -708,7 +748,7 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       // (With the found photographs things were made from, so a frame can show what it is being made of.)
       const sources = pictures(value).filter(photo => photo.url && value.assets.some(asset => asset.from === photo.id || asset.refs?.includes(photo.id))).map(photo => ({id: photo.id, kind: 'image', state: 'ready', url: photo.url, name: photo.name, source: 'search', at: 0}));
       // (`photos`: every found photograph by what the board calls for it, so the page can say which one was tapped.)
-      return {call: String(owner).slice(0, 8), assets: [...sources, ...value.assets.map(card)], photos: value.photos.map(photo => ({id: photo.id, query: photo.query, name: photo.name, ...(photo.v ? {v: photo.v} : {}), ...(photo.gone ? {gone: true} : {})})), picked: value.picked, busy: value.assets.some(asset => asset.state === 'making') || value.photos.some(photo => photo.replacing), stamp: value.stamp};
+      return {call: String(owner).slice(0, 8), assets: [...sources, ...value.assets.map(card)], photos: value.photos.map(photo => ({id: photo.id, query: photo.query, name: photo.name, ...(photo.v ? {v: photo.v} : {}), ...(photo.gone ? {gone: true} : {}), ...(director?.dialogue && photo.fits === false ? {wrong: true} : {})})), picked: value.picked, busy: value.assets.some(asset => asset.state === 'making') || value.photos.some(photo => photo.replacing), stamp: value.stamp};
     },
     /** The caller tapped a thing: "this one" is that one until another is tapped. */
     pick(owner, id) {
@@ -740,6 +780,17 @@ export function createAssetShelf({director = null, see = null, now = Date.now, a
       await api.lend(owner, `--image ${id}`);
       const photo = pictures(value).find(item => item.id === id);
       return photo?.url && photo.until >= now() ? photo.url : '';
+    },
+    // A lookup can start before the browser gets its first picture. Revision
+    // zero identifies that first image, null means no mark is permissible.
+    photoVersion(owner, query) {
+      const photo = owners.get(owner)?.photos.find(p => p.query === query);
+      return photo?.gone || photo?.replacing || photo?.fits === false ? null : photo?.v ?? 0;
+    },
+    /** A search hit alone says nothing about whether the phone could display it. */
+    photoShown(owner, query) {
+      const value = owners.get(owner), photo = value?.photos.find(p => p.query === query);
+      return Boolean(photo && !photo.gone && photo.fits !== false && !photo.replacing && value.visible?.includes(photo.id));
     },
     /** The page has the thing on screen (its picture loaded). */
     visible(owner,ids) {

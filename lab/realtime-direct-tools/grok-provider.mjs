@@ -1,4 +1,5 @@
 import {TOOL_RESULT_MAX_BYTES} from './search-result.mjs';
+import {isVisualBoardReceipt} from './tools.mjs';
 import {createHash} from 'node:crypto';
 // xAI's documented speech-to-speech API. Credentials never cross the H5 relay.
 export const GROK_VOICE_MODEL = 'grok-voice-3.0';
@@ -101,7 +102,7 @@ export class GrokVoiceBridge {
   sendAudio(audio){if(this.ready)this.send({type:'input_audio_buffer.append',audio:audio.toString('base64')});}
   sendUserMessage(text){this.send({type:'conversation.item.create',item:{type:'message',role:'user',content:[{type:'input_text',text}]}});this.send({type:'response.create'});}
   updateTerminalContext(text,previous){
-    this.request.instructions=this.request.instructions.replace(previous,text);
+    this.request.instructions=this.request.instructions.replace(previous,()=>text);
     this.send({type:'session.update',session:{instructions:[this.request.instructions,this.expressiveTags?GROK_EXPRESSIVE_INSTRUCTIONS:''].filter(Boolean).join('\n\n')}});
   }
   triggerGreeting(text){this.sendUserMessage(text);}
@@ -171,13 +172,17 @@ export class GrokVoiceBridge {
     const call=this.calls.get(id);if(!call||this.closed)return;
     const batch=this.batches.get(call.batchKey);if(!batch||batch.results.has(id))return;
     const output=JSON.stringify(result);if(Buffer.byteLength(output)>TOOL_RESULT_MAX_BYTES)throw Error('工具结果过大，请分页读取');
+    if(isVisualBoardReceipt(call.name,result)&&!result.ack)batch.visualOnly=true;
     batch.results.set(id,output);this.flush(call.batchKey);
   }
   flush(key){
     const batch=this.batches.get(key);
     if(!batch?.terminal||batch.results.size!==batch.ids.length)return;
     for(const id of batch.ids)this.send({type:'conversation.item.create',item:{type:'function_call_output',call_id:id,output:batch.results.get(id)}});
-    this.batches.delete(key);this.send({type:'response.create'});
+    this.batches.delete(key);
+    // Always return the function output. Only a single visible action has
+    // no need for a further spoken response from the provider.
+    if(!batch.visualOnly||batch.ids.length!==1)this.send({type:'response.create'});
   }
   fail(message){if(this.closed)return;this.reject?.(Error(message));this.request.onError?.(Error(message));this.close();}
   close(){if(this.closed)return;this.closed=true;this.ready=false;this.captions.clear();clearTimeout(this.timer);this.socket?.close();this.reject?.(Error('通话已关闭'));this.request.onClose?.('completed');}

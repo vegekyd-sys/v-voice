@@ -57,6 +57,38 @@ export function memoryDigest(details,{whole=false}={}){
   return `个人记忆里的相关记录（只作事实依据；记录写的是当时的情况，不一定是现在的状态）：\n${(whole?results:results.slice(0,6)).map((row,index)=>`${index+1}. ${from(row)?`［${from(row)}］`:''}${plainText(row?.snippet??row?.text??row?.content,whole?0:MEMORY_SNIPPET_MAX_CHARS)}`).join('\n')}`;
 }
 
+// Only the current utterance owns its research. Collect parallel completions
+// by tool id, not by arrival order. Build an excerpt lazily, only if this
+// utterance actually asks the board to use it. Do not retain private tools.
+export function boardResearch() {
+  const turns=new WeakMap();
+  return {
+    add(turn,id,result) {
+      const group=turns.get(turn) ?? new Map();
+      if (!group.has(id) && group.size>=24) group.delete(group.keys().next().value);
+      group.set(id,result);
+      turns.set(turn,group);
+    },
+    excerpt(turn) {
+      const group=turns.get(turn);
+      if (!group) return;
+      // Give every search a share. Spare space from short results goes
+      // back to longer ones; duplicates should not crowd out another item.
+      const sources=[...new Set([...group.values()].map(value=>searchResultText('web_search',value)).filter(Boolean))];
+      if (!sources.length) return;
+      const excerpts=[];
+      let room=11200;
+      for (const [i,text] of sources.sort((a,b)=>a.length-b.length).entries()) {
+        const limit=Math.min(2800,Math.floor(room/(sources.length-i))-2);
+        const snippet=text.length>limit ? text.slice(0,limit-1).replace(/[\uD800-\uDBFF]$/u,'')+'…' : text;
+        excerpts.push(snippet);
+        room-=snippet.length+2;
+      }
+      return excerpts.join('\n\n');
+    },
+  };
+}
+
 export const shanghaiDate=(now=new Date())=>now.toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
 const WEEKDAYS=['日','一','二','三','四','五','六'];
 /** "2026-12-12 星期六 10:46" in Shanghai: what "now" is for the caller. */

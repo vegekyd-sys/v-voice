@@ -3,6 +3,10 @@
 // audio path, and has no tools, permissions or say in what V does. Its output
 // is validated line by line (board-scene.mjs) before anything reaches a page.
 import {BOARD_LIMITS, PAGE_BLOCKS, applyOp, createLineParser, emptyScene, heroPhoto, loose, normalizeOp, pictureSubjects, quoteHead, placeSummary, sceneDigest, scenePictures, zoneDigest, zoneId} from './board-scene.mjs';
+import {createBoardDocument} from './board-document.mjs';
+import {asksForPhotoChange, comparisonCaution, comparisonText, mentionsPhotos, pageContext, photoRequest, planBoardRequest, simplePhotoChange, tableFromDocument} from './board-dialogue.mjs';
+import {previousRevision, rememberIllustration, rememberRevision, revisionView} from './board-revision.mjs';
+import {BASE_BLOCKS} from './board-kit.mjs';
 import {albumPicture} from './board-album.mjs';
 import {clauseOf, clauses} from './board-clause.mjs';
 import {appendFile, mkdir} from 'node:fs/promises';
@@ -45,17 +49,7 @@ export const BOARD_INSTRUCTIONS = `你是 V 的「画面导演」。V 正在和�
 {"op":"clear"} 只有用户明确说不要画面了才用。闲聊、道谢时保留现有画面，输出 none。
 
 # 区块（block.t）
-steps   {"id","t":"steps","h"?,"items":[条目]} 有先后的过程、时间顺序的安排
-list    {"id","t":"list","h"?,"items":[条目]} 并列的要点
-compare {"id","t":"compare","h"?,"cols":[{"id","h","tag"?,"points":["…"],"icon"?,"mark"?,"q"?}]} 2 到 3 个选项，每个一张纸并排；tag 是盖在上面的一个词，如「推荐」
-stats   {"id","t":"stats","items":[{"id","label","value","unit"?,"note"?,"mark"?,"q"?}]} 几个关键数字，写得很大
-bars    {"id","t":"bars","h"?,"unit"?,"items":[{"id","label","value":数字,"q"?}]} 数量之间的比较
-table   {"id","t":"table","h"?,"cols":["…"],"rows":[["…"]]} 多个对象在几个维度上的取值
-flow    {"id","t":"flow","h"?,"nodes":[{"id","label","sub"?,"icon"?,"q"?}],"edges":[["起点id","终点id","标注"?]]} 有分叉、汇合或回路的关系
-sticky  {"id","t":"sticky","text","tone"?} 贴在页边的便签：一句结论、提醒，或 V 的一句小评语，不超过 30 个字
-photo   {"id","t":"photo","query","caption"?} 一张真实照片，贴在页边
-
-条目是 {"id","h","d"?,"icon"?,"img"?,"mark"?,"q"?}。compare 的每个选项和 flow 的每个节点也可以带 img。
+${BASE_BLOCKS}
 
 img：这一条讲的那个东西的图。写它的通用名称（如「皮卡丘」「杰尼龟」「iPhone 17」「故宫」），系统会去找一张它的图贴在这一条旁边。讲的是看得见、叫得出名字的东西时就配：角色、动物、地点、人物（公众人物）、产品、食物、作品。按讲解需要配图，系统负责分页。有 img 就不用再写 icon。
 
@@ -122,6 +116,28 @@ function namedAlbum(notes, requested) {
   return items.length && (notes.partial || !requested || items.length === requested) ? items : null;
 }
 
+// A narrator's drawing hints can be out of phase with its speech. Give
+// the illustrator the full script first and flag lines without an obvious
+// anchor anywhere in the hints. Only the illustrator decides which of
+// these lines describe subjects (as opposed to transitions or questions).
+function illustrationNotes(notes, review) {
+  const {title,lines}=notes;
+  if (!review || !Array.isArray(lines) || lines.length<2) return {title,lines};
+  const suggestions=lines.map(line=>loose(line.show || '')).filter(Boolean);
+  if (!suggestions.length) return {title,lines};
+  const anchors=new Set();
+  for (const s of suggestions) for (let i=0;i<=s.length-4;i++) anchors.add(s.slice(i,i+4));
+  const uncovered=[];
+  for (const {say} of lines) {
+    const words=loose(say || '');
+    if (words.length<4) continue;
+    let seen=false;
+    for (let i=0;i<=words.length-4 && !seen;i++) seen=anchors.has(words.slice(i,i+4));
+    if (!seen) uncovered.push(say);
+  }
+  return {title,lines,...uncovered.length && {uncovered:bounded(uncovered.join('\n'),680)}};
+}
+
 /** A lesson's script that asks for a picture to be drawn (a line's hint reads「现画：…」). */
 const drawsInNotes = notes => (notes?.lines ?? []).some(line => /现画/u.test(String(line?.show ?? '')));
 /** A lesson's script that shows photographs: a line's hint names a photo, a pictured item or a page of pictures
@@ -177,12 +193,119 @@ export function boardRequest({trigger, scene, turns, evidence, notes = null, rec
   });
 }
 
-/**
- * One director per service. `complete({messages, signal})` yields text chunks.
- * Each owner (a voice session) has its own scene; a new run for the same owner
- * retires the one still writing.
- */
+// A native voice can still send the original request-only schema. Keep
+// its explicit speech/quiet overrides when neither side supplied a policy.
+const literalReply = words => String(words ?? '').replace(/[\s\p{P}]/gu, '');
+const quietAction = /(?:不用|别|不要)(?:再)?(?:说|念|读|讲|出声|回复|播报|复述|解释|确认|回应)|静默|静音|silently|no need to (?:speak|read)|don't (?:speak|say)/iu;
+function visualEdit(plan, ask, answer) {
+  if (!plan.write || plan.read) return false;
+  if (answer) return answer !== 'explain';
+  // Quoted copy or a dictated heading can itself be a question.
+  const words = String(ask ?? '').replace(/[“「『"][^”」』"]*[”」』"]/gu,'')
+    .replace(/(?:标题|名字|标注|文字)(?:给我|帮我)?(?:改|换|写)(?:成|为|叫)[^，。！？,!?]*/gu,'');
+  const rest = words.replace(quietAction,'');
+  if (/告诉我|解释|讲讲|讲一下|讲一遍|说说|说一下|说一声|(?:念|读)(?:给|出|一下|一遍)|边.{0,8}边(?:说|讲|念|读)|复述|播报|\b(?:explain|tell me|read|say|describe|aloud)\b/iu.test(rest)) return false;
+  if (rest !== words) return true;
+  return !plan.speak && !/为什么|为啥|怎么回事|什么意思|多少|是什么|\b(?:why|what)\b/iu.test(words);
+}
+
+// The wire revision advances for every stroke. Conversation continuity
+// follows the actual content, without weakening freshness checks at commit.
+// Streaming pins/marks and focus moves share the immutable blocks array.
+const samePaper=(a,b)=>a===b || Boolean(a && b && a.serial===b.serial && a.title===b.title &&
+  a.pending===b.pending && a.blocks===b.blocks);
+const wantsPhotos = (ask,request='',pending) => photoRequest(ask,request,pending) && mentionsPhotos(ask+request);
+
 const itemsOf = block => block.t === 'compare' ? block.cols : block.t === 'flow' ? block.nodes : block.items ?? [];
+// Keep only structural diagnostics. A later complaint about a missing
+// picture should be distinguishable from the loss of the entire block.
+function pageStructure(scene) {
+  return scene.blocks.map(b=>[b.t, b.sides?.length ?? b.cols?.length ?? itemsOf(b).length,
+    (b.sides ?? itemsOf(b)).filter(item=>item?.img).length + Number(b.t==='photo')]);
+}
+
+// A capped extract of the committed blocks reaches the speaker immediately,
+// including native providers that must delay their next screen notification.
+function changedContent(before, scene) {
+  const blocks=scene.blocks.filter(b=>{
+    const old=before?.blocks.find(item=>item.id===b.id);
+    return !old || JSON.stringify(old)!==JSON.stringify(b);
+  });
+  // One request can edit several kinds of content. Preserve page order
+  // and project every changed region through the same visible fields.
+  return blocks.length ? pageContext({scene:{...scene,blocks},previous:before}) : '';
+}
+
+// An illustrator may repeat a requested single grid as a side-by-side
+// comparison. Two copies can diverge on the next edit. Only discard the
+// duplicate when the complete matrix agrees, including after transposition.
+function repeatsComparison(a, b, ask) {
+  if (a.t === b.t) return false;
+  const [table, vs] = a.t === 'table' ? [a, b] : [b, a];
+  if (table.t !== 'table' || vs.t !== 'versus' || vs.sides.some(side => side.img) ||
+      table.h && vs.h && table.h !== vs.h) return false;
+  const grid = [['', ...table.cols.slice(1)], ...table.rows];
+  const other = [['', ...vs.sides.map(side => side.h)], ...vs.items.map(row => [row.h, ...row.cells.map(comparisonText)])];
+  const tidy = text => text.replace(/\s+/gu, '');
+  const matches = transpose => {
+    if (grid.length !== (transpose ? other[0].length : other.length) ||
+        grid[0].length !== (transpose ? other.length : other[0].length)) return false;
+    // A spoken "可以用…，只讲…人数" may be headed 可用人数 in the
+    // opening grid and 人数 in the script. Allow one abbreviated metric
+    // only, never an option, a different title, or a different value.
+    let abbreviated = false;
+    return other.every((row, y) => row.every((value, x) => {
+      const full = tidy(transpose ? grid[x][y] : grid[y][x]), short = tidy(value);
+      if (full === short) return true;
+      if (!y || x || abbreviated || !table.h || table.h !== vs.h || vs.items.length < 2 ||
+          short.length < 2 || full !== '可用' + short || !ask.includes(short) || !/可(?:以)?用/u.test(ask) ||
+          ask.includes(full) || vs.items.some(item => tidy(item.h) === full)) return false;
+      abbreviated = true;
+      return true;
+    }));
+  };
+  return matches(false) || matches(true);
+}
+// The opening sketch can be a bar chart, followed by the requested
+// table of the exact same data. Two independent copies would leave
+// stale values after an edit. Only reuse a slot when every label,
+// measurement and unit agrees on the same turn.
+function repeatsSeries(a, b) {
+  const [table, chart] = a.t === 'table' ? [a,b] : [b,a];
+  if (table.t !== 'table' || table.cols.length !== 2 || chart.t !== 'bars' ||
+      table.rows.length !== chart.items.length) return false;
+  const tidy = v => String(v ?? '').normalize('NFKC').replace(/\s+/gu,'');
+  const column = tidy(table.cols[1]), unit = tidy(chart.unit);
+  const base = v => tidy(v).replace(/\([^()]+\)$/u,'');
+  if (chart.h && base(chart.h) !== base(column) && base(chart.h) !== base(table.h)) return false;
+  const cells = new Map(table.rows.map(([k,v])=>[tidy(k),tidy(v)]));
+  if (cells.size !== table.rows.length) return false;
+  for (const item of chart.items) {
+    const label = tidy(item.label), cell = cells.get(label), n = String(item.value);
+    if (!cell || cell !== n+unit && !(unit && column.endsWith('('+unit+')') && cell === n)) return false;
+    cells.delete(label);
+  }
+  return true;
+}
+// A completed illustration sometimes contains only the title. Only recover
+// a complete, explicitly requested sequence, verbatim from the final speech.
+function spokenSteps(ask, said) {
+  const count = ask.match(/(?<![第十\d])([一二三四五六七八九十]|\d{1,2})个?(?:阶段|步骤|步|项)/u);
+  if (!count) return null;
+  const number = s => Number(s) || '一二三四五六七八九十'.indexOf(s) + 1;
+  const marks = [...said.matchAll(/第([一二三四五六七八九十]|\d{1,2})(步|项|阶段)/gu)];
+  if (marks.length < 2 || marks.length !== number(count[1]) || marks.length > BOARD_LIMITS.items) return null;
+  const items = [];
+  for (const [i, mark] of marks.entries()) {
+    if (number(mark[1]) !== i + 1 || mark[2] !== marks[0][2]) return null;
+    const line = said.slice(mark.index + mark[0].length, marks[i+1]?.index).trim();
+    const pair = line.match(/^[、，,\s]*([^：:，,。！？!?；;\n]{1,32})[：:]\s*([^。？！!?\n]{1,120}[。！？!?])$/u);
+    const h = pair?.[1].trim();
+    if (!h) return null;
+    items.push({h, d:pair[2], q:h});
+  }
+  return {op:'put',block:{id:'spoken',t:'steps',items}};
+}
 // Whether `next` is `old` with more on it: same kind, same photograph, the same items in the same order first.
 const growsFrom = (old, next) => old.t === next.t && (old.t !== 'photo' || old.query === next.query)
   && itemsOf(old).every((item, index) => itemsOf(next)[index]?.id === item.id);
@@ -342,7 +465,12 @@ export async function* hedged(complete, {messages, signal, standby}, afterMs = 2
  * `eye: {find(query), see({shots, said, signal, from, to})}` (board-eye.mjs): after a streamed run the
  * page's pictures are looked at and the places V talks about are pinned on them (scene.pins).
  */
-export function createBoardDirector({complete, now = Date.now, audit = () => {}, record = () => {}, maxOwners = 64, defers = () => false, illustrate = null, stream = null, prefetch = null, hedgeMs = 2500, eye = null, hear = null} = {}) {
+/**
+ * One director per service. `complete({messages, signal})` yields text chunks.
+ * Each owner (a voice session) has its own scene; a new run for the same owner
+ * retires the one still writing.
+ */
+export function createBoardDirector({complete, now = Date.now, audit = () => {}, record = () => {}, maxOwners = 64, defers = () => false, illustrate = null, stream = null, prefetch = null, hedgeMs = 2500, eye = null, hear = null, followUps = false, documents = false} = {}) {
   // The call's shelf of made things (board-assets.mjs), set by the service once both exist.
   let shelf = null;
   // The places looked up in each call (board-places.mjs createPlaceShelf): the illustrator may put them on a page.
@@ -353,23 +481,64 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
   // How a page drawn by the stream follows the voice (cues the model wrote) and whether it has the canvas's pointer.
   const flags = {...(stream?.cue ? {cue: true} : {}), ...(stream?.canvas ? {canvas: true} : {})};
   const owners = new Map();
+  const watches = new Map();
+  const notify = (id, row, viewChanged = false) => {
+    if (!followUps || owners.get(id) !== row || (!viewChanged && row.sharedRev === row.scene.rev)) return;
+    row.sharedRev = row.scene.rev;
+    for (const update of watches.get(id) ?? []) update();
+  };
+  // The voice turn, not the arrival order of the browser's HTTP requests,
+  // releases the board. This also prevents an acknowledgment from redrawing it.
+  const releaseTurn = row => {
+    row?.reply?.abort();
+    if (row) row.reply = null;
+  };
   const owner = id => {
     let row = owners.get(id);
     if (!row) {
-      const drop = key => { owners.get(key).controller?.abort(); owners.delete(key); };
+      const drop = key => { releaseTurn(owners.get(key)); owners.get(key).controller?.abort(); owners.delete(key); };
       for (const [key, old] of owners) if (now() - old.touched >= OWNER_TTL_MS) drop(key);
       while (owners.size >= maxOwners) drop(owners.keys().next().value);
-      row = {scene: emptyScene(), evidence: [], controller: null, window: now(), count: 0, touched: now(), heldUntil: 0, heldAt: 0};
+      row = {scene: emptyScene(), ...documents && followUps && {document:createBoardDocument()}, evidence: [], controller: null, window: now(), count: 0, touched: now(), heldUntil: 0, heldAt: 0};
       owners.set(id, row);
     }
     row.touched = now();
     return row;
   };
+  // A provisional heading can precede a voice tool call. Once the illustrator
+  // finishes with a heading alone, that heading is the current page too.
+  const titlePages = new WeakSet();
+  const addressable = scene => scene.blocks.length > 0 || titlePages.has(scene);
+  const viewed = row => {
+    const manual = row.browsing?.rev === row.scene.rev && row.zones?.find(p => p.serial === row.browsing.serial);
+    // The automatic opening title can arrive before a voice's tool call.
+    // Never let a blank preview replace the last actual page in the dialogue.
+    const page = manual || (!addressable(row.scene) && row.zones?.find(p=>p.serial===row.lastPage));
+    return page ? {scene:page, zones:[row.scene,...row.zones].filter(p => p !== page && p.blocks.length)} : row;
+  };
+  const acceptedChoice = (row,words) => {
+    const pick=row.clarify;
+    return pick?.asked && pick.turns===1 && pick.scene===viewed(row).scene && now()-pick.at<45000 &&
+      /^(?:嗯+|对+|对的|没错|是的|是|对没错|就这个|对就是这个|确认|好的?|yes|correct)$/iu.test(literalReply(words))
+      ? pick.step : undefined;
+  };
+  const claimTurn = row => {
+    releaseTurn(row);
+    row.controller?.abort();
+    row.notes = null; row.aheadFor = ''; row.aheadChain = null; row.expectUntil = 0;
+    row.generation = (row.generation ?? 0) + 1;
+    return row.reply = new AbortController();
+  };
   // Every page of a call's canvas, oldest first, and the one V is on.
   const canvasOf = row => ({zones: [...(row.zones ?? []).filter(zone => zone.serial !== row.scene.serial), row.scene].sort((a, b) => a.serial - b.serial), active: zoneId(row.scene)});
   const stateOf = row => ({scene: row.scene, ...(stream || row.zones?.length ? {canvas: canvasOf(row)} : {})});
   // A page with something on it goes onto the canvas beside the others when V moves to another.
-  const shelvePage = row => { row.zones ??= []; if (row.scene.blocks.length) row.zones = [...row.zones.filter(zone => zone.serial !== row.scene.serial), row.scene].sort((a, b) => a.serial - b.serial).slice(-7); };
+  const shelvePage = row => {
+    row.zones ??= [];
+    if (!row.scene.blocks.length) return;
+    row.lastPage = row.scene.serial;
+    row.zones = [...row.zones.filter(zone => zone.serial !== row.scene.serial), row.scene].sort((a, b) => a.serial - b.serial).slice(-7);
+  };
   // Split before list normalization (ten items), and link only pages of this
   // answer. The client follows the chain from its first page as V speaks.
   const appendAlbum = (row, album, items) => {
@@ -402,6 +571,366 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
   const lessonPage = scene => ({...scene, lesson: true, late: true, ...(stream?.cue ? {cue: true} : {})});
   const api = {
     available: Boolean(complete),
+    dialogue: followUps && stream && complete ? {
+      hasPage(id) { const row = owners.get(id); return Boolean(row && addressable(viewed(row).scene)); },
+      context(id, {currentOnly = false} = {}) {
+        const row = owners.get(id);
+        if (!row) return '';
+        const view = viewed(row);
+        // Providers that append screen notices to the conversation already
+        // have the history. Keep the previous titles out of the newest one.
+        const unavailable = new Set([...scenePictures(view.scene)].filter(query => shelf?.photoVersion?.(id, query) === null));
+        if (titlePages.has(view.scene)) return pageContext({scene:view.scene,titleOnly:true}, unavailable);
+        const notice = row.turn?.notice;
+        const receipt = notice?.scene === view.scene ? notice.result : undefined;
+        return pageContext({scene:view.scene, zones:currentOnly ? undefined : view.zones, receipt}, unavailable);
+      },
+      // This identifies the snapshot sent to the bridge, not a model ack.
+      // Keep page contents and the user's words out of this diagnostic.
+      noteSent(id) {
+        const row = owners.get(id);
+        if (!row) return;
+        const page = viewed(row).scene;
+        if (addressable(page)) record({type:'board.context-sent', voiceSessionId:id, rev:row.scene.rev, page:page.serial});
+      },
+      // Only an existing page number of this authenticated call at this
+      // revision. A screen never supplies content or tool arguments.
+      visible(id, serial, rev, metrics) {
+        const row = owners.get(id);
+        if (!row || !Number.isSafeInteger(serial) || rev !== row.scene.rev) return;
+        const before = viewed(row).scene;
+        if (serial === 0 || row.scene.serial === serial) row.browsing = null;
+        else if (row.zones?.some(p => p.serial === serial)) row.browsing = {rev,serial};
+        else return; // A retired page cannot set the current page's viewport.
+        if (metrics) row.document?.screen(viewed(row).scene,metrics);
+        if (viewed(row).scene !== before) {
+          row.heading = null;
+          record({type:'board.view',voiceSessionId:id,rev,page:viewed(row).scene.serial});
+          for (const update of watches.get(id) ?? []) update();
+        }
+      },
+      document(id, markdown) {
+        const table = tableFromDocument(markdown);
+        if (!table) return false;
+        const row = owner(id);
+        claimTurn(row);
+        api.page(id, [{op:'scene',title:table.title},table.op]);
+        return true;
+      },
+      watch(id, update) {
+        const set = watches.get(id) ?? new Set();
+        set.add(update); watches.set(id, set);
+        return () => { set.delete(update); if (!set.size) watches.delete(id); };
+      },
+      said(id, text) {
+        const row=owners.get(id);
+        if (row?.words && text?.trim()) {
+          row.words.reply=bounded(text.trim(),320);
+          row.words.replyPage=viewed(row).scene.serial;
+        }
+        const pick = row?.clarify;
+        if (pick && !pick.turns && text?.trim()) pick.asked = pick.matches(text);
+      },
+      // For an explicit request to replace a photo or a just-confirmed
+      // edit, Ultra can dispatch the existing board tool immediately.
+      action(id, text) {
+        const row=owners.get(id), edit=row?.words;
+        if(!edit || text!==edit.text || edit.scene!==viewed(row).scene || row.reply)return;
+        if(acceptedChoice(row,text))return {request:text};
+        const opening=quietAction.test(edit.ask) ? undefined : /\p{Script=Han}/u.test(edit.ask)?'好，我换一下。':"I'll change it.";
+        // Keep the instant path for an unqualified swap. If the caller
+        // also specified how to respond, let the voice interpret that.
+        if(edit.swap && opening)return {request:edit.ask,opening};
+        // Complex edits still go through the voice model. Offer just the
+        // short acknowledgement if it actually selects the board tool.
+        if(opening && shelf?.prepareSwap && wantsPhotos(edit.ask) && visualEdit({write:true},edit.ask) &&
+            scenePictures(edit.scene).size) return {opening};
+      },
+      turn(id, text) {
+        const row = owners.get(id);
+        if (row) {
+          const last=row.words, scene=viewed(row).scene;
+          // ASR may finalize the noun and the verb as two utterances.
+          // Carry an unfinished noun phrase only on this same page.
+          const continuous=last && (last.scene===scene || row.document && samePaper(last.scene,scene));
+          const joined=text && continuous && now()-last.at<8000 &&
+            /(?:的|这|那)(?:一|几)?张[，。,. ]*$/u.test(last.text) && /^(?:那|这)?(?:个|张)?(?:照片|图|配图)/u.test(text);
+          const ask=joined?(last.text.replace(/[，。,. ]+$/u,'')+text).slice(-600):text;
+          // “再换一张” identifies exactly the last *single* replacement,
+          // never an arbitrary member of a group or a different page.
+          const repeatPhoto = last?.photoPage===scene && now()-last.at<45000 &&
+            /^(?:请|帮我|麻烦)?(?:再|重新)?换(?:另外?)?一?张(?:配图|图|图片|照片)?(?:吧|可以吗)?$/u.test(literalReply(ask))
+            ? last.photo : undefined;
+          const swap=Boolean(ask && shelf?.prepareSwap && (repeatPhoto || simplePhotoChange(ask)) && scenePictures(scene).size);
+          // Keep a bounded, call-local exchange for pronouns, short
+          // confirmations and ASR fragments. Never send it on ordinary speech.
+          const applied=samePaper(last?.applied?.scene,scene) ? last.applied : null;
+          const history = last && now()-last.at<(row.document ? 180000 : 60000)
+            ? [...last.history.slice(row.document ? -5 : -1),{user:bounded(last.text,320),page:applied?.scene.serial ?? last.replyPage ?? last.scene.serial,
+              ...last.reply && {reply:last.reply}, ...applied && {action:applied.action}}] : [];
+          // Failed requests are useful context for a clarification. Bind them
+          // to the same visible version, caller and immediately following turn.
+          const pending=continuous && now()-last.at<60000 ?
+            last.unfinished ?? (row.document && !applied ? last.writing ?? (last.pending && !last.pending.carried ? {...last.pending,carried:true} : undefined) : undefined) : undefined;
+          row.words=text?{text,ask,swap,scene,history,repeatPhoto,pending,at:now()}:null;
+        }
+        if (row?.clarify && ++row.clarify.turns > 1) row.clarify=null;
+        releaseTurn(row);
+        if (row) row.undone = null;
+        if (row?.heading && ++row.heading.turns > 1) row.heading = null;
+      },
+      async ask(id, request, {signal, ask, answer, scope, evidence, onRead, current = () => true} = {}) {
+        if (!['explain','ack','silent'].includes(answer)) answer=undefined;
+        if (!['part','related','page'].includes(scope)) scope=undefined;
+        const row = owners.get(id);
+        if (!row || !addressable(viewed(row).scene)) return {error:'还没有可编辑的讲解内容。讲新主题就照常讲解，不用再查这页；改已有内容才需要确认是哪一页。'};
+        if (typeof request !== 'string' || !request.trim() || request.length > 600) return {error:'请用一句话说清讲解页上的目标和要求。'};
+        const cancelled = {cancelled:true, instruction:'已换轮次，不播报这次操作。'};
+        if (!current() || signal?.aborted) return cancelled;
+        if (now() - row.window > 15 * 60000) { row.window = now(); row.count = 0; }
+        if (++row.count > 400) return {error:'讲解操作过于频繁，请稍后再试。'};
+        // A provider retry of a completed swap must not rotate the
+        // photos a second time, nor emit a second acknowledgement.
+        if (row.words?.done && ask === row.words.text) return row.words.done;
+        const start = now(), reply = claimTurn(row);
+        const before = row.scene, source = viewed(row), initial = source.scene;
+        const samePage=row.words && (row.words.scene===initial || row.document && row.words.scene.serial===initial.serial);
+        if (samePage && row.words.text===ask) ask=row.words.ask;
+        const repeatPhoto = row.words && row.words.ask===ask && row.words.scene===initial ? row.words.repeatPhoto : undefined;
+        const turn=samePage && row.words.ask===ask ? row.words : null;
+        const photo=Boolean(repeatPhoto || asksForPhotoChange(ask??request) ||
+          scenePictures(initial).size && wantsPhotos(ask??request,request,turn?.pending?.photo));
+        // A cancelled request is context for its continuation, never a queued
+        // write. Only a fresh tool call can publish it on the newer turn.
+        if (turn && row.document) turn.writing={request:bounded(request,260),...photo && {photo:true},interrupted:true};
+        const timeout = AbortSignal.timeout(photo ? 18000 : 8000);
+        const stop = AbortSignal.any([reply.signal, timeout, ...signal ? [signal] : []]);
+        const valid = () => owners.get(id) === row && current() && !signal?.aborted && !reply.signal.aborted;
+        const report = detail => {
+          const event = {type:'board.reply',voiceSessionId:id,rev:row.scene.rev,page:initial.serial,durationMs:now()-start,...answer && {answer},...scope && {scope},...detail};
+          audit(event); record(event);
+        };
+        try {
+          const versionsOf=page=>new Map([...scenePictures(page)].map(img=>[img,shelf?.photoVersion?.(id,img)]));
+          const versions=versionsOf(initial);
+          const inside = /(?:照片|相片|大图|图片|图像)(?:的)?(?:上|里|中)/u.test(ask || request) &&
+            /圈|指|标[出注记]|框[出选住]|画个框|高亮|点一下/u.test(ask || request);
+          if (inside && !/(?:上|下|前|旧|另|别|其[他它])(?:一|个|张)?(?:讲解)?页|回到|翻到|之前|刚才那|第.{1,4}页/u.test(ask || request)) {
+            if (versions.size && [...versions.values()].every(at => at === null)) {
+              report({failed:true, reason:'photo-unavailable'});
+              return {error:'当前页没有可用的照片，不能在原图上定位，画面未改。明确说照片不可用，不要说已圈好。'};
+            }
+          }
+          const lastHeading = row.heading?.scene === source.scene && row.heading.id;
+          const confirmed=acceptedChoice(row,ask);
+          row.clarify=null;
+          // Bound individual searches inside the transaction. A slow
+          // source should not cost the group its already verified hits.
+          let photoSignal;
+          const prepareSwap=shelf?.prepareSwap ? input=>{
+            photoSignal ??= AbortSignal.any([stop,AbortSignal.timeout(14500)]);
+            return shelf.prepareSwap(id,{...input,signal:photoSignal});
+          } : undefined;
+          let plan = await planBoardRequest({complete, eye, state:source, document:row.document, ask, answer, scope, evidence, request:request.trim(), signal:stop,
+            language:row.language, lastHeading, confirmed, prepareSwap, repeatPhoto,
+            photoVisible:q=>versions.get(q)!==null && shelf?.photoShown?.(id,q)!==false,
+            allowPhotos:Boolean(prefetch || eye?.find || shelf?.prepareSwap),
+            history:turn?.history, origin:turn?.scene.serial, pending:turn?.pending});
+          if (!valid()) return cancelled;
+          if (row.scene !== before || viewed(row).scene !== initial || timeout.aborted) {
+            report({failed:true, reason:'stale'});
+            return {error:'画面刚刚变化或超时，没有提交本次操作。'};
+          }
+          if (plan.undo) {
+            // A provider may repeat a tool call while acknowledging the
+            // receipt. A single human utterance can pop only one version.
+            if (row.undone?.scene === initial) return row.undone.receipt;
+            plan = {...previousRevision(row, initial, img=>shelf?.photoVersion?.(id,img)),speak:plan.speak};
+          }
+          if (turn) delete turn.writing;
+          if (plan.newLesson) {
+            // A new subject may already have opened a provisional title. Allow
+            // normal speech to illustrate it and never touch the old page.
+            releaseTurn(row);
+            report({newLesson:true,changed:false});
+            return {newLesson:true,result:'这是新的讲解内容。请照常开始讲，画面会跟上。本轮不用再操作旧页。'};
+          }
+          // A photo can have valid coordinates at the service even when the
+          // browser got a 404. A text label is not a place inside that photo.
+          if (plan.guide && plan.page.serial === source.scene.serial) {
+            const pin = plan.page.pins?.[plan.guide.pin];
+            if (inside && !pin || pin && (shelf?.photoShown?.(id, pin.img) === false ||
+                versions.get(pin.img) !== shelf?.photoVersion?.(id, pin.img))) {
+              report({failed:true,reason:'no-photo-target'});
+              return {error:'还没有在当前页已显示的照片上定位到这个位置，没能指到或圈出，画面未改。请告诉对方这次没圈到，不能说已经圈好。'};
+            }
+          }
+          if (plan.layerMedia?.some(img=>plan.page.serial!==initial.serial || shelf?.photoShown?.(id,img)===false ||
+              versions.get(img)!==shelf?.photoVersion?.(id,img))) {
+            report({failed:true,reason:'no-photo-target'});
+            return {error:'原图片已更新或没有显示，保留原画面。',final:true};
+          }
+          let loadingPhotos=false, reveal;
+          if (plan.write || !addressable(before)) {
+            const {page, guide} = plan;
+            plan.commit?.();
+            if (plan.write) {
+              const original=page.serial===initial.serial ? initial : source.zones?.find(z=>z.serial===page.serial);
+              const prior=original===initial ? versions : original && versionsOf(original);
+              if (!guide) reveal=plan.reveal ?? revisionView(original,page);
+              if (row.document && original && ['view','point','open'].includes(plan.mode)) page.blocks=original.blocks;
+              rememberRevision(row, source, plan, prior);
+              // A submitted photo search is not a displayed photo. Don't
+              // wait for a network fetch or claim the browser has seen it.
+              loadingPhotos=!plan.undo && plan.mode!=='swap' && [...scenePictures(page)].some(q=>!prior?.has(q));
+            }
+            if (page.serial !== before.serial) {
+              row.zones = row.zones.filter(p => p.serial !== page.serial);
+              shelvePage(row);
+            }
+            const rev = before.rev + 1;
+            row.scene = {...page, pending:null, focus:'', rev, guide:guide ? {...guide, rev} : undefined,
+              reveal:reveal ? {...reveal,rev} : undefined};
+            if (row.document && plan.write) {
+              const prior=page.serial===initial.serial ? initial : source.zones?.find(p=>p.serial===page.serial);
+              if (prior) row.document.record(prior,row.scene,request,plan);
+            }
+            if (titlePages.has(before) && page.serial === before.serial && !page.blocks.length) titlePages.add(row.scene);
+            row.turn = null;
+            if (plan.write && !plan.undo && plan.mode !== 'swap') fetchAhead(row.scene);
+            notify(id, row);
+          }
+          // "Make that simpler" can refer to the heading just read, even
+          // when a different part of the picture still has the pointer.
+          const seen = viewed(row).scene;
+          row.heading = plan.heading && plan.page.serial === seen.serial ? {scene:seen, id:plan.heading, turns:0} : null;
+          if (plan.read) onRead?.(plan.read);
+          const visualOnly = (!plan.missed || answer==='silent') && visualEdit(plan, ask || request, answer);
+          const explain = !visualOnly && !plan.read && (answer==='explain' || !answer && plan.write && plan.speak);
+          const priorPage=seen.serial===initial.serial ? initial : source.zones?.find(z=>z.serial===seen.serial);
+          // A single short response, supplied by the host only for a committed
+          // edit. The active session suppresses it if V already acknowledged.
+          // "No need to explain" can still warrant a brief reply. Use a
+          // phrase-based default only for legacy requests without an answer.
+          const ack = visualOnly && (answer ? answer==='ack' : !quietAction.test(ask || request)) ?
+            (/[a-z]/iu.test(ask) && !/\p{Script=Han}/u.test(ask) ? (loadingPhotos ? 'Loading the pictures.' : 'Done.') :
+             loadingPhotos?'好，我来配图。':plan.mode==='swap'?'换好了。':plan.undo?'撤销了。':plan.guide?.ring?'圈好了。':
+             plan.guide || plan.mode==='view'?'看这里。':plan.mode==='open'?'好。':'改好了。') : null;
+          report({mode:plan.mode,page:plan.page.serial,
+            ...plan.write && {before:priorPage && pageStructure(priorPage),after:pageStructure(seen),delivery:explain?'explain':ack?'ack':visualOnly?'silent':'answer'},
+            ...plan.outcome && {outcome:plan.outcome},...plan.swapped && {swapped:plan.swapped,missed:plan.missed},...plan.corrected && {corrected:true},changed:plan.write,pointed:Boolean(plan.guide),...visualOnly && {visualOnly:true}});
+          const extract=explain && plan.write && changedContent(priorPage,seen);
+          const summary=extract && !plan.guide && !plan.missed && !plan.outcome ? extract : plan.result;
+          const result=[loadingPhotos ? summary+'。新配图正在加载，尚未确认显示。' : summary,
+            extract && summary!==extract && extract,explain && !extract && comparisonCaution(seen.blocks)].filter(Boolean).join('\n');
+          const receipt = {result, changed:plan.write, ...visualOnly && {visualOnly:true}, ...ack && {ack},
+            ...plan.partial && !explain && answer!=='silent' && {reply:plan.partial},
+            instruction:ack ? '这轮若已应声就结束。否则只说“'+ack+'” 不复述内容，保留结果供追问。' :
+              visualOnly ? '本轮保持安静，不复述。结果供追问使用。' :
+              explain ? (plan.outcome?.remaining ? '说明哪些资料尚未查实，不能说已经全部补齐。' : plan.missed ? '如实提及未换到的图片。' : '') +
+                '第一句就讲新信息。按用户需要决定详略，围绕新对象、差别或原理自然接话。不说已改好，不逐项复述表格。页面是展示稿，注释和旧结论未必正确。只依据可核实的事实作比较，不再操作画面。' :
+              plan.outcome?.remaining ? '如实说还缺多少项，未确认的不要猜，这轮不再提交。' :
+              plan.missed ? '简短说哪几张没换到。其余已更新。不要重新提交。' :
+              plan.write ? '只回答同时提出的问题，按要求读或解释。跳过操作确认，不复述修改经过。' :
+              '只照读回执中的对应原文。所问字段没有列出就说页上没列，不能用之前听到的值补。'};
+          // A short spoken acknowledgement doesn't describe the edit.
+          // Give the originating call its own receipt on the next edit,
+          // only if the page still matches the committed snapshot.
+          if (turn && row.words===turn && plan.write && seen===row.scene) {
+            turn.applied={scene:seen,action:{request:bounded(request,260),result:bounded(plan.result,200)}};
+          }
+          if (plan.lastPhoto && row.words) {
+            row.words.photo=plan.lastPhoto;
+            row.words.photoPage=row.scene;
+          }
+          if (plan.mode==='swap' && row.words) row.words.done={result:receipt.result,changed:true,visualOnly:true,instruction:'本轮换图已处理，不要重试或复述。'};
+          if (plan.undo) row.undone = {scene:row.scene,receipt};
+          return receipt;
+        } catch (error) {
+          if (!valid()) return cancelled;
+          if (error.message === 'ambiguous board read') {
+            report({failed:true, reason:'ambiguous-read'});
+            return {error:'没能确认所问的格子，请简短确认要读刚圈的这项还是另一项。先不要猜数字。'};
+          }
+          if (error.message === 'ambiguous board target') {
+            report({failed:true, reason:'ambiguous'});
+            const choice=error.choice;
+            if (choice && initial===viewed(row).scene) row.clarify={...choice,scene:initial,turns:0,at:now()};
+            return {error:'表格仍在，画面未改。请确认名称或原值。',final:true,
+              reply:choice?.question ?? '你要改表里的哪一项？',
+              instruction:choice?'只问这一句：'+choice.question+' 用户确认后再调用 ask_board。本轮不要重试。':
+                '只问具体改哪一项。本轮不要重试，不说表格消失。'};
+          }
+          if (timeout.aborted && photo) {
+            report({failed:true,reason:'timeout'});
+            return {error:'换图超时，原画面保留。',reply:'新图没及时找到，先保留原图。',final:true,
+              instruction:'只说新图没及时找到，原图保留。本轮不要再次请求。'};
+          }
+          const reason = timeout.aborted ? 'timeout' : error instanceof SyntaxError ? 'format' : error.message === 'invalid board request' ? 'invalid' : 'unavailable';
+          // Distinguish a missing target from a rejected transaction without
+          // logging the proposed operations, the caller's words or any cells.
+          const rule = reason === 'invalid' && ['no-target','unmet','photo-target','photo-unavailable','image-reuse','composition','operations','target','multiple-pointers','prior','normalization',
+            'markup','residue','read-only','grid-full','grid-shape','grid-duplicate','grid-values','redraw','unchanged','undo','lost-facts','missing-focus','part','scope','edit-scope','layout'].includes(error.cause) && error.cause;
+          if (turn && turn===row.words && initial===viewed(row).scene && rule && !['read-only','undo'].includes(rule)) {
+            turn.unfinished={request:bounded(request,260),...row.document && {reason:rule},...photo && {photo:true}};
+          }
+          report({failed:true, reason, ...rule && {rule}, ...(rule==='redraw' || error.stage==='address') && error.stage && {stage:error.stage}});
+          if (reason === 'invalid') {
+            const reasonText = {
+              'unmet':'改动未通过内容核对，原稿保留。不能声称完成或补齐。',
+              'part':'没在原图里确认要标注的部位，保留原稿。',
+              'markup':'这次排版没能显示，保留了原稿。',
+              'residue':'还有相关内容没有改完，保留了原稿。',
+              'redraw':'草稿没有通过排版检查，原画面保留。',
+              'edit-scope':'这版改到了指定区域之外，原画面保留。请确认要改哪个区块。',
+              'multiple-pointers':'画面上有多个可能的位置。请确认要指的对象。',
+              'composition':'组合修改没有完成，原画面保留。',
+              'photo-target':'还没确定要换哪张配图，只问具体是哪一张。',
+              'photo-unavailable':'没有找到不同且合适的新图，原画面保留。',
+              'image-reuse':'新配图没有区分不同的内容，原图保留。',
+              'prior':'表格仍在。这次修改与原数值的标注有冲突，请确认要改的值。',
+              'grid-full':'原表空间已满，请问是否拆分表格。',
+              'grid-duplicate':'表上已有同名项，请确认是否要改已有项。',
+              'grid-shape':'新增数据与原行列没有一一对应，请只确认缺少的项。',
+              'grid-values':'新增项的数字未核实，请确认数值。',
+              'read-only':'可以改讲解页的展示，原文件会保留。请简短确认希望页面变成什么样。',
+              'lost-facts':'重画时发现数值、单位或对应关系不一致，保留原画。',
+              'layout':'重排后没有满足版面要求，保留原画。',
+              'missing-focus':'没有定位到唯一的指针目标，保留原画。',
+              'undo':'当前页没有可以安全撤销的上一次修改。',
+              'unchanged':'对应内容已经相同，请确认要改的地方。',
+              'normalization':'修改后的内容没有完整放进画面。请确认要保留的重点。',
+            }[rule] ?? '没能核实目标。查原文就说页上没找到，不要从对话补数值。要操作请简短确认具体那一项。';
+            const reply = {
+              'photo-target':'你想换哪一张图？',
+              'photo-unavailable':'没找到合适的新图，先保留原图。',
+              'image-reuse':'配图重复了，先保留原图。',
+              'part':'图上这个位置还没找准，先保留原图。',
+              'prior':'表还在，你想把哪一项改成多少？',
+              'grid-full':'这一页放不下了，要拆成两页吗？',
+              'grid-duplicate':'已有同名项，要改那一项吗？',
+              'grid-shape':'这次没排进表里，原表还在。',
+              'grid-values':'有数据没能对齐，先保留原表。',
+              'lost-facts':'这版没有保留全原数据，画面还没改。',
+              'missing-focus':'没定位到要指的位置，画面没改。',
+              'undo':'这一页没有可以撤销的修改了。',
+              'unchanged':'画面还是原样。',
+              'edit-scope':'想改的是画面上哪一块？',
+              'multiple-pointers':'要圈的是哪一项？',
+              'no-target':'你说的是画面上的哪一处？',
+              'target':'你指的是哪一处？',
+            }[rule] ?? '这次没改成，原画面还在。';
+            if (row.document && ['target','unmet','no-target','missing-focus','multiple-pointers'].includes(rule)) {
+              const reason=rule==='target' ? '讲解助手未对准目标。' : reasonText;
+              return {error:'画面未改。'+reason,final:true,
+                instruction:'按上下文简短说明。目标清楚时不要反复让用户重说，真有歧义才问两个具体选项。本轮不要重复提交。'};
+            }
+            return {error:'画面未改。' + reasonText, ...reply && {reply}, instruction:'用一句话说明具体卡在哪里，只问缺的那一点。不讲内部规则，不断言不支持修改。本轮不要重复提交。', final:true};
+          }
+          return {error:timeout.aborted?'讲解页操作超时，未修改。':'没有找到能安全完成这次操作的目标，画面未改。查原文就说页上没找到，不要从对话补数值。要操作请简短确认具体那一项。'};
+        }
+      },
+    } : null,
     log: record,
     /** The call's shelf of made things: the illustrator may hang them, and may ask for one to be made. */
     set shelf(value) { shelf = value ?? null; },
@@ -494,6 +1023,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       const scene = bare(row.scene), zones = (row.zones ?? []).map(bare);
       if (scene === row.scene && zones.every((zone, index) => zone === row.zones[index])) return false;
       row.zones = zones; row.scene = scene === row.scene ? {...row.scene, rev: row.scene.rev + 1} : scene;
+      notify(id, row);
       return true;
     },
     /** A page's whole view of the call's board, for a page that asks outside a run. */
@@ -515,6 +1045,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
     /** The author's notes for a script V is about to speak: {title, script, lines: [{say, show}]}. */
     note(id, notes) {
       const row = owner(id);
+      if (row.reply) return;
       // (The pictures up before this lesson's script: the page opened on the caller's question. They are not the
       // lesson's own pictures, so they do not stand in the way of the one it may draw: see mayDraw.)
       if (!row.notes || row.lessonTurn !== (row.turnNo ?? 0)) row.opening = new Set(scenePictures(row.scene));
@@ -539,7 +1070,8 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       // Its first lines (`partial`) start the page while the rest is written; the whole
       // script then adds to that page after the first run has finished.
       if (!(stream && complete && notes?.script)) return;
-      const draw = () => api.run({owner: id, trigger: notes.partial ? 'assistant_progress' : 'assistant_end', ahead: true, clientRev: row.scene.rev,
+      const generation = row.generation;
+      const draw = () => row.generation === generation && api.run({owner: id, trigger: notes.partial ? 'assistant_progress' : 'assistant_end', ahead: true, clientRev: row.scene.rev,
         turns: [...(notes.ask ? [{role: 'user', text: String(notes.ask)}] : []), {role: 'assistant', text: notes.script}]}).catch(() => {});
       const chain = row.aheadChain = (row.aheadChain ?? Promise.resolve()).then(draw).finally(() => { if (row.aheadChain === chain) row.aheadChain = null; });
     },
@@ -571,6 +1103,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
     subject(id) {
       const row = owners.get(id);
       if (!row) return;
+      releaseTurn(row);
       row.aheadFor = ''; row.turnNo = (row.turnNo ?? 0) + 1; row.turn = {no: row.turnNo, scene: row.scene, zones: row.zones ?? []};
     },
     /** Put a prepared picture (a lesson) on a call's board and keep the director's hands off it for `holdMs`. */
@@ -581,6 +1114,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       const append = batch => {
         if (row.turnNo !== turn || (album.serial && album.serial !== row.scene.serial)) return false;
         appendAlbum(row, album, batch.map(({name, query}) => ({h:name, img:query, q:name})));
+        notify(id, row);
         row.heldAt = now(); row.heldUntil = row.heldAt + 12000; row.makingTurn = turn;
         return true;
       };
@@ -598,6 +1132,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       let scene = {...emptyScene(), serial: row.pages - 1, rev: row.scene.rev + 1};
       for (const op of ops) scene = applyOp(scene, op);
       row.scene = {...scene, rev: row.scene.rev + 1};
+      notify(id, row);
       row.heldAt = now(); row.heldUntil = row.heldAt + holdMs; row.makingTurn = row.turnNo;
     },
     present(id, ops, holdMs = 0) {
@@ -606,6 +1141,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       // A lesson replaces whatever is up at once: its first piece is already there.
       row.scene = {...row.scene, blocks: [], pending: null, title: ''};
       for (const op of ops) row.scene = applyOp(row.scene, op);
+      notify(id, row);
       row.heldUntil = now() + holdMs; row.heldAt = now();
     },
     /**
@@ -621,8 +1157,9 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       if (quiet) row.quiet = true;
       // (A script's runs share their watchers: a screen that joined the first lines' run sees the whole script's too.)
       const listeners = ahead ? (row.watchers ??= new Set()) : new Set(), out = onOp;
-      onOp = value => { out(value); for (const listener of listeners) listener(value); };
+      onOp = value => { notify(id, row); out(value); for (const listener of listeners) listener(value); };
       const drawn = [];
+      let namedTitle;
       const report = (reason, extra = {}) => {
         const result = {reason, durationMs: now() - started, ...extra};
         audit({type: 'board.run', voiceSessionId: id, trigger, ...result});
@@ -632,6 +1169,10 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         return result;
       };
       if (!complete) return report('unavailable');
+      if (row.reply) {
+        if (clientRev !== row.scene.rev) onOp({op:'sync', ...stateOf(row)});
+        return report('same', {rev:row.scene.rev});
+      }
       if (now() - row.window > 15 * 60000) { row.window = now(); row.count = 0; }
       if (++row.count > 400) return report('rate_limited');
       // A script's page is already being drawn (see `note`): the caller's screen watches that
@@ -754,21 +1295,39 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         // (An item's picture that hangs on no words - one of a page of pictures opened on the caller's
         // question - is looked at once V names it, with V's words from there on, not with the opening lines.)
         const print = heroPhoto(row.scene)?.query;
-        const subjects = pictureSubjects(row.scene).filter(subject => subject.group ? about(row.scene.blocks.find(block => block.id === subject.group) ?? {})
+        const version = img => followUps ? shelf?.photoVersion?.(id, img) : undefined;
+        const versions = new Map();
+        const subjects = pictureSubjects(row.scene).filter(({img}) => {
+          const at = version(img);
+          if (at === null) return false;
+          versions.set(img, at);
+          return true;
+        }).filter(subject => subject.group ? about(row.scene.blocks.find(block => block.id === subject.group) ?? {})
           : subject.q ? hangs(subject.q) || named(subject) : subject.img === print ? fresh || row.scene.blocks.some(about) : named(subject));
         if (!subjects.length) return null;
         const begun = now(), serial = row.scene.serial, parts = clauses(said);
         const put = (img, places) => {
-          if (controller.signal.aborted || row.scene.serial !== serial || !scenePictures(row.scene).has(img)) return 0;
+          if (controller.signal.aborted || row.scene.serial !== serial || !scenePictures(row.scene).has(img) || version(img) !== versions.get(img)) return 0;
           const op = normalizeOp({op: 'pin', img, items: places}), next = op ? applyOp(row.scene, op) : row.scene;
-          if (next !== row.scene) { row.scene = next; drawn.push(op); onOp({op: 'sync', scene: row.scene, canvas: canvasOf(row)}); }
+          if (next !== row.scene) {
+            row.scene = next;
+            if (subjects.length===1) row.document?.point(next,op);
+            drawn.push(op);
+            onOp({op: 'sync', scene: row.scene, canvas: canvasOf(row)});
+          }
           return op?.items.length ?? 0;
         };
         const shot = async (subject, id) => { const found = await eye.find(subject.img); return found?.bytes ? {id, img: subject.img, h: subject.name, bytes: found.bytes, type: found.type} : null; };
         row.eyes ??= new Map();
         if (row.eyes.size > 80) row.eyes.clear();
         const alone = subjects.filter(subject => !subject.group), starts = alone.map(subject => !subject.q && subject.img === print ? 0 : clauseOf(said, subject.q && hangs(subject.q) ? subject.q : subject.name));
-        const groups = [...new Set(subjects.filter(subject => subject.group).map(subject => subject.group))];
+        // The visual locator names up to three pictures per request. A
+        // comparison may now have more. Keep the letter namespace local.
+        const groups = [];
+        for (const id of new Set(subjects.map(subject => subject.group).filter(Boolean))) {
+          const group = subjects.filter(subject => subject.group === id);
+          for (let i = 0; i < group.length; i += 3) groups.push(group.slice(i, i + 3));
+        }
         const seen = await Promise.all([
           ...alone.map(async (subject, index) => {
             const from = starts[index], later = starts.filter(start => start > from), to = later.length ? Math.min(...later) : parts.length;
@@ -782,15 +1341,15 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
               return {shots: found ? 1 : 0, pins: places ? put(subject.img, places.slice(0, alone.length > 1 ? 3 : 8)) : 0};
             } catch { row.eyes.delete(key); return {shots: 0, pins: 0, failed: 1}; }
           }),
-          ...groups.map(async group => {
-            const members = subjects.filter(subject => subject.group === group), key = `${serial}:${members.map(member => member.img).join('|')}`;
+          ...groups.map(async members => {
+            const key = `${serial}:${members.map(member => member.img).join('|')}`;
             if (row.eyes.get(key) === said || row.eyes.has(key) && trigger !== 'assistant_end') return null;
             row.eyes.set(key, said);
             try {
               const shots = (await Promise.all(members.map((member, index) => shot(member, 'abc'[index])))).filter(Boolean);
               const places = shots.length && !controller.signal.aborted ? await eye.see({shots, said, language: row.language, signal: controller.signal}) : null;
               if (controller.signal.aborted) { row.eyes.delete(key); return null; }
-              return {shots: shots.length, pins: places ? shots.reduce((sum, item) => sum + put(item.img, places.filter(place => place.on === item.id).slice(0, 4)), 0) : 0};
+              return {shots: shots.length, pins: places ? shots.reduce((sum, item) => sum + put(item.img, places.filter(place => shots.length === 1 || place.on === item.id).slice(0, 4)), 0) : 0};
             } catch { row.eyes.delete(key); return {shots: 0, pins: 0, failed: 1}; }
           }),
         ]);
@@ -798,6 +1357,10 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         return done.length ? {pins: done.reduce((sum, item) => sum + item.pins, 0), shots: done.reduce((sum, item) => sum + item.shots, 0), ...(done.some(item => item.failed) ? {failed: done.filter(item => item.failed).length} : {}), ms: now() - begun} : null;
       };
       const ask = turns?.findLast(turn => turn?.role === 'user')?.text || (scripted ? row.notes.ask : '');
+      const comparison = stream && followUps && trigger !== 'user' && /对比表|比较表|表格.{0,12}(?:对比|比较)/u.test(ask);
+      const oneTable = stream && followUps && /(?<![另第十\d])(?:一|1)[张个份](?:的|简单的|清晰的)?(?:对比|比较)?表/u.test(ask)
+        && !/(?:另|再|各|分别|每种|每个).{0,4}(?:一|1)[张个份]|(?:两|二|2)[张个份](?:的|对比|比较|表|都|分别|不同)|第二张|两种排版/u.test(ask);
+      const justTable = oneTable && !/柱(?:形|状)图|条形图|图表|画图|加图|另画|配图|统计图/u.test(ask);
       const requested = pictureQuantity(ask);
       const previous = row.turn?.scene ?? row.scene;
       const followUp = hasGallery(previous) && continuesGallery(ask);
@@ -805,6 +1368,8 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       // Refine long lists in chunks before normalization can truncate them.
       const accept = (raw, prepared = false) => {
         if (controller.signal.aborted || ops >= MAX_OPS) return;
+        // Authored trees are only accepted by the transactional editor.
+        if (raw?.op==='put' && raw.block?.t==='html') return;
         const list = raw?.op === 'put' && sequence(raw.block);
         if (stream && list && trigger !== 'user' && raw.block.items.length > BOARD_LIMITS.items && raw.block.items.some(item => item?.img)) {
           for (let at = 0; at < raw.block.items.length && ops < MAX_OPS; at += BOARD_LIMITS.items)
@@ -816,10 +1381,24 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         let op = stream && !prepared ? stream.refine(normalizeOp(raw), {said, trigger, raw, unscripted}) : normalizeOp(raw);
         if (!op && raw?.op === 'put') broken++;
         if (!op || retired) return;
+        // A partial utterance can arrive in several separate sketches.
+        // Leave navigation of existing pages to the scoped board request,
+        // or to subsequent narration. Don't apply the rest of a sketch
+        // addressed to a different sheet to the one still on screen.
+        if (stream && followUps && trigger === 'user' && row.scene.blocks.length) {
+          if (op.op === 'title') return;
+          if (op.op === 'zone' || (op.op === 'scene' && op.title && row.zones?.some(p=>p.title===op.title))) {
+            retired=true;
+            return;
+          }
+        }
         drawing?.abort();
         // A photograph said to be wrong is replaced on the call's shelf (the page is told when the next one is in).
         // Only one on this call's canvas; once a turn for each, as the director is asked again while V speaks.
         if (op.op === 'swap') {
+          // A direct request has one owner. Do not also reject its source
+          // in the shared cache while the board editor is preparing a variant.
+          if (followUps && (row.words?.swap || row.document && row.words)) return;
           // (Only on what was said just now: the caller's last words, or V's reply being spoken. On the candidate
           // the director swapped a picture again on a goodbye, the complaint a turn earlier still in the conversation.)
           const latest = [...(turns ?? [])].reverse().find(turn => turn?.role === 'user')?.text ?? '';
@@ -834,6 +1413,26 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
           // (The page is told, so it asks the shelf until the new picture is in: it may have stopped asking.)
           onOp({op: 'swap', img: op.img, q: op.q});
           return;
+        }
+        // Prefer the copy with real speech cues. Keep the id and slot of
+        // the grid already on screen, and never restyle an earlier turn.
+        let openingGrid;
+        if (justTable && op.op === 'put' && ['table','bars'].includes(op.block.t) && !row.freshFrom &&
+            row.scene.pending === null && row.drawn?.no === (row.turnNo ?? 0)) {
+          openingGrid = row.scene.blocks.find(b=>row.drawn.keys.has(row.scene.serial + ':' + b.id) && repeatsSeries(b,op.block));
+          if (openingGrid) {
+            if (op.block.t !== 'table') return;
+            op = {op:'put', block:{...op.block, id:openingGrid.id}};
+          }
+        }
+        if (!openingGrid && oneTable && comparison && op.op === 'put' && ['table', 'versus'].includes(op.block.t) && !row.freshFrom && row.scene.pending === null) {
+          openingGrid = row.scene.blocks.find(block => repeatsComparison(block, op.block, ask));
+          if (openingGrid) {
+            if (openingGrid.t !== 'table' || !op.block.items.some(item => item.q) ||
+                row.drawn?.no !== (row.turnNo ?? 0) || !row.drawn.keys.has(row.scene.serial + ':' + openingGrid.id) ||
+                row.scene.blocks.some(b => b.t === 'versus' || b !== openingGrid && b.id === op.block.id)) return;
+            op = {op:'put', block:{...op.block, id:openingGrid.id, ...(openingGrid.h && {h:openingGrid.h})}};
+          }
         }
         if (stream && op.op === 'put' && op.block.t === 'versus' && row.scene.pending === null) {
           // The same two things compared further is the same table growing, not a second table
@@ -900,6 +1499,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
             row.zones = row.zones.filter(zone => zone !== back);
             row.scene = {...back, rev: Math.max(back.rev, row.scene.rev) + 1, focus: ''};
           } else if (op.op === 'scene') {
+            namedTitle = op.title;
             // The page a made thing was hung on for this very request is this request's page: it takes
             // the title, and no second page is opened beside it.
             if (row.workTurn !== undefined && row.workTurn === row.turnNo && row.scene.blocks.some(block => block.t === 'work')) {
@@ -977,7 +1577,7 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
               const again = Boolean(old) && row.drawn?.no === (row.turnNo ?? 0) && row.drawn.keys.has(`${row.scene.serial}:${old.id}`);
               // (Also where the ids are the page's but an id now names another thing: items are often numbered anew.)
               const renamed = () => itemsOf(old).some((item, index) => (item.h ?? item.label) !== (itemsOf(op.block)[index]?.h ?? itemsOf(op.block)[index]?.label));
-              const grown = draft ? op.block : again && (!growsFrom(old, op.block) || renamed()) ? grownList(old, op.block) : null;
+              const grown = draft || openingGrid ? op.block : again && (!growsFrom(old, op.block) || renamed()) ? grownList(old, op.block) : null;
               if (grown) op = {op: 'put', block: grown};
               if (old && !grown && !growsFrom(old, op.block)) op = {op: 'put', block: {...op.block, id: `${op.block.id}${row.scene.blocks.length + 1}`.slice(-24)}};
               else if (again) op = {op: 'put', block: samePictures(old, op.block)};
@@ -1015,6 +1615,8 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
           }
           // (The places pinned on a picture go when the picture does.)
           if (row.scene.pins?.length) { const shown = scenePictures(row.scene), kept = row.scene.pins.filter(item => shown.has(item.img)); if (kept.length !== row.scene.pins.length) row.scene = {...row.scene, pins: kept}; }
+          if (followUps && trigger !== 'user' && !ahead && !row.reply && (op.op === 'title' || op.op === 'put') &&
+              owners.get(id) === row && row.turn?.scene === previous && viewed(row).scene === row.scene) rememberIllustration(row);
           ops++; firstOpMs ??= now() - started; drawn.push(op);
           fetchAhead(row.scene);
           onOp({op: 'sync', scene: row.scene, canvas: canvasOf(row)});
@@ -1035,17 +1637,43 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
       if (ahead) row.ahead = {listeners, controller, done: new Promise(resolve => { finish = resolve; })};
       try {
         const model = scripted && stream.cue && wantsModel(row.notes);
+        const review=row.document && scripted && !model && !row.notes.partial;
         const messages = [{role: 'system', content: stream?.instructions ?? BOARD_INSTRUCTIONS},
           {role: 'user', content: boardRequest({trigger, scene: row.scene, turns: stream?.turns ? stream.turns(turns) : turns, evidence: row.evidence,
             // (Said only where it changes what may be drawn: before V has spoken.)
             unscripted: Boolean(stream && unscripted && trigger === 'user'),
             ...(stream && row.language ? {language: row.language} : {}),
             // The author's notes go with the script they were written for, and with nothing else.
-            ...(scripted ? {notes: {title: row.notes.title, lines: row.notes.lines}} : {}),
+            ...(scripted ? {notes: illustrationNotes(row.notes,review)} : {}),
             ...(stream && placeShelf?.digest?.(id).length ? {places: placeShelf.digest(id)} : {}),
             ...(stream && shelf ? {assets: shelf.digest(id), photos: shelf.photoFacts?.(id, [...scenePictures(row.scene)]) ?? [], ...(mayDraw(row, scripted, shelf, id) ? {make: true} : {}), ...(row.scene.blocks.some(block => block.t === 'work') ? {workshop: true} : {})} : {}),
             ...(stream ? {recent: row.recent ?? [], page: {id: zoneId(row.scene), room: Math.max(0, PAGE_BLOCKS - row.scene.blocks.length)}, canvas: (row.zones ?? []).filter(zone => zone.serial !== row.scene.serial).map(zoneDigest)} : {})})}];
         if (model) messages[0].content = await modelInstructions(messages[0].content);
+        else if (scripted && followUps) messages[0].content += '\n用户明确要在讲解页列出的阶段、步骤或对比项，优先画完整的一组，逐项保留原名，方便之后指读。严格遵守只列几项的要求，不补推算或算式。';
+        // A model speaking in its own words may volunteer a calculation
+        // without calling the writer. Keep the requested source cells editable.
+        if (review) {
+          messages[0].content=messages[0].content.replace('有 notes 就照着画：用它点名的图示类型和内容',
+            '有 notes 时按 say 决定实际成员和对应事实，show 只管配图和形式，可能错位或漏掉一部分');
+          messages[0].content += '\n比较或列举时，先从每一句 say 找出所有主要对象，一句可以有多项。uncovered 是画面提示可能漏掉的原话，里面新出现的同组成员必须接着画全，挂在各自的段号，不当成旁注或被便签取代。过渡、举例和反问无需单独画。用户指定的范围优先。';
+        }
+        if (comparison && !model) {
+          messages[0].content += '\n用户要对比表。先用一张表逐项保留用户要求比较的原始字段和已讲到的对应数值、单位。两三方优先用 versus，更多方用 table。两种样式只选一种，同一组数据只画一次，补充时用相同 id 更新，不在别的区块重抄。用户限定只比哪些项时，只画这张表，不加推算、便签或推荐。';
+          if (!oneTable) messages[0].content += '明确要求多张表或展示两种排版时，按用户要求分别画。';
+        }
+        // Preserve an explicit format in the first drawing as well. A
+        // diagram of the right facts in the wrong form makes a later
+        // "change this table" request unnecessarily ambiguous.
+        if (followUps && stream && trigger === 'user' && row.scene.blocks.length)
+          messages[0].content += '\n用户要查、改、重画、指、圈或撤销现有内容时，编辑由讲解工具负责，这一步只输出 none，不新开页也不改标题。';
+        if (justTable && !comparison && !model && trigger !== 'user')
+          messages[0].content += '\n用户只要一张表。需要画数据时只画一个 table，以用户给出的行、列和单位为准。同一张表沿用相同 id 补全。不要重复画成柱状图、统计卡或摘要。';
+        if (stream && followUps && !model && trigger !== 'user' && !comparison) {
+          if (!justTable && /表格|一张表|一份表|列表呈现|流程图|柱状图|时间轴|折线图/u.test(ask))
+            messages[0].content += '\n用户点名的形式优先于默认选型。要求表格就用 table 并保留原始行列和单位，不能拿大数字或柱状图代替。明确要求箭头流程图则用 flow。照原话保留指定形式、数量和范围，不另加推算。';
+          if (/(?:[一二两三四五六七八九十\d]个?(?:步骤|阶段|环节|步)|第[一二三四五六七八九十\d]步)/u.test(ask))
+            messages[0].content += '\n按用户指定的步骤或阶段逐一对应，内容没讲完就先画已经说到的，后续用相同 id 补全。描述、结果、例子放在对应项的 d 中，不能算成新的一步。';
+        }
         if (controller.signal.aborted) return report('superseded', {rev: row.scene.rev});
         const album = scripted && ahead && namedAlbum(row.notes, requested);
         if (album) {
@@ -1057,6 +1685,15 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
           parser.feed(chunk);
         }
         if (!controller.signal.aborted) parser.end();
+        if (stream && followUps && trigger === 'assistant_end' && !controller.signal.aborted && !broken &&
+            namedTitle && namedTitle === row.scene.title && !row.scene.blocks.length) {
+          const steps = spokenSteps(ask, said);
+          if (steps) accept(steps, true);
+          if (!addressable(row.scene)) {
+            titlePages.add(row.scene);
+            notify(id, row, true);
+          }
+        }
         // A truncated model must not leave the caller looking at a blank page.
         if (stream && trigger !== 'user' && !controller.signal.aborted && broken && row.opened?.left != null && row.scene.serial === row.opened.serial && !row.scene.blocks.length) {
           const back = (row.zones ?? []).find(zone => zone.serial === row.opened.left);
@@ -1069,6 +1706,8 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
         }
         if (ahead && !controller.signal.aborted && ops) row.aheadFor = script(row.notes?.script);
         if (trigger === 'user' && !ops && !controller.signal.aborted && !row.aheadFor) row.aheadFor = scriptPage;
+        if (row.document && scripted && !controller.signal.aborted && trigger==='assistant_end' && row.scene.blocks.length && ops)
+          row.document.narrate(row.scene,said);
         const looked = eye && stream && said && !controller.signal.aborted ? await look() : null;
         return report(controller.signal.aborted ? 'superseded' : ops || looked?.pins ? 'drawn' : none ? 'none' : 'empty', {ops, firstOpMs, rev: row.scene.rev, ...(crowded ? {crowded} : {}), ...(looked ? {eye: looked} : {})});
       } catch {
@@ -1084,12 +1723,13 @@ export function createBoardDirector({complete, now = Date.now, audit = () => {},
     adopt(to, from) {
       const old = owners.get(from), fresh = owners.get(to);
       if (!old || to === from || fresh?.scene.blocks.length) return false;
+      releaseTurn(old); releaseTurn(fresh);
       old.controller?.abort(); old.controller = null; old.evidence = []; old.ahead = null; old.notes = null; old.touched = now();
       owners.delete(from); owners.set(to, old);
       shelf?.adopt?.(to, from);
       return true;
     },
-    forget(id) { owners.get(id)?.controller?.abort(); owners.delete(id); shelf?.forget?.(id); },
+    forget(id) { releaseTurn(owners.get(id)); owners.get(id)?.controller?.abort(); owners.delete(id); shelf?.forget?.(id); },
   };
   return api;
 }
@@ -1154,5 +1794,9 @@ export function boardDirectorFromEnv(env = process.env, {audit, fetchImpl, illus
     const at = new Date(), file = join(directory, `board-${at.toISOString().slice(0, 10)}.jsonl`);
     void mkdir(directory, {recursive: true, mode: 0o700}).then(() => appendFile(file, JSON.stringify({at: at.toISOString(), ...event}) + '\n', {mode: 0o600})).catch(() => {});
   } : undefined;
-  return complete ? createBoardDirector({audit, complete, record, hear: words => nameLanguage({complete, words}), ...(prefetch ? {prefetch} : {}), ...(eye && stream ? {eye: eye(complete)} : {}), ...(env.VOICE_BOARD_LESSON === '1' ? {...(defer ? {defers: mayAskForLesson} : {}), ...(illustrate ? {illustrate} : {}), ...(stream ? {stream} : {})} : {})}) : null;
+  // Keep the existing streaming board and audience as prerequisites. The
+  // rollback switch leaves the original illustrator and lessons running.
+  const followUps = Boolean(stream) && env.VOICE_BOARD_LESSON === '1' && env.VOICE_BOARD_ASSETS !== '0' &&
+    env.VOICE_BOARD_DIALOGUE !== '0';
+  return complete ? createBoardDirector({audit, complete, record, followUps, documents:env.VOICE_BOARD_DOCUMENT !== '0', hear: words => nameLanguage({complete, words}), ...(prefetch ? {prefetch} : {}), ...(eye && stream ? {eye: eye(complete)} : {}), ...(env.VOICE_BOARD_LESSON === '1' ? {...(defer ? {defers: mayAskForLesson} : {}), ...(illustrate ? {illustrate} : {}), ...(stream ? {stream} : {})} : {})}) : null;
 }

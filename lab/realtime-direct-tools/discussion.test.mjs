@@ -79,3 +79,39 @@ test('the host takes a discussion turn V only acknowledged, once its reply has c
   assert.equal(started.length, 1);
   assert.deepEqual(audit.map(e => [e.turn, e.toWriter, e.started ?? false]), [[1, true, true], [2, false, false], [3, false, false]]);
 });
+
+test('only an unfulfilled spoken board promise needs an extra check, once the reply closes',async()=>{
+  const asked=[],started=[];
+  let score=0.99;
+  const judge=createDiscussionJudge({evaluate:async(state,questions)=>{
+    asked.push(Object.keys(questions));
+    return {answers:{discussion:{type:'noul',noul:0},newLesson:{type:'noul',noul:score}}};
+  }});
+  const watch=createDiscussionWatch({judge,recoverBoard:true,start:x=>started.push(x)});
+  const next=()=>new Promise(resolve=>setImmediate(resolve));
+  const ask='给小朋友讲讲洗手的步骤，在讲解页上列出来。';
+  watch.user(ask);await next();assert.equal(asked.length,0);
+  watch.discussed('天气');
+  watch.user('一周几天');await next();watch.said('七天。');watch.replyDone('completed');watch.tick();
+  assert.deepEqual(asked,[['discussion']]);
+  for(const attempt of ['unresolved','interrupted','tool','writer','answer','silent','question','low','cancelled']){
+    score=attempt==='low'?0.84:0.99;
+    watch.user(ask);await next();
+    if(attempt!=='silent')watch.said(attempt==='question'?'要我接着讲吗？':attempt==='answer'?'好，我来讲。第一步，打湿双手。':'好，我来讲。');
+    if(attempt==='interrupted')watch.interrupt();
+    if(attempt==='tool')watch.acted();
+    if(attempt==='writer')watch.thought();
+    if(attempt!=='unresolved')watch.replyDone(attempt==='cancelled'?'cancelled':'completed');
+    watch.tick();await next();watch.tick();assert.equal(started.length,0,attempt);
+  }
+  watch.user(ask);await next();watch.said('好，我按这三步给小朋友讲。');watch.tick();
+  assert.equal(started.length,0);
+  watch.replyDone('completed');watch.tick();await next();watch.tick();watch.tick();
+  assert.equal(started.length,1);
+  const {valid,...result}=started[0];
+  assert.deepEqual(result,{turn:ask,said:'好，我按这三步给小朋友讲。',newLesson:true});
+  assert.equal(asked.filter(([name])=>name==='newLesson').length,2);
+  assert.equal(asked.filter(([name])=>name==='discussion').length,11);
+  assert(valid());watch.interrupt();assert(!valid());
+  watch.close();
+});

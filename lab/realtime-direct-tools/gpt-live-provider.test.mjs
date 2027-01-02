@@ -824,3 +824,73 @@ test('a closed GPT id must not advertise the Seed-only retireReply capability to
   assert.equal(f.bridge.muted, true);
   assert.deepEqual(f.events.filter(e => e.clear), [{clear: 'barge-in', retiredResponseId: 'early'}]);
 });
+
+test('a speculative board read already said this turn stays quiet, a correction is spoken',async t=>{
+  const f=await fixture();await ready(f);t.after(()=>f.bridge.close());
+  f.bridge.remember('user','请读页标题');
+  f.bridge.remember('assistant','水循环。');
+  const send=(id,text)=>{
+    f.bridge.delegations.set(id,{text:'请读出原文',name:'ask_board',state:'running',own:true});
+    f.bridge.submitToolResult(id,{changed:false,result:'原文'+JSON.stringify(text)});
+  };
+  send('old','水循环');
+  assert.equal(appends(f).length,0);
+  send('other','水滴旅行');
+  assert.equal(appends(f).length,1);
+  f.bridge.remember('user','再来一次');
+  send('new','水循环');
+  assert.equal(appends(f).length,2);
+});
+
+test('a longer subheading or a different price must not silence a shorter exact receipt',async t=>{
+  const f=await fixture();await ready(f);t.after(()=>f.bridge.close());
+  for(const [i,said,result] of [[0,'水循环三步。','页顶大标题原文"水循环"'],[1,'一百五十。','原文"一百"'],[2,'水循环。','页顶大标题原文"水循环"']]){
+    f.bridge.remember('user','请读出原文');
+    f.bridge.remember('assistant',said);
+    const id='read-'+i;
+    f.bridge.delegations.set(id,{text:'请读出原文',name:'ask_board',state:'running',own:true});
+    f.bridge.submitToolResult(id,{changed:false,result});
+    assert.equal(appends(f).length,Math.min(i+1,2));
+  }
+});
+
+test('a late lookup does not repeat the body of a numbered list item already read by Live',async t=>{
+  const f=await fixture();await ready(f);t.after(()=>f.bridge.close());
+  let seq=0;
+  function lookup(question,spoken,receipt,opts={}){
+    const id='line-'+(++seq);
+    f.bridge.remember('user',question);
+    f.bridge.remember('assistant',spoken);
+    f.bridge.delegations.set(id,{text:question,name:'ask_board',state:'running',own:opts.own??true});
+    const before=appends(f).length;
+    f.bridge.submitToolResult(id,{changed:opts.changed??false,result:receipt});
+    return appends(f).length-before;
+  }
+  const query='只读刚刚圈起来的那一项。';
+  assert.equal(lookup(query,'系好丝带。','原文"3. 系好丝带"'),0);
+  assert.equal(lookup('现在屏幕上的第二部写的是什么？只读这一项。','放入紫色贝壳。','原文"2. 放入紫色贝壳"'),0);
+  assert.equal(lookup(query,'打开盒子。','原文"1、打开盒子"'),0);
+  assert.equal(lookup(query,'好。','原文"1. 打开盒子"'),1);
+  assert.equal(lookup(query,'打开盒子。','原文"1. 打开蓝盒子"'),1);
+  assert.equal(lookup(query,'5元。','原文"1.5元"'),1);
+  assert.equal(lookup(query,'5元。','原文"1. 5元"'),1);
+  assert.equal(lookup(query,'打开盒子。','页顶大标题原文"1. 打开盒子"'),1);
+  assert.equal(lookup('请连编号一起读出来','打开盒子。','原文"1. 打开盒子"'),1);
+  assert.equal(lookup(query,'打开盒子。','原文"1. 打开盒子"',{changed:true}),1);
+  assert.equal(lookup(query,'打开盒子。','原文"1. 打开盒子"',{own:false}),1);
+});
+
+test('a visual board update stays in silent context while questions and failures remain speakable',async t=>{
+  const f=await fixture();await ready(f);t.after(()=>f.bridge.close());
+  const answer=(id,result)=>{
+    f.bridge.delegations.set(id,{text:'修改清单',name:'ask_board',state:'running',own:true});
+    f.bridge.submitToolResult(id,result);
+    return appends(f).at(-1);
+  };
+  const r=answer('edit',{changed:true,result:'第三项是烘干',visualOnly:true});
+  assert.equal(r.channel,'commentary');
+  assert.match(r.content[0].text,/第三项是烘干/u);
+  assert.match(f.bridge.found.at(-1).text,/第三项是烘干/u);
+  assert.equal(answer('explain',{changed:true,result:'第三项是烘干'}).channel,'speakable');
+  assert.equal(answer('failed',{error:'画面未改',visualOnly:true}).channel,'speakable');
+});

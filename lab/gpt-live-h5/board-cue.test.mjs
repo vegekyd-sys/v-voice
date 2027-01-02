@@ -208,3 +208,54 @@ test('the illustrator is told to judge what an answer is about: pictures for a s
   assert.match(CUE_INSTRUCTIONS, /系统自动分页/u);
   assert.match(CUE_INSTRUCTIONS, /"unscripted":true/u);
 });
+
+test('plain text and numbers survive a block cue alongside individually timed items', () => {
+  for (const block of [
+    {t: 'formula', items: [2, '×', '3', '=', {h: '6', cue: 1}]},
+    {t: 'steps', items: ['准备', '开始', {h: '完成', cue: 1}]},
+    {t: 'overlap', a: {h: '左'}, b: {h: '右'}, both: ['交集']},
+  ]) {
+    const raw = {op: 'put', block: {id: 'a', ...block, cue: 0}};
+    const op = normalizeOp(raw);
+    const timed = refineCueOp(op, {said, raw, trigger: 'assistant_end'});
+    assert.ok(timed.block.q);
+    assert.deepEqual(timed.block.items.map(item => item.h ?? item.points), op.block.items.map(item => item.h ?? item.points));
+    if (block.items) assert.equal(timed.block.items.at(-1).q, cueQuote(said, 1));
+  }
+});
+
+test('a spoken table keeps its plain headers and remains addressable after cue refinement', async () => {
+  const raw = {op: 'put', block: {t: 'table', id: 'rates', cols: ['套餐', '月费', '人数'], rows: [['甲', '99元', '5人'], ['乙', '199元', '10人']], cue: 0}};
+  const words = '甲每月九十九元，可用五个人。乙每月一百九十九元，可用十个人。';
+  const streaming = (op, trigger = 'assistant_progress') => refineCueOp(normalizeOp(op), {said: words, trigger, raw: op});
+  assert.deepEqual(streaming(raw).block.cols, raw.block.cols);
+  assert.deepEqual(streaming(raw, 'assistant_end').block.rows, raw.block.rows);
+  assert.equal(streaming(raw, 'user'), null);
+  const compare = {op: 'put', block: {t: 'compare', id: 'plans', cols: [{h: '甲', points: ['99元'], cue: 0}, {h: '乙', points: ['199元'], cue: 1}]}};
+  assert.ok(streaming(compare).block.cols.every(col => col.q));
+  const director = createBoardDirector({
+    stream: {cue: true, canvas: true, refine: refineCueOp, turns: cueTurns, instructions: CUE_INSTRUCTIONS}, followUps: true,
+    complete: async function* ({messages}) {
+      const input = JSON.parse(messages[1].content);
+      if (!input.pages) {
+        yield JSON.stringify({op: 'scene', title: '甲乙套餐对比'}) + '\n' + JSON.stringify(raw) + '\n';
+        return;
+      }
+      const pointOnly = input.request === '换位置';
+      const [target] = input.pages[0].find(([, , value]) => value === (pointOnly ? '5人' : '199元'));
+      const ops = pointOnly ? [] : [{op: 'set', n: target, value: '150元'}];
+      yield JSON.stringify({ops: [...ops, {op: 'ring', n: target}]});
+    },
+  });
+  const owner = 'voice-table', board = director.dialogue;
+  await director.run({owner, trigger: 'assistant_end', turns: [{role: 'user', text: '请用对比表讲甲乙两个套餐。'}, {role: 'assistant', text: words}]});
+  assert.match(board.context(owner), /199元/u);
+  board.turn(owner);
+  assert.match((await board.ask(owner, '改价圈出')).result, /150元/u);
+  assert.deepEqual(director.scene(owner).guide.cell, [1, 1]);
+  board.turn(owner);
+  assert.match((await board.ask(owner, '换位置')).result, /5人/u);
+  const updated = director.scene(owner);
+  assert.deepEqual(updated.guide.cell, [0, 2]);
+  assert.deepEqual(updated.blocks[0].rows, [['甲', '99元', '5人'], ['乙', '150元', '10人']]);
+});

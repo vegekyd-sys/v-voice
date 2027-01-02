@@ -179,6 +179,7 @@ export const TOOL_BRIEFS=Object.freeze([
   {tools:['memory_search'],line:'记忆：用户身边的人（家人、同事、朋友，按名字、小名或称呼查）、他的公司和项目、计划和安排、偏好、以前聊过和定过的事，一两秒回来'},
   {tools:['feishu_calendar','lark_read'],line:'飞书：飞书日程和飞书资料（只读）'},
   {tools:['exec'],line:'创作：直接生成或修改一张图片、一个短视频'},
+  {tools:['ask_board'],line:'操作已有讲解页，查询、增删改、圈出、指向或翻回去',display:true},
   {tools:['show_content'],line:'上屏：把已有的真实内容放到屏幕上',display:true},
   {tools:['explain_on_board'],line:'讲解：准备一段带画面和真实图片的讲解稿或故事，由你念出来'},
   {tools:['recommend_places'],line:'地图找店：按类别查一片地方附近真实的饭店、咖啡馆、酒店、公园、展馆，在屏幕上放地图和卡片，并写好推荐稿由你念出来（不知道正在办什么活动）',display:true},

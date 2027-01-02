@@ -33,7 +33,7 @@ import {V_CONVERSATION_PERSONA,V_CORE_PERSONA} from './live-dialogue-policy.mjs'
 import {V_ONE_VOICE_POLICY} from '../gpt-live-h5/one-voice-policy.mjs';
 import {TOOLS,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_DELEGATE_TOOL,LOCATION_CONTROL_TOOL,createToolExecutor,validateTool,processExited,withExecutionLines,withCameraFrame} from './tools.mjs';
 import {goalHandles} from './call-goal.mjs';
-import {LESSON_ROUTING,LESSON_TOOL,PARALLEL_ROUTING,THINK_ROUTING,THINK_TOOL,PLAY_LESSON_TOOL,PLAY_LESSON_ROUTING,asksForLesson,lessonResearch} from './tools.mjs';
+import {BOARD_REQUEST,BOARD_FOLLOW_UP,BOARD_LESSON_FOLLOW_UP,NATIVE_BOARD_LESSON_FOLLOW_UP,withBoardRequest,withBoardRoute,LESSON_ROUTING,LESSON_TOOL,PARALLEL_ROUTING,THINK_ROUTING,THINK_TOOL,PLAY_LESSON_TOOL,PLAY_LESSON_ROUTING,asksForLesson,lessonResearch} from './tools.mjs';
 import {createLiteLookups,sayAs,lookupText} from '../gpt-live-h5/lite-backend.mjs';
 import {PLACES_ROUTING,PLACES_TOOL,ROUTE_TOOL,recommendPlaces,showRoute} from './places-call.mjs';
 import {GrokVoiceBridge,GROK_VOICE_MODEL,GROK_VOICES,grokVoice,grokVoiceModel,grokVoiceLabel,grokVoiceSpeed} from './grok-provider.mjs';
@@ -53,7 +53,7 @@ import {voiceCapabilityInstructions} from '../gpt-live-h5/capability-policy.mjs'
 import {VOICE_TASK_CONTROL_POLICY} from '../../lib/voice-task-control.mjs';
 import {NATIVE_DUPLEX_POLICY} from './native-duplex-policy.mjs';
 import {createLookupRecovery} from './lookup-recovery.mjs';
-import {compactSearchResult,isSearchTool,searchMetrics,searchResultText,datedQuery,shanghaiDate,shanghaiNow,searchDateNote} from './search-result.mjs';
+import {boardResearch,compactSearchResult,isSearchTool,searchMetrics,searchResultText,datedQuery,shanghaiDate,shanghaiNow,searchDateNote} from './search-result.mjs';
 import {createPlaybackText} from './playback-echo.mjs';
 import {createPlaybackPosition} from './playback-position.mjs';
 import {createConversationFloor, DEFAULT_SPEECH_YIELD} from './conversation-floor.mjs';
@@ -178,7 +178,7 @@ export const NARRATION_DEFAULTS=Object.freeze({firstMs:8000,settleMs:2000,stageG
 
 // Conversation records Seeduplex refused, by session: {hash, until}.
 const refusedRecords=new Map();
-export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={},ultra=null,grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onSessionEvent=()=>{},playLesson=null,lessonGoal=null,onLessonEnd=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield=DEFAULT_SPEECH_YIELD,floorJudge=null,visualSubjects=null,mediaPromise=null,places=null,taskPromise=null,discussionJudge=null,taskPromiseTiming={},taskReply=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
+export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={},ultra=null,grokModel=GROK_VOICE_MODEL,grokSpeed=1,grokExpressiveTags=false,audit=()=>{},onSessionEvent=()=>{},playLesson=null,lessonGoal=null,onLessonEnd=()=>{},onOutputAudio=()=>{},loadContext=async()=>'',toolEnvironment={},calendar,larkRead,larkForActor,mediaCli,contentAckTimeoutMs=2500,backendPollMs=1000,speakerRouting,nativeInterrupt,nativePlaybackPolicy='courtesy',playbackEchoGuard=true,nativeFarewellDelayMs=2000,nativeFarewellTimeoutMs=10000,idleHangup=IDLE_HANGUP_DEFAULTS,toolProgressClips=null,narration,searchAcknowledgment='off',lookupRecovery={},nativeRuntimePolicy=DEFAULT_NATIVE_RUNTIME_POLICY,deviceOperations={},backendDeviceBundle=null,backendDeviceBundleProbe=probeBackendDeviceBundle,lesson=null,assets=null,boardDialogue=null,videoScript=null,materialCheck=null,gptLive=null,endingJudge=gptLive?.judge,relayPingMs=5000,speechYield=DEFAULT_SPEECH_YIELD,floorJudge=null,visualSubjects=null,mediaPromise=null,places=null,taskPromise=null,discussionJudge=null,taskPromiseTiming={},taskReply=null,geminiThinking='MINIMAL',auditToolArguments=false,typedSpeech,typedLookWaitMs=5000,appMediaModels=RELAY_MODELS,lendFrame=null,frameClock=Date.now,traitsFor=modelTraits}) {
   // The call's current picture (live-frame.mjs): the newest frame a directVision model was sent, in memory,
   // until the call ends. `lendFrame({bytes,type,voiceSessionId})` (the server) gives a tool a short-lived
   // address for it: {url,until,revoke}. `traitsFor`: the model traits table (capabilities.mjs).
@@ -669,6 +669,9 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     }
   };
   const rememberTurn=(s,data,spoken=false)=>{
+    s.spokeThisTurn=false;
+    if (canAskBoard(s)) boardDialogue.turn(s.id,data.text);
+    s.flushPendingBoard?.();
     exposures.delete(s.latestUserTurn);
     const turn=Object.freeze(data);
     const captured=exposure(s);
@@ -711,11 +714,17 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   const shelfFor=s=>Boolean(assets?.available&&s.display&&(assets.audience==='all'||!s.unidentified&&!s.publicVoice&&!s.actorScoped));
   // How pictures on the screen are named and used, and what V always has: read by a model that calls the
   // tools itself in its instructions, and by a delegation model's router, which writes the tool arguments.
+  // The board is scoped to this call. Reuse its display/audience boundary,
+  // including public callers when the board is open to all. A class owns
+  // its own canvas. Never export this permission to the account gateway.
+  const canAskBoard=s=>Boolean(boardDialogue&&shelfFor(s)&&!s.teachLesson&&!s.lessonGuest&&!s.goal);
+  const localBoardTool=(s,name)=>name===BOARD_REQUEST.name ? canAskBoard(s)
+    : name===LESSON_TOOL.name && Boolean(lessonTools(s).length);
   const screenPolicy=()=>ASSET_POLICY+(assets.standingNote?.()?'\n'+assets.standingNote():'');
   // Places recommended on the board (places-call.mjs): for models with the `places` trait, where there is a screen, to
   // the callers a lesson is for. Not tied to the lesson tool: GPT Live, which explains in its own words, has none.
   const placeTools=s=>places?.recommender?.available&&places.search?.available&&traitsOf(s).places&&s.display&&(lesson?.audience==='all'||!s.unidentified&&!s.publicVoice&&!s.actorScoped)?[PLACES_TOOL,...(places.search.route?[ROUTE_TOOL]:[])]:[];
-  const sessionTools=s=>[...(s.iphone?IPHONE_TOOLS.map(tool=>traitsOf(s).shortToolCalls?shortIphoneTool(tool):tool):[]),...(s.improv?[IMPROV_TOOL]:[]),...(!s.teachLesson&&s.display&&playLesson&&s.openClass&&(goalMode(s)||s.transferClass&&traitsOf(s).tools==='function')?[PLAY_LESSON_TOOL]:[]),...lessonTools(s),...placeTools(s),...localTools.filter(t=>(s.display||t.name!=='show_content')&&(!['feishu_calendar','lark_read'].includes(t.name)||Boolean(s.actorReader)||!s.sessionBound&&Boolean(t.name==='feishu_calendar'?calendar:larkRead))).map(t=>s.actorReader&&t.name==='feishu_calendar'?{...t,description:t.description.replace('天懿本人','当前已验证来电账号本人')}:s.actorReader&&t.name==='lark_read'?{...t,description:t.description.replace('本人的飞书资料','当前已验证来电账号本人的飞书资料')}:s.sessionBound&&t.name==='memory_search'?{...t,description:'查询当前会话可用的记忆，权限沿用会话已有边界。'}:s.sessionBound&&t.name==='delegate_to_v'?{...t,description:t.description.replace('个人 V','当前会话的 V')}:t),...(s.speaker?.setVolume?[SPEAKER_VOLUME_TOOL]:[]),...(s.speaker?.look?[LOOK_TOOL]:[]),...(s.location?[LOCATION_TOOL]:[])].map(t=>s.location?({delegate_to_v:LOCATION_DELEGATE_TOOL,openclaw_agent_control:LOCATION_CONTROL_TOOL}[t.name]??t):t);
+  const sessionTools=s=>[...(s.iphone?IPHONE_TOOLS.map(tool=>traitsOf(s).shortToolCalls?shortIphoneTool(tool):tool):[]),...(s.improv?[IMPROV_TOOL]:[]),...(!s.teachLesson&&s.display&&playLesson&&s.openClass&&(goalMode(s)||s.transferClass&&traitsOf(s).tools==='function')?[PLAY_LESSON_TOOL]:[]),...lessonTools(s),...(canAskBoard(s)?[BOARD_REQUEST]:[]),...placeTools(s),...localTools.filter(t=>(s.display||t.name!=='show_content')&&(!['feishu_calendar','lark_read'].includes(t.name)||Boolean(s.actorReader)||!s.sessionBound&&Boolean(t.name==='feishu_calendar'?calendar:larkRead))).map(t=>s.actorReader&&t.name==='feishu_calendar'?{...t,description:t.description.replace('天懿本人','当前已验证来电账号本人')}:s.actorReader&&t.name==='lark_read'?{...t,description:t.description.replace('本人的飞书资料','当前已验证来电账号本人的飞书资料')}:s.sessionBound&&t.name==='memory_search'?{...t,description:'查询当前会话可用的记忆，权限沿用会话已有边界。'}:s.sessionBound&&t.name==='delegate_to_v'?{...t,description:t.description.replace('个人 V','当前会话的 V')}:t),...(s.speaker?.setVolume?[SPEAKER_VOLUME_TOOL]:[]),...(s.speaker?.look?[LOOK_TOOL]:[]),...(s.location?[LOCATION_TOOL]:[])].map(t=>s.location?({delegate_to_v:LOCATION_DELEGATE_TOOL,openclaw_agent_control:LOCATION_CONTROL_TOOL}[t.name]??t):t);
   // A successful native end_call can return no further speech at all. It is
   // already the model's semantic decision; never infer ending from keywords.
   const acceptEnding=(s,callId)=>{
@@ -1054,6 +1063,13 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       deliverAudio(clip.pcm,{source:clip.source,sha256:clip.sha256});s.downlink.after(undefined,()=>emit(s,{type:'audio.done'}));return true;
     };
     const photoJobs=new Map(),portraitTurns=new WeakSet();
+    // Seed can start a second lesson just before (or after) its precise edit.
+    // Only a committed change takes ownership of the turn. A query or failed
+    // edit cannot cancel a lesson, nor can editing on a later turn.
+    const editedTurns=new WeakSet(), rejectedEdits=new WeakMap(), pendingLessons=new WeakMap();
+    // Keep web evidence tied to the exact admitted utterance. Only an
+    // actual page request needs the digest; ordinary searches do no extra work.
+    const boardSearch=boardResearch();
     const portraitChat=()=>s.iphone?.ultraStandard&&ultra.iphoneChat?ultra.iphoneChat:ultra?.chat;
     // The seeing voice can speak without invoking anything, invent a process ID, or
     // delegate to another agent that cannot see the frame. Ultra decides on the
@@ -1306,7 +1322,10 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       return work.then(result=>{audit({type:'tool.local-result',voiceSessionId:s.id,callId,name,result});return result;});
     });
     const admittedUserTurns=new Map();const callExcerpts=new Map();// the call's words as they stood when V took the task (call-handoff.mjs)
-    const execute=createToolExecutor({invoke,calendar:s.workspace?null:localRead('feishu_calendar',s.sessionBound?s.actorReader?.calendar:calendar),larkRead:s.workspace?null:localRead('lark_read',s.sessionBound?s.actorReader?.read:larkRead),showContent:({markdown},callId)=>publishContent(s,callId,markdown,Boolean(s.focusDocument)),speakerVolume:s.speaker?.setVolume,look:s.speaker?.look,delegate:async args=>{await s.ensureBackendDeviceBundle();if(shelfFor(s))await assets.lend(s.id);const handoff=Boolean(traitsOf(s).callHandoff);return s.backend.run({...args,handoff,context:(args.context??'')+(handoff?callExcerpts.get(args.callId)??'':'')+s.backendDeviceContext()+(shelfFor(s)?assets.backendContext(s.id):'')+(args.use_current_location?s.location.context():'')+await frameContext(s,args),callerTurn:admittedUserTurns.get(args.callId)});}});
+    const execute=createToolExecutor({invoke,calendar:s.workspace?null:localRead('feishu_calendar',s.sessionBound?s.actorReader?.calendar:calendar),larkRead:s.workspace?null:localRead('lark_read',s.sessionBound?s.actorReader?.read:larkRead),showContent:({markdown},callId)=>{
+      if(canAskBoard(s)&&boardDialogue.document?.(s.id,markdown))s.flushScreen?.(true);
+      return publishContent(s,callId,markdown,Boolean(s.focusDocument));
+    },speakerVolume:s.speaker?.setVolume,look:s.speaker?.look,delegate:async args=>{await s.ensureBackendDeviceBundle();if(shelfFor(s))await assets.lend(s.id);const handoff=Boolean(traitsOf(s).callHandoff);return s.backend.run({...args,handoff,context:(args.context??'')+(handoff?callExcerpts.get(args.callId)??'':'')+s.backendDeviceContext()+(shelfFor(s)?assets.backendContext(s.id):'')+(args.use_current_location?s.location.context():'')+await frameContext(s,args),callerTurn:admittedUserTurns.get(args.callId)});}});
     s.progressTimer=setInterval(()=>{idleTick(s);deferred(s);},200);s.progressTimer.unref?.();
     // A lesson may ask for one picture to be drawn (board-assets.mjs): made by this call's own
     // creation executor, under the same live permission as a picture the caller asks for.
@@ -1356,15 +1375,20 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       // Discussion mode (discussion.mjs): what V has thought through in this call, and an observation of each caller turn after it.
       // A turn judged to carry the discussion on, to which V only said a short line and called nothing, is thought about
       // anyway: the host starts the writer with the caller's words (a model that takes typed turns is told to call it).
-      if(lesson?.think&&lessonTools(s).length)s.discussion=createDiscussionWatch({judge:s.unidentified||s.publicVoice?null:discussionJudge,dialogue:()=>s.dialogue?.recent()??'',audit:event=>audit({...event,voiceSessionId:s.id}),
+      if(lesson?.think&&lessonTools(s).length)s.discussion=createDiscussionWatch({
+        // A host-started lesson always speaks through the host. scriptAsResult
+        // only describes a model-started tool call (and may be disabled).
+        recoverBoard:canAskBoard(s)&&!s.actorScoped&&!s.speakerRouting&&voiceTraits(s).nativeDuplex&&voiceTraits(s).hostToolSpeech,
+        judge:s.unidentified||s.publicVoice?null:discussionJudge,dialogue:()=>s.dialogue?.recent()??'',audit:event=>audit({...event,voiceSessionId:s.id}),
         state:()=>({current:current(s),ending:Boolean(s.ending),busy:Boolean(s.lessonPending||s.pending.size),replyOpen:Boolean(s.bridge?.replyOpen?.()),userSpeaking:Boolean(s.userSpeaking)}),
-        start:({turn,said})=>{
+        start:({turn,said,newLesson,valid})=>{
           if(!current(s)||!s.bridge)return;
+          if(newLesson&&(!canAskBoard(s)||!s.toolNames?.has('explain_on_board')||s.latestUserTurn?.text?.trim()!==turn||s.lessonFor===s.latestUserTurn||s.backend.snapshot()))return;
           s.taskRecovery?.started('explain_on_board');
           if(voiceTraits(s).typedTurns){audit({type:'discussion.nudged',voiceSessionId:s.id,said:Boolean(said)});afterReply(s,()=>s.bridge.sendUserMessage?.(DISCUSSION_NUDGE));return;}
           const callId=`host-lesson-${randomUUID()}`;
-          audit({type:'discussion.started',voiceSessionId:s.id,callId,said:Boolean(said)});
-          void onToolCall({callId,name:'explain_on_board',args:{topic:String(turn).slice(0,400)},hostStarted:'discussion'});
+          audit({type:'discussion.started',voiceSessionId:s.id,callId,said:Boolean(said),...(newLesson?{newLesson:true}:{})});
+          void onToolCall({callId,name:'explain_on_board',args:{topic:String(turn).slice(0,400)},hostStarted:'discussion',...(newLesson?{boardLessonCurrent:valid}:{})});
         }});
       if(voiceTraits(s).taskPromise==='judged'&&taskPromise&&!s.unidentified&&!s.publicVoice)s.taskRecovery=createTaskTurnRecovery({...taskPromiseTiming,judge:taskPromise,dialogue:()=>s.dialogue?.recent()??'',known:()=>s.lastBackgroundResult?.result??'',
         state:()=>({current:current(s),ending:Boolean(s.ending),routed:Boolean(s.speakerRouting),background:Boolean(s.backend?.snapshot()||s.backgroundCallId),
@@ -1507,7 +1531,9 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       // a prior caller turn (or a later moving frame) while this speech is open.
       const liveTool=traitsOf(s).portraitPlanner&&s.frameUse?.create&&s.seeing&&
         (call.name===CREATE_VISUAL_TOOL.name||call.name==='delegate_to_v'||call.name==='exec'&&/^\s*makaron\s+edit\b/u.test(call.args?.command??''));
-      if(liveTool&&!call.hostStarted&&(s.videoGate||!s.latestUserTurn)){
+      const boardCall=call.name===BOARD_REQUEST.name;
+      const waitingForSpeech=liveTool&&(s.videoGate||!s.latestUserTurn)||boardCall&&canAskBoard(s)&&(s.userSpeaking||!s.latestUserTurn);
+      if(waitingForSpeech&&!call.hostStarted){
         const gate=s.videoGate??=Promise.withResolvers();
         let timer;
         const admitted=await Promise.race([gate.promise,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),3200);})]);
@@ -1651,17 +1677,17 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       const mediaCommand=call.name==='exec'&&s.mediaCliAvailable&&/^\s*makaron(?:\s|$)/u.test(call.args?.command??'');
       if(mediaCommand||['delegate_to_v','explain_on_board'].includes(call.name))s.mediaRecovery?.started();
       const localProcess=call.name==='process'&&s.localExecutions?.has(call.args?.sessionId);
-      const foreground=mediaCommand||localProcess||call.name==='show_content';
-      const stage=localProcess?s.localExecutions.metadata(call.args.sessionId).stage:call.name==='show_content'?'展示内容':/\bvideo\s+status\b/u.test(call.args?.command??'')?'等待视频':/\bvideo\s+create\b/u.test(call.args?.command??'')?'生成视频':/\bedit\b/u.test(call.args?.command??'')?'生成图片':'保存图片';
+      const foreground=boardCall||mediaCommand||localProcess||call.name==='show_content';
+      const stage=boardCall?'讲解画面':localProcess?s.localExecutions.metadata(call.args.sessionId).stage:call.name==='show_content'?'展示内容':/\bvideo\s+status\b/u.test(call.args?.command??'')?'等待视频':/\bvideo\s+create\b/u.test(call.args?.command??'')?'生成视频':/\bedit\b/u.test(call.args?.command??'')?'生成图片':'保存图片';
       audit({type:'tool.call',voiceSessionId:s.id,...(IPHONE_TOOL_NAMES.has(call.name)?{callId:call.callId,name:call.name,chars:String(call.args?.task??'').length}:call)});emit(s,{type:'tool.call',callId:call.callId,name:call.name,activity:taskActivity(call.name,call.args),...(IPHONE_TOOL_NAMES.has(call.name)?{stage:'连接手机'}:{}),...(foreground?{execution:'foreground',stage}:{}),...(call.name==='delegate_to_v'?{afterCall:true,...(resultsIn(s)?{resultsIn:resultsIn(s)}:{})}:{})});
       if(photoJobs.has(call.callId))audit({type:'tool.media-cli',voiceSessionId:s.id,callId:call.callId,phase:'attempt',trace:{...trace,state:callError?'refused':'attempt'}});
       const lookup=s.lookup;
       lookup?.started(call);
-      let result,backgroundAck=false,lessonHandled=false,phoneStatus=null,phoneJob;
+      let result,boardRead,boardReply,backgroundAck=false,lessonHandled=false,phoneStatus=null,phoneJob;
       try {
         // A class opened from a lesson's link: the board, looking things up, and hanging up; none of the account's tools.
         if(s.lessonGuest&&!LESSON_GUEST_TOOLS.has(call.name)&&!s.goal?.tools?.some(tool=>tool.name===call.name))throw Error('上课的链接没有账号工具权限');
-        if(s.unidentified&&!(call.name==='explain_on_board'&&lessonTools(s).length)&&!(s.publicVoice?PUBLIC_CALL_TOOLS.has(call.name):['show_content','end_call'].includes(call.name)))throw Error('当前通话没有账号工具权限');
+        if(s.unidentified&&!localBoardTool(s,call.name)&&!(s.publicVoice?PUBLIC_CALL_TOOLS.has(call.name):['show_content','end_call'].includes(call.name)))throw Error('当前通话没有账号工具权限');
         if(s.sessionBound&&!s.actorReader&&['feishu_calendar','lark_read'].includes(call.name))throw Error('请使用当前会话的工具或委派给当前会话的 V');
         if(callError)throw Error(callError);
         if(call.name===IMPROV_TOOL.name)call={...call,args:improvArguments(call.args)};
@@ -1711,6 +1737,40 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
             job.elapsedMs=Math.round(job.ended-started);
           }
         }else call={...call,args:validateTool(call.name,call.args)};
+        if(boardCall){
+          if(!s.toolNames?.has(call.name)||!canAskBoard(s)||!requestTurn)throw Error('当前通话无法操作讲解画面');
+          s.mediaRecovery?.started();
+          // Rephrasing the same unverified edit several times must neither
+          // run another planner nor replace the original page with a lesson.
+          // Only stable validation failures are final for this utterance.
+          const previous=rejectedEdits.get(requestTurn);
+          result=previous??await boardDialogue.ask(s.id,call.args?.request,{
+            signal:controller.signal,ask:requestTurn?.text,answer:call.args?.answer,scope:call.args?.scope,
+            evidence:boardSearch.excerpt(requestTurn),
+            onRead:isUltra(s.model)?text=>{boardRead=text;}:undefined,
+            current:()=>current(s)&&!s.ending&&s.epoch===epoch&&s.bridge===ownerBridge&&s.latestUserTurn===requestTurn&&canAskBoard(s),
+          });
+          // A failed photo search or a concrete clarification is already
+          // an answer. Do not let an autonomous retry invent a new target.
+          if(!previous && result?.reply && (result.changed || result.error && result.final)){
+            if(isUltra(s.model))boardReply=result.reply;
+            const {reply,...rest}=result;
+            result=rest;
+          }
+          if(!previous&&(result?.changed||result?.error&&result.final)){
+            if(result.changed)editedTurns.add(requestTurn);
+            else{
+              result={error:result.error,instruction:result.instruction};
+              rejectedEdits.set(requestTurn,result);
+            }
+            pendingLessons.get(requestTurn)?.abort();
+          }
+          if(result?.visualOnly && (s.spokeThisTurn || requestTurn!==s.latestUserTurn || s.userSpeaking || previous)){
+            result={...result,ack:undefined,instruction:'这轮已经回应过，保持安静，不再复述。结果供后续追问使用。'};
+          }
+          if(!previous&&!result?.cancelled)s.flushScreen?.(true);
+        }
+
         if(call.name===IMPROV_TOOL.name){
           if(!s.improv)throw Error('当前通话没有即兴直播');
           const turn=s.latestUserTurn;
@@ -1784,7 +1844,9 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         }
         // Lesson mode: the script and its picture are written together, then V
         // says the script word for word (the same hand-over a backend result uses).
-        if(call.name==='explain_on_board'){
+        if(call.name==='explain_on_board'&&(editedTurns.has(requestTurn)||rejectedEdits.has(requestTurn))){
+          result=rejectedEdits.get(requestTurn)??{cancelled:true,instruction:'这句已经按讲解页的回执处理，别再讲一遍。'};
+        }else if(call.name==='explain_on_board'){
           if(!lesson?.available)throw Error('讲解画面尚未就绪');
           s.discussion?.thought();
           // "接着说"/"断了" after V's lesson was cut: the rest of that script, not a new one written from the
@@ -1812,6 +1874,17 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           if(s.lessonFor&&s.lessonFor===(s.latestUserTurn??s)){audit({type:'lesson.duplicate',voiceSessionId:s.id,callId:call.callId});result=s.lessonFailedFor===s.lessonFor?{lessonUnavailable:true,instruction:'讲稿这次没有准备好。请你现在自己直接把这个问题讲清楚，不要再调用本工具，也不要提讲稿或画面。'}:{alreadyExplaining:true,instruction:lesson.think?THINKING_AGAIN:'这段讲解已经在准备或正在讲。不要再调用，也不要自己再讲一遍。'};}
           else{
             s.lessonFor=s.latestUserTurn??s;
+            if(requestTurn&&canAskBoard(s))pendingLessons.set(requestTurn,controller);
+            const superseded=()=>{
+              if(typeof call.boardLessonCurrent==='function'&&(!call.boardLessonCurrent()||s.userSpeaking||s.latestUserTurn!==requestTurn||s.bridge!==ownerBridge||s.ending)){
+                ownerBridge.completeBackgroundTool(call.callId,{cancelled:true});
+                return true;
+              }
+              if(!editedTurns.has(requestTurn)&&!rejectedEdits.has(requestTurn))return false;
+              audit({type:'lesson.superseded-by-edit',voiceSessionId:s.id,callId:call.callId});
+              if(current(s)&&s.epoch===epoch)ownerBridge.completeBackgroundTool(call.callId,{cancelled:true});
+              return true;
+            };
             // `scriptAsResult`: the call stays open until the script is written, and the script is its result (the model reads it).
             // (A lesson the host started has no call of the model's to hold: the service says it.)
             const held=traitsOf(s).scriptAsResult===true&&!call.hostStarted;
@@ -1831,7 +1904,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
               try{const reply=await s.backend.run({question:lesson.brief({owner:s.id,topic:call.args.topic,audience:call.args.audience,ask:s.latestUserTurn?.text}),context:'',callId:call.callId,signal:controller.signal});
                 script=lesson.accept({owner:s.id,text:reply?.result,topic:call.args.topic,audience:call.args.audience,ask:s.latestUserTurn?.text,startedAt});}
               catch(error){audit({type:'lesson.backend-failed',voiceSessionId:s.id,callId:call.callId,message:String(error?.message??error).slice(0,160)});lesson.accept({owner:s.id,text:'',topic:call.args.topic,startedAt});}
-              if(current(s)&&s.epoch===epoch){const say=script?.say??'画面这次没准备好，我直接跟你说吧。';if(script)s.dialogue?.wrote({kind:'lesson',say});ownerBridge.completeBackgroundTool(call.callId,{result:say},{spokenText:say,displayedFullResult:true,...(held&&script?{script:true}:{})});}
+              if(superseded())script=null;
+              else if(current(s)&&s.epoch===epoch){const say=script?.say??'画面这次没准备好，我直接跟你说吧。';if(script)s.dialogue?.wrote({kind:'lesson',say});ownerBridge.completeBackgroundTool(call.callId,{result:say},{spokenText:say,displayedFullResult:true,...(held&&script?{script:true}:{})});}
               else if(held)ownerBridge.completeBackgroundTool(call.callId,{cancelled:true});
               result={lessonDelivered:Boolean(script),writer:'backend'};
             }else{
@@ -1873,6 +1947,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
               }
               // V answered the question itself while it was being thought about (told not to, 12-12 14:06): the answer is not
               // said after it, which the caller would hear as the same thing twice, half a minute late.
+              else if(superseded())script=null;
               else if(current(s)&&s.epoch===epoch&&script&&!held&&(s.ownAnswer?.callId===call.callId?s.ownAnswer.chars:0)>=OWN_ANSWER_CHARS){
                 audit({type:'lesson.superseded',voiceSessionId:s.id,callId:call.callId,ownChars:s.ownAnswer.chars,scriptChars:Array.from(script.say).length});
                 if(['discuss','lesson'].includes(script.kind))s.setDiscussion?.(call.args.topic);
@@ -1905,7 +1980,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
               // open while the call waits, so this waited the whole 8 s every time.)
               if(script&&!held)await quiet(s,LESSON_AFTER_V_MS);}
             catch(error){audit({type:'lesson.failed',voiceSessionId:s.id,callId:call.callId,message:String(error?.message??error).slice(0,160)});}
-            if(current(s)&&s.epoch===epoch){
+            if(superseded())script=null;
+            else if(current(s)&&s.epoch===epoch){
               // (`script` only for a held call: it is what the model is handed to read. Unheld, each model announces a script as
               // it did before scriptAsResult; Gemini reads a `script` notice word for word, which is not A/B'd for lessons.)
               if(script)s.dialogue?.wrote({kind:'lesson',say:script.say});
@@ -1930,10 +2006,13 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           }
           }
         }
-        if(!IPHONE_TOOL_NAMES.has(call.name)&&![IMPROV_TOOL.name,'send_task_updates','openclaw_agent_control','get_current_location','explain_on_board',PLACES_TOOL.name,ROUTE_TOOL.name].includes(call.name))result=await execute(call.name,call.args,call.callId,controller.signal);
+        if(!boardCall&&!IPHONE_TOOL_NAMES.has(call.name)&&![IMPROV_TOOL.name,'send_task_updates','openclaw_agent_control','get_current_location','explain_on_board',PLACES_TOOL.name,ROUTE_TOOL.name].includes(call.name))result=await execute(call.name,call.args,call.callId,controller.signal);
         // Looked up on the web this turn: the subject is researched, not a missing private picture.
         if (['web_search','web_fetch'].includes(call.name) && requestTurn && requestTurn===s.latestUserTurn &&
-            result && !result.error && !result.isError && !controller.signal.aborted) s.webPageTurn=requestTurn;
+            result && !result.error && !result.isError && !controller.signal.aborted) {
+          s.webPageTurn=requestTurn;
+          if (call.name==='web_search' && canAskBoard(s)) boardSearch.add(requestTurn,call.callId,result);
+        }
         // A structured creation call returns the finished work. Keep the same
         // local job and its cancellation signal while the caller can still talk.
         if (mediaCommand && call.awaitMediaResult) result=await awaitMedia(result,controller.signal,epoch);
@@ -1944,8 +2023,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         }
         if(call.name==='cancel_task')result=await cancel(s);
         if(call.name==='end_call'&&current(s)&&s.epoch===epoch)acceptEnding(s,call.callId);
-      } catch(error){result={error:controller.signal.aborted?'任务已取消。不要继续旧任务。':error.message+(ownsToolTurns||s.unidentified||s.publicVoice?'':handoffHint(call.name,error.message,[...(s.toolNames??[])].map(name=>({name}))))};}
-      finally{photoJobs.delete(call.callId);admittedUserTurns.delete(call.callId);callExcerpts.delete(call.callId);s.pending.delete(call.callId);s.toolOwners.delete(call.callId);if(s.retiredBridges.has(ownerBridge)&&![...s.toolOwners.values()].includes(ownerBridge)){ownerBridge.close();s.retiredBridges.delete(ownerBridge);}if(call.callId===s.backgroundCallId){s.backgroundCallId=null;s.backgroundBridge=null;if(!s.backend.snapshot()&&![...s.localCleanups].some(work=>work.afterCall))detached.delete(s);}}
+      } catch(error){result={error:controller.signal.aborted?'任务已取消。不要继续旧任务。':error.message+(boardCall||ownsToolTurns||s.unidentified||s.publicVoice?'':handoffHint(call.name,error.message,[...(s.toolNames??[])].map(name=>({name}))))};}
+      finally{if(pendingLessons.get(requestTurn)===controller)pendingLessons.delete(requestTurn);photoJobs.delete(call.callId);admittedUserTurns.delete(call.callId);callExcerpts.delete(call.callId);s.pending.delete(call.callId);s.toolOwners.delete(call.callId);if(s.retiredBridges.has(ownerBridge)&&![...s.toolOwners.values()].includes(ownerBridge)){ownerBridge.close();s.retiredBridges.delete(ownerBridge);}if(call.callId===s.backgroundCallId){s.backgroundCallId=null;s.backgroundBridge=null;if(!s.backend.snapshot()&&![...s.localCleanups].some(work=>work.afterCall))detached.delete(s);}}
       if(!current(s))return;
       // Explicit cancellation retires results, while ordinary conversational
       // interruption leaves background work alive. Never feed a late old fact.
@@ -2020,6 +2099,9 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
           if(line)try{ownerBridge.speakProgress?.(line,{caption:true,source:'tool-progress'});}catch{}
         }
       }else if(lessonHandled){/* already answered through the background hand-over */}
+      else if(boardCall&&(boardRead||boardReply)&&ownerBridge===s.bridge&&s.latestUserTurn===requestTurn&&!s.userSpeaking){
+        ownerBridge.submitToolResult(call.callId,result,boardReply?{boardReply}:{boardRead});
+      }
       else if(ownerBridge===s.bridge&&portrait?.source?.albumId&&result?.media?.kind==='image'&&!result.error&&!result.isError){
         ownerBridge.submitToolResult(call.callId,videoReceipt(result));
       }
@@ -2038,7 +2120,12 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const routeOutput=(kind,value,deliver)=>{if(!current(s))return;if(!s.speakerRouting||!speakerRouting?.dispatch?.(s.id,kind,value,deliver))deliver();};
     const hostCallControl=!s.unidentified&&Boolean(speakerRouting?.controlsEnding?.(s.id));
     const nativeShortcuts=new Set(['read','exec','process','memory_search','web_search','web_fetch']);
-    const tools=sessionTools(s).filter(t=>!s.workspace||!['read','exec','process','feishu_calendar','lark_read'].includes(t.name)).filter(tool=>!s.lessonGuest||LESSON_GUEST_TOOLS.has(tool.name)).filter(tool=>tool.name===LESSON_TOOL.name||tool.name===PLAY_LESSON_TOOL.name?true:s.publicVoice?PUBLIC_CALL_TOOLS.has(tool.name)&&(!PUBLIC_SEARCH_TOOLS.has(tool.name)||allowedTools.has(tool.name)):s.unidentified?['show_content','end_call'].includes(tool.name):!s.actorScoped||!nativeShortcuts.has(tool.name)||allowedTools.has(tool.name));
+    const tools=sessionTools(s).filter(t=>!s.workspace||!['read','exec','process','feishu_calendar','lark_read'].includes(t.name)).filter(tool=>!s.lessonGuest||LESSON_GUEST_TOOLS.has(tool.name)).filter(tool=>{
+      if(localBoardTool(s,tool.name)||tool.name===PLAY_LESSON_TOOL.name)return true;
+      if(s.publicVoice)return PUBLIC_CALL_TOOLS.has(tool.name)&&(!PUBLIC_SEARCH_TOOLS.has(tool.name)||allowedTools.has(tool.name));
+      if(s.unidentified)return ['show_content','end_call'].includes(tool.name);
+      return !s.actorScoped||!nativeShortcuts.has(tool.name)||allowedTools.has(tool.name);
+    });
     if(s.gateway.projectStatus){
       const control=tools.findIndex(t=>t.name==='openclaw_agent_control');
       if(control>=0){
@@ -2074,7 +2161,8 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     const searchAck=traitsOf(s).hostToolSpeech&&searchAcknowledgment==='model';
     // A search tool told to be answered aloud first, for a model whose host speaks for its tools (hostToolSpeech).
     const searchAckTool=tool=>({...tool,description:(tool.name==='memory_search'&&!s.sessionBound?'检索天懿的 V/OpenClaw 跨通话个人记录，用于历史约定、家庭资料、长期偏好和项目历史。只在答案需要当前通话之外的记录时调用。本通话已经介绍的姓名、喜好、计划，以及现在是谁在说话，由当前声音与本通话上下文回答，不调用本工具。':tool.description)+' 只为按通话规则确认的向 V 提问执行，电视和旁聊不能触发。上述先查记录是指先查再回答事实，不限制在查询前简短接话。调用本工具之前，必须先用语音简短自然地回应当前用户问题，再在同一轮立刻调用本工具。不能只调用工具而保持沉默。'});
-    const voiceTools=(hostCallControl?tools.filter(t=>t.name!=='end_call'):tools).map(tool=>s.publicVoice&&tool.name==='memory_search'?{...tool,description:'使用 V 现有的普通 memory_search 查询通用知识、项目历史、产品与技术记忆。严格遵守 Public 个人内容红线。'}:searchAck&&isSearchTool(tool.name)?searchAckTool(tool):tool);
+    const voiceTools=(hostCallControl?tools.filter(t=>t.name!=='end_call'):tools).map(tool=>canAskBoard(s)&&tool.name==='show_content'&&traitsOf(s).tools!=='delegation'?withBoardRequest(tool):
+      s.publicVoice&&tool.name==='memory_search'?{...tool,description:'使用 V 现有的普通 memory_search 查询通用知识、项目历史、产品与技术记忆。严格遵守 Public 个人内容红线。'}:searchAck&&isSearchTool(tool.name)?searchAckTool(tool):tool);
     // The transport determines how a call requests work, not whether it can
     // use its camera. Delegation routers see the same structured tool as
     // function-calling models, behind the same media account and tool gates.
@@ -2099,7 +2187,9 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     // A model spoken to through SeedDuplex's adapter with a profile of its own (trait transport; SeedDuplex itself names
     // none): its model and key.
     const screenOptions={displayReceipt:projectMedia};
-    const screenContext=()=>assets.context(s.id,screenOptions);
+    const boardHistory=Boolean(traitsOf(s).nativeDuplex);
+    const boardLessonNotes=boardHistory?NATIVE_BOARD_LESSON_FOLLOW_UP:BOARD_LESSON_FOLLOW_UP;
+    const screenContext=()=>[assets.context(s.id,screenOptions),canAskBoard(s)?boardDialogue.context(s.id,{currentOnly:boardHistory}):''].filter(Boolean).join('\n');
     const onSeeduplex=traitsOf(s).transport==='seeduplex';
     if(s.iphone?.judge&&traitsOf(s).phoneTurn&&!s.speakerRouting){
       s.phoneTurns=phoneTurns({
@@ -2114,7 +2204,13 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     }
     const callbacks={providerConfig:onSeeduplex?{voice:'xiaohe',model:SEED_REALTIME_PROFILE.model,apiKey:apiKeys.seedrealtime}:{voice:s.model==='seeduplex'?s.voice:'xiaohe',model:'1.2.6.1',apiKey:apiKeys.seeduplex},language:'zh-CN',
       ...(s.sessionBound?{greetingText:s.unidentified?'你好，我是 V，怎么称呼你？':'你好，我是 V，在呢。'}:{}),
-      instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+depthRouting+(lesson?.think?'\n'+(s.discussionText=DISCUSSION_NONE):''):ownWords(s)&&!sharedProject?'\n'+PARALLEL_ROUTING:'')+(traitsOf(s).tools!=='delegation'&&voiceTools.some(tool=>tool.name===PLACES_TOOL.name)?'\n'+PLACES_ROUTING:'')+(voiceTools.some(tool=>tool.name===PLAY_LESSON_TOOL.name)?'\n'+PLAY_LESSON_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=screenContext()):''),tools:voiceTools,depth:Boolean(lesson?.think),inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,forcedTurnEnd:traitsOf(s).turnEnd==='forced',noiseGate:traitsOf(s).noiseGate==='storm',yieldToModel:Boolean(speechYield),
+      instructions:(!s.unidentified&&!traitsOf(s).providerTurnEvents?speakerRouting?.initialInstructions?.(s.id,baseInstructions)??baseInstructions:baseInstructions)+(s.improv?'\n直播意图由你结合对话判断。实际开播、调整下一幕、收播都调用 improv_live，先取得回执再回应。收播后继续这通电话。你能看到提交状态，无法观察直播帧。':'')+(traitsOf(s).directVision?'\n用户打开相机或发送照片后，你能直接看到画面。把画面当作当前对话的背景。画面变化本身不需要你开口，也不要重答上一题。用户问眼前图片的细节时，直接看图作答，看不清就说看不清。用户对旁人说话或有环境声时继续原来的讲述。用户点名问一个具体对象的属性、区别或来历，且有 explain_on_board 时，用它核实并讲解；简短问题告诉工具只需一句。保留用户原来指的对象，不确定名字就问清楚。用户问眼前图片上的编号、颜色、文字时直接看图。认一个具体的角色、卡牌、型号、品种时，只说画面里确实看得出的；东西小、糊、刚拿到镜头前，就说还没看清，请用户拿近一点停一下。用户说你认错了，就看最新的画面重新认，不要坚持原来的答案。用 explain_on_board 讲眼前的东西时，topic 写你从画面认出的名字；认不准先问用户是什么，不要先讲。'+(s.frameUse?liveFramePolicy(s.frameUse):''):'')+(s.visualTool?'\n'+RESEARCH_CHAIN_POLICY:'')+(s.nativeDuplex?NATIVE_DUPLEX_POLICY:'')+(traitsOf(s).tools==='delegation'?'':voiceTools.some(tool=>tool.name===LESSON_TOOL.name)?'\n'+depthRouting+(lesson?.think?'\n'+(s.discussionText=DISCUSSION_NONE):''):ownWords(s)&&!sharedProject?'\n'+PARALLEL_ROUTING:'')+(traitsOf(s).tools!=='delegation'&&voiceTools.some(tool=>tool.name===PLACES_TOOL.name)?'\n'+PLACES_ROUTING:'')+(voiceTools.some(tool=>tool.name===PLAY_LESSON_TOOL.name)?'\n'+PLAY_LESSON_ROUTING:'')+(shelfFor(s)?'\n'+screenPolicy()+'\n'+(s.screenStart=screenContext()):'')+(canAskBoard(s)&&traitsOf(s).tools!=='delegation'?'\n'+(lessonTools(s).length?boardLessonNotes:BOARD_FOLLOW_UP):''),tools:voiceTools,depth:Boolean(lesson?.think),inputSampleRate:s.inputSampleRate,nativeDuplex:s.nativeDuplex,forcedTurnEnd:traitsOf(s).turnEnd==='forced',noiseGate:traitsOf(s).noiseGate==='storm',yieldToModel:Boolean(speechYield),
+      ...(isUltra(s.model) && canAskBoard(s) && {boardAction:text=>{
+        const turn=s.latestUserTurn;
+        if(!current(s)||s.ending||s.userSpeaking||!turn||!canAskBoard(s)||!s.toolNames.has('ask_board')||
+          editedTurns.has(turn)||rejectedEdits.has(turn)||!text?.endsWith(turn.text))return;
+        return boardDialogue.action?.(s.id,turn.text);
+      }}),
       withoutContext:text=>text.replace(voiceConversationBlock(context,{sessionBound:s.sessionBound}),()=>voiceConversationBlock('',{sessionBound:s.sessionBound})),
       // A voice that explains in its own words with a picture hint for each line (Ultra): the board draws it like a lesson's script.
       ...(lesson?.narrates&&traitsOf(s).explains==='speech'?{boardSkills:lesson.boardSkills,boardHintRules:lesson.hintRules||'',onBoardNotes:notes=>{if(current(s))lesson.narrate({owner:s.id,...notes});}}:{}),
@@ -2141,6 +2237,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         deliverAudio(audio,metadata);
       },
       onTranscript:(role,text,final,source,metadata={})=>{
+        if(role==='assistant'&&final&&canAskBoard(s))boardDialogue.said?.(s.id,text);
         if(role==='assistant')s.replyDelivery?.transcript(text,{final,source,responseId:metadata.responseId});
         if(final)s.dialogue?.add(role,text,{source,responseId:metadata.responseId});
         if(role==='assistant'&&final){if(!s.unidentified)speakerRouting?.assistant(s.id,text);if(!source){s.mediaRecovery?.assistant(text);s.taskRecovery?.assistant(text);s.discussion?.said(text);if(s.ownAnswer)s.ownAnswer.chars+=Array.from(String(text).trim()).length;s.answers=[...(s.answers??[]).slice(-5),{at:Date.now(),text}];}}
@@ -2173,6 +2270,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       })),
       onReplyClosed:()=>replyClosed(s),
       onResponseDone:e=>{
+        s.discussion?.replyDone(e?.status);
         try{onSessionEvent(s.id,{type:'response.done',responseId:e?.responseId,status:e?.status});}catch{}
         s.downlink.finish(e);
         void s.replyDelivery?.finish(e);
@@ -2193,7 +2291,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         if(e.type==='native.playback-echo'){emit(s,{type:'input.speech.ignored',preservedResponseId:e.preservedResponseId??s.bridge?.audioResponseId??null});audit({type:'input.playback-echo',voiceSessionId:s.id,...(e.preservedResponseId?{responseId:e.preservedResponseId}:{})});return;}
         // The model's answer to noise (the noise gate's noise turn) is never made: nothing holds V's halted speech back now.
         if(e.type==='native.playback-echo-reply'){s.replyDelivery?.ignore(e.responseId);if(e.noise&&!s.playing)responseStopped(s,e.responseId);audit({type:'input.playback-echo-reply',voiceSessionId:s.id,responseId:e.responseId});return;}
-        if(['input_audio_buffer.speech_started','conversation.item.input_audio_transcription.started'].includes(e.type)){if(!s.userSpeaking||!s.speakingFrame)pinSpeech(s);s.replyDelivery?.inputStarted();s.userSpeaking=true;s.lastUserAt=Date.now();}
+        if(['input_audio_buffer.speech_started','conversation.item.input_audio_transcription.started'].includes(e.type)){s.discussion?.interrupt();if(!s.userSpeaking||!s.speakingFrame)pinSpeech(s);s.replyDelivery?.inputStarted();s.userSpeaking=true;s.lastUserAt=Date.now();}
         if(e.type==='input_audio_buffer.speech_stopped'){s.userSpeaking=false;s.lastUserAt=Date.now();}
         audit({type:'provider.event',voiceSessionId:s.id,providerEventType:e.type,responseId:e.responseId});},
       onProtocolEvent:e=>{if(['response.created','response.output_text.delta','response.output_audio.started'].includes(e.type)&&!floor.holds(s,e.response_id??e.response?.id))s.replyDelivery?.begin(e.response_id??e.response?.id);audit({type:'provider.protocol',voiceSessionId:s.id,event:{...e,...(e.delta&&e.type?.includes('audio')?{delta:'[audio retained separately]'}:{})}});},
@@ -2386,11 +2484,14 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       if(s.model===GEMINI_LIVE_MODEL)return new GeminiLiveBridge(owned,{createWebSocket,apiKey:apiKeys.geminiLive,voice:s.voice,resume:s.resume,thinkingLevel:geminiThinking});
       if(onSeeduplex)return new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,profile:{...SEED_REALTIME_PROFILE,speaker:s.voice},resume:s.resume});
       if(s.model==='seedrealtime')return new SeedRealtimeBridge({...owned,voice:s.voice,previousDialog:s.resume?.dialogId},{createWebSocket,apiKey:apiKeys.seedrealtime});
-      if(isGptLive(s.model))return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,model:s.providerModel,video:s.liveVideo,videoApiKey:s.liveVideo?gptLive.videoApiKey:null,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
+      if(isGptLive(s.model)){
+        const delegate=createDelegationRouter({complete:gptLive.complete??null,choose:gptLive.choose??null,audit:event=>audit({...event,voiceSessionId:s.id})});
+        return new GptLiveBridge(owned,{createWebSocket,resolveAuth:gptLive.resolveAuth,loadMedia:gptLive.loadMedia,model:s.providerModel,video:s.liveVideo,videoApiKey:s.liveVideo?gptLive.videoApiKey:null,voice:s.voice,display:s.display,judge:gptLive.judge??null,resume:s.resume??null,
         notes:routerNotes({phone:Boolean(s.iphone),sessionBound:s.sessionBound,publicVoice:s.publicVoice,lessons:voiceTools.some(tool=>tool.name===LESSON_TOOL.name)&&depthRouting,places:voiceTools.some(tool=>tool.name===PLACES_TOOL.name),media:s.mediaCliAvailable?[mediaCliInstructions(entries,{surface:s.surface,visual:s.visualTool}),liveFramePolicy(s.frameUse)].filter(Boolean).join('\n'):'',screen:shelfFor(s)?screenPolicy():''}),
         // What is on the screen now (a1, p2…), as the model is told it: the arguments name pictures by it.
         screen:shelfFor(s)||s.frameUse?()=>[shelfFor(s)?screenContext():'',s.frameUse?.create&&frames.latest(s.id)?'摄像头正在共享。镜头中的人或物写 camera，和 V 合影用 create_visual 并写 images: ["camera","v"]。':''].filter(Boolean).join('\n'):null,
-        route:createDelegationRouter({complete:gptLive.complete??null,choose:gptLive.choose??null,audit:event=>audit({...event,voiceSessionId:s.id})})});
+        route:canAskBoard(s)?input=>delegate(withBoardRoute(input,boardDialogue.hasPage(s.id))):delegate});
+      }
       return s.model==='seeduplex'?new SeeduplexRealtimeVoiceBridge(owned,{createWebSocket,resume:s.resume})
         :new GrokVoiceBridge(owned,{createWebSocket,apiKey:apiKeys.grok,model:grokModel,voice:s.voice,speed:grokSpeed,expressiveTags:grokExpressiveTags});
     };
@@ -2421,22 +2522,40 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     // the lines in its instructions are replaced, and it is told without being asked to speak.
     if(shelfFor(s)){
       let screenText=s.screenStart??ASSET_CONTEXT_EMPTY,screenTimer=null;
-      const refreshScreen=()=>{
-        screenTimer=null;if(!current(s))return;
+      const refreshScreen=(boardOnly=false)=>{
+        screenTimer=null;if(!current(s)||s.ending)return;
+        // Seed delivers a screen note as a pair of history messages. Never
+        // put such a pair between a held tool and the native spoken reply.
+        // The page, pointer and direct tool receipt themselves never wait.
+        if(boardOnly && traitsOf(s).nativeDuplex && (s.userSpeaking || s.playing || s.responseActive ||
+            s.bridge.replyOpen?.() || pendingLessons.has(s.latestUserTurn))) {
+          screenTimer=setTimeout(refreshScreen,250,true);
+          screenTimer.unref?.();
+          return;
+        }
         const next=screenContext();if(next===screenText)return;
         request.instructions=request.instructions.replace(screenText,()=>next);
         for(const lane of s.stagedBridges??[])lane.discard();
-        s.bridge.updateTerminalContext?.(next,screenText,{notice:'屏幕素材通知',reply:'好，之后提到屏幕上的图片和视频，以这份为准。'});screenText=next;
+        const sentPage=boardHistory&&canAskBoard(s)&&boardDialogue.hasPage?.(s.id);
+        const reply=sentPage?'画面以本条为准。读标题或原文先用 ask_board 核实当前页。':'后续参考最新画面，无需复述。';
+        s.bridge.updateTerminalContext?.(next,screenText,canAskBoard(s)?{notice:'屏幕素材及讲解页',reply}:{notice:'屏幕素材通知',reply:'好，之后提到屏幕上的图片和视频，以这份为准。'});
+        screenText=next;
+        if(sentPage&&s.bridge.updateTerminalContext)boardDialogue.noteSent?.(s.id);
         audit({type:'board.asset-context',voiceSessionId:s.id,chars:next.length});
       };
+      const scheduleScreen=boardOnly=>{clearTimeout(screenTimer);screenTimer=setTimeout(refreshScreen,400,boardOnly);};
       const unwatch=assets.watch(s.id,displayOnly=>{
         clearTimeout(screenTimer);
         // An arriving tool result can resume the model before the usual batch timer fires.
         if(displayOnly)refreshScreen();
-        else screenTimer=setTimeout(refreshScreen,400);
+        else scheduleScreen(false);
       },screenOptions);
-      s.flushScreen=()=>{clearTimeout(screenTimer);refreshScreen();};
-      s.closeAssets=()=>{unwatch();clearTimeout(screenTimer);s.closeAssetMakers?.();};
+      const unwatchBoard=canAskBoard(s)?boardDialogue.watch(s.id,()=>scheduleScreen(true)):null;
+      s.flushScreen=(boardOnly=false)=>{clearTimeout(screenTimer);refreshScreen(boardOnly);};
+      // A caller can speak or type immediately after swiping. Ultra and X
+      // update their local instructions without another network message.
+      if(unwatchBoard&&isUltra(s.model))s.flushPendingBoard=()=>{if(screenTimer&&!s.seeing)s.flushScreen(true);};
+      s.closeAssets=()=>{unwatch();unwatchBoard?.();clearTimeout(screenTimer);s.flushPendingBoard=null;s.closeAssetMakers?.();};
     }
     // On the App, a model that stops itself on what it hears (selfInterrupts) hears silence from the caller
     // until the greeting has played out on the phone, or GREETING_QUIET_MS at most.

@@ -99,3 +99,14 @@ test('comparison annotation checks distinguish valid phrase styling from orphan 
  for(const text of ['只有闭合</sing-song>','<soft>没有闭合','<soft><slow>交叉</soft></slow>','[invented]'])assert.equal(inspectGrokSpeechTags(text).valid,false,text);
  assert.equal(inspectGrokSpeechTags('<soft>台词</soft>').plain,'台词');
 });
+
+test('a silent board edit in a mixed batch still lets the other tool answer',async t=>{
+  const {bridge,ws}=await fixture();t.after(()=>bridge.close());
+  for(const [id,name] of [['edit','ask_board'],['lookup','memory_search']]){
+    bridge.receive({type:'response.function_call_arguments.done',response_id:'both',call_id:id,name,arguments:'{}'});
+    bridge.submitToolResult(id,{changed:true,result:'收到',visualOnly:true});
+  }
+  bridge.receive({type:'response.done',response:{id:'both',status:'completed'}});
+  assert.equal(ws.sent.filter(e=>e.item?.type==='function_call_output').length,2);
+  assert.equal(ws.sent.filter(e=>e.type==='response.create').length,1);
+});

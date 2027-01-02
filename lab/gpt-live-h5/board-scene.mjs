@@ -4,9 +4,10 @@
 // the page (which applies and renders it). Pure data: no DOM, no network.
 
 import {compileFormula, fitRange, sampleFormula} from './board-plot.mjs';
+import {markupTargets, normalizeMarkup} from './board-markup.mjs';
 import {normalizeModel} from './board-model.mjs';
 
-export const BOARD_LIMITS = Object.freeze({blocks: 8, items: 10, columns: 4, rows: 8, nodes: 10, edges: 16});
+export const BOARD_LIMITS = Object.freeze({blocks: 8, items: 10, columns: 4, sides: 8, rows: 8, nodes: 10, edges: 16});
 // How many blocks a page of the canvas holds. A page taller than its panel is drawn smaller to fit, down to a
 // limit, then scrolls, and follows V's voice down it (board.jsx). Four was too few for a lesson: Tianyi (12-10)
 // asked for richer lessons, more than six blocks to a page if need be.
@@ -141,7 +142,10 @@ const BLOCKS = {
     return items.length >= 2 ? optional(optional({items}, 'h', text(raw.h, 40)), 'unit', text(raw.unit, 10)) : null;
   },
   table(raw) {
-    const cols = list(raw.cols, 5).map(col => text(col, 24));
+    // Allow the row label and every side of a comparison. Never silently
+    // drop a last option when the illustrator redraws the table.
+    if (!Array.isArray(raw.cols) || raw.cols.length > BOARD_LIMITS.sides + 1) return null;
+    const cols = raw.cols.map(col => text(col, 24));
     if (cols.length < 2 || cols.some(col => !col)) return null;
     const rows = list(raw.rows, BOARD_LIMITS.rows).filter(Array.isArray)
       .map(row => cols.map((_, index) => text(row[index], 60)));
@@ -200,18 +204,22 @@ const BLOCKS = {
     }).filter(Boolean), 'm');
     return items.length >= 2 ? optional({items}, 'h', text(raw.h, 40)) : null;
   },
-  // Two or three things compared one aspect at a time; `win` is the side
+  // Things compared one aspect at a time; `win` is the side
   // (counted from 0) that comes out ahead on that aspect.
   versus(raw) {
-    const sides = list(raw.sides, 3).map(side => {
+    if (!Array.isArray(raw.sides) || raw.sides.length > BOARD_LIMITS.sides) return null;
+    const sides = raw.sides.map(side => {
       const value = typeof side === 'string' ? {h: side} : side && typeof side === 'object' ? side : {};
       const h = text(value.h ?? value.label, 24);
       return h ? optional(optional({h}, 'icon', icon(value.icon)), 'img', text(value.img, 40)) : null;
     }).filter(Boolean);
-    if (sides.length < 2) return null;
+    // Filtering out a bad header would pair the next header with its price.
+    if (sides.length < 2 || sides.length !== raw.sides.length) return null;
+    const rows = raw.items ?? raw.rows;
+    if (Array.isArray(rows) && rows.some(row => Array.isArray(row?.cells) && row.cells.length > sides.length)) return null;
     const items = unique(list(raw.items ?? raw.rows, BOARD_LIMITS.rows).map((item, index) => {
       if (!item || typeof item !== 'object') return null;
-      const h = text(item.h ?? item.k, 16), cells = sides.map((_, at) => text(list(item.cells, 3)[at], 40));
+      const h = text(item.h ?? item.k, 16), cells = sides.map((_, at) => text(Array.isArray(item.cells) ? item.cells[at] : '', 40));
       if (!h || cells.every(cell => !cell)) return null;
       const row = {id: ident(item.id, `r${index + 1}`), h, cells}, win = Number(item.win);
       if (Number.isInteger(win) && win >= 0 && win < sides.length && item.win !== null && item.win !== '') row.win = win;
@@ -540,8 +548,10 @@ export function normalizeOp(raw) {
     case 'pin': { const img = text(raw.img, 60); return img ? {op: 'pin', img, items: list(raw.items, 8).map(pin).filter(Boolean)} : null; }
     case 'put': {
       const source = raw.block;
-      if (!source || typeof source !== 'object' || !BOARD_BLOCK_TYPES.includes(source.t)) return null;
-      const id = ident(source.id, ''), body = BLOCKS[source.t](source);
+      if (!source || typeof source !== 'object' || !(source.t === 'html' || BOARD_BLOCK_TYPES.includes(source.t))) return null;
+      // Only the document compiler produces trees. The streaming painter still
+      // gets its original component kit and cannot mount markup strings.
+      const id = ident(source.id, ''), body = source.t === 'html' ? normalizeMarkup(source) : BLOCKS[source.t](source);
       // A whole block may hang on V's words too (a note, a print): `q` as on items.
       return id && body ? {op: 'put', block: quoted(optional(optional({id, t: source.t, ...body}, 'tone', BOARD_TONES.includes(source.tone) ? source.tone : ''), 'w', BOARD_WIDTHS.includes(source.w) ? source.w : ''), source)} : null;
     }
@@ -573,8 +583,9 @@ export function namedThings(scene, limit = 6) {
 }
 /** Whether a focus id ("block" or "block/item") points at something on screen. */
 export function focusExists(scene, id) {
-  const [blockId, itemId] = id.split('/'), block = scene.blocks.find(b => b.id === blockId);
-  return Boolean(block) && (itemId === undefined || focusTargets(block, scene).some(item => item.id === itemId));
+  const [blockId, itemId,extra] = id.split('/'), block = scene.blocks.find(b => b.id === blockId);
+  return extra===undefined && Boolean(block) && (itemId === undefined || focusTargets(block, scene).some(item => item.id === itemId) ||
+    block.t==='html' && markupTargets(block).some(item=>item.id===itemId));
 }
 
 export const loose = value => value.replace(/[\s，。！？、；：,.!?;:"'“”‘’（）()\-—*]/gu, '').toLowerCase();
@@ -776,6 +787,9 @@ export function pictureOwner(scene, img) {
   return '';
 }
 /** The print that is the page's one picture (nothing else on the page is pictured): the canvas shows it large. */
+// A variant is a separate reference so that undo, other pages and other
+// calls can keep the original image. Never read the cache suffix aloud.
+export const photoName = key => String(key ?? '').replace(/ · 图[0-9a-f]{10}$/u, '');
 export const heroPhoto = scene => { const prints = scene.blocks.filter(block => block.t === 'photo'); return prints.length === 1 && scenePictures(scene).size === 1 ? prints[0] : null; };
 /**
  * The pictures of a page that the canvas's eye looks at, and what V says each belongs to
@@ -785,9 +799,9 @@ export const heroPhoto = scene => { const prints = scene.blocks.filter(block => 
  */
 export function pictureSubjects(scene) {
   const subjects = [], hero = heroPhoto(scene);
-  if (hero) subjects.push({img: hero.query, name: hero.caption ?? hero.query, q: hero.q ?? ''});
+  if (hero) subjects.push({img: hero.query, name: hero.caption ?? photoName(hero.query), q: hero.q ?? ''});
   for (const block of scene.blocks) {
-    if (block.t === 'list' || block.t === 'steps') for (const item of block.items) if (item.img) subjects.push({img: item.img, name: item.h, q: item.q ?? ''});
+    if (block.t === 'list' || block.t === 'steps' || block.t === 'html') for (const item of block.items) if (item.img) subjects.push({img: item.img, name: item.h, q: item.q ?? ''});
     if (block.t === 'versus' && block.sides.filter(side => side.img).length >= 2) for (const side of block.sides) if (side.img) subjects.push({img: side.img, name: side.h, q: '', group: block.id});
   }
   const seen = new Set();
@@ -808,6 +822,42 @@ export function scenePictures(scene) {
 /** The ids of the made things (work blocks) on a page. */
 export const sceneWorks = scene => scene.blocks.filter(block => block.t === 'work' && block.asset).map(block => block.asset);
 
+// A direct cue belongs to exactly one revision. A stale page or a malformed
+// cell must not silently turn an exact request into a pointer at another row.
+function normalizeGuide(raw, scene, g = raw.guide) {
+  if (!g || g.rev !== raw.rev || typeof g.id !== 'string' || !focusExists(scene, g.id)) return null;
+  const [key, item] = g.id.split('/'), block = scene.blocks.find(b => b.id === key);
+  const guide = {id:g.id, rev:g.rev, ring:g.ring === true};
+  if (g.pin != null) {
+    if (!Number.isInteger(g.pin) || g.pin < 0 || g.pin >= 30) return null;
+    // Rebuilding the scene groups pins per image. Keep the identity of the
+    // requested landmark even if this changes its numeric position.
+    const from = raw.pins?.[g.pin], source = pin(from);
+    // The same asset can appear in several places. Validate membership
+    // at the named placement, not just the first occurrence on the page.
+    const owns=source && (item ? focusTargets(block).some(entry=>entry.id===item && entry.img===from.img) :
+      block.t==='photo' && block.query===from.img || block.sides?.some(side=>side.img===from.img));
+    if (!owns) return null;
+    const index = scene.pins?.findIndex(p => p.img === from.img && p.q === source.q && p.box.every((v,i) => v === source.box[i]));
+    if (!(index >= 0)) return null;
+    guide.pin = index;
+  } else if (g.cell != null) {
+    if (!Array.isArray(g.cell) || g.cell.length !== 2 || !g.cell.every(Number.isInteger)) return null;
+    const [r, c] = g.cell;
+    if (c < 0 || r < -1) return null;
+    const row = block.t === 'table' ? (r === -1 ? block.cols : block.rows[r])
+      : block.t === 'versus' ? (r === -1 ? block.sides : block.items[r]?.id === item && block.items[r]?.cells)
+      : block.t === 'compare' && block.cols[r]?.id === item && block.cols[r]?.points;
+    if (!row || c >= row.length) return null;
+    guide.cell = [r,c];
+  } else if (!item && block.h && g.label === block.h) {
+    // Only a verified heading distinguishes a title cue from one for the
+    // whole diagram. Never relay arbitrary labels into the renderer.
+    guide.label = block.h;
+  }
+  return guide;
+}
+
 /** A full scene received from the service replaces the page's copy. */
 export function normalizeScene(raw) {
   if (!raw || typeof raw !== 'object' || !Number.isSafeInteger(raw.rev) || !Array.isArray(raw.blocks)) return null;
@@ -818,7 +868,10 @@ export function normalizeScene(raw) {
   for (const item of Array.isArray(raw.pins) ? raw.pins.slice(0, 30) : []) if (typeof item?.img === 'string' && shown.has(item.img)) places.set(item.img, [...(places.get(item.img) ?? []), item]);
   for (const [img, items] of places) { const op = normalizeOp({op: 'pin', img, items}); if (op) scene = applyOp(scene, op); }
   const focus = typeof raw.focus === 'string' && focusExists(scene, raw.focus) ? raw.focus : '';
-  return {...scene, focus, pending: typeof raw.pending === 'string' ? text(raw.pending, 40) : null, lesson: raw.lesson === true, late: raw.late === true, ...(raw.cue === true ? {cue: true} : {}), ...(raw.canvas === true ? {canvas: true} : {}), ...(typeof raw.from === 'string' && /^z\d{1,6}$/u.test(raw.from) ? {from: raw.from} : {}), ...(raw.more === true && typeof raw.from === 'string' ? {more: true} : {}), rev: raw.rev};
+  const guide = normalizeGuide(raw, scene);
+  const spot = !guide && raw.reveal && normalizeGuide(raw, scene, raw.reveal);
+  const reveal = spot && {id:spot.id,rev:spot.rev,...spot.cell && {cell:spot.cell}};
+  return {...scene, focus, ...guide && {guide}, ...reveal && {reveal}, pending: typeof raw.pending === 'string' ? text(raw.pending, 40) : null, lesson: raw.lesson === true, late: raw.late === true, ...(raw.cue === true ? {cue: true} : {}), ...(raw.canvas === true ? {canvas: true} : {}), ...(typeof raw.from === 'string' && /^z\d{1,6}$/u.test(raw.from) ? {from: raw.from} : {}), ...(raw.more === true && typeof raw.from === 'string' ? {more: true} : {}), rev: raw.rev};
 }
 
 /** The scene as the director model reads it back: compact, ids first. */
