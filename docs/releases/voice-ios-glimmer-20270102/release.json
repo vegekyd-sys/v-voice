@@ -1,0 +1,44 @@
+{
+  "version": "voice-ios-glimmer.20270102.1",
+  "date": "2027-01-02",
+  "title": "在 iPhone 上和微光面对面",
+  "status": "released",
+  "sourceCommit": "e285225efea7c0b8203a77ef7e023ff6000a1812",
+  "previousRunningCommit": "05f0523fa1e624ea957abdfac84af941316acf0d",
+  "filesSha256": "bb5f082c067f083556f90a4878ccbe0a630d424cbffb611ebd437a9ae1447a2f",
+  "artifactFiles": 435,
+  "iosShellRevision": "3430184acc0f2c5b07acc1a10f521da00c77ae5ddc0289a8b8e21499a48f85ab",
+  "glimmerManifestSha256": "c0e25275635a10c6a290e73bc7b9ca18d0edcd7f5b880f254a8feb60b42f9b4f",
+  "scope": [
+    "web",
+    "devices"
+  ],
+  "gatewayRestartRequired": false,
+  "gatewayUnchangedDuringSwitch": true,
+  "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/53295035125",
+  "validatedAt": "2027-01-02T20:22:01+08:00",
+  "ios": {
+    "version": "1.0.0",
+    "build": 76,
+    "distribution": "TestFlight",
+    "group": "V Voice Internal",
+    "processing": "VALID",
+    "internal": "IN_BETA_TESTING",
+    "submittedForExternalReview": false,
+    "debugSymbols": "App 和小组件调试符号与归档一致。第三方 WebRTC 框架缺少 dSYM，Apple 已接收此构建。",
+    "archiveExecutableSha256": "8cf3edef948e643fc448a400b8876cbd2f655513878a82bc78598803107bec64",
+    "oldClient": "Bridge 1 保留原通话，原生房间需要新版客户端。"
+  },
+  "verification": [
+    "正式网页在移动尺寸 WebKit 和 Chromium 中通过微光进出、镜头切换、导演与动作记录检查，全程未拨号。",
+    "合入版本在本地以模拟设备授权核验 14 个角色资源和 42 个分块。",
+    "两个 Voice 节点的运行版本、文件摘要和 iOS 页面版本一致，角色资源只读校验通过。",
+    "正式 HTTPS 页面包的 115 个文件与 App 内嵌页面一致。",
+    "iOS 模拟器通过 148 项，跳过 8 项，Swift 核心通过 55 项。",
+    "个人候选曾在真机试聊。正式测试包未在真机实拨。"
+  ],
+  "knownIssues": [
+    "外放时有时会把微光的声音判成用户插话，本版沿用原有回声策略。"
+  ],
+  "rollback": "Voice 用发布控制器恢复上一个已验证版本。iOS 保留原构建与个人绑定，按分发渠道独立回退。"
+}

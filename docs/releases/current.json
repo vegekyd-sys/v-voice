@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-glimmer-20270102",
-  "version": "voice-glimmer.20270102.1",
-  "entryCommit": "05f0523fa1e624ea957abdfac84af941316acf0d",
-  "deviceEntryCommit": "05f0523fa1e624ea957abdfac84af941316acf0d",
-  "filesSha256": "676fcc1bf87d5eb68c63c171f63ee7b4de5e05f95eeef378fd9f1c904c1a4420",
-  "registration": "voice-glimmer-20270102/release.json",
-  "previousEntryCommit": "13cef1a84478dcbead22ae8b343bafe2422ef95f",
+  "release": "voice-ios-glimmer-20270102",
+  "version": "voice-ios-glimmer.20270102.1",
+  "entryCommit": "e285225efea7c0b8203a77ef7e023ff6000a1812",
+  "deviceEntryCommit": "e285225efea7c0b8203a77ef7e023ff6000a1812",
+  "filesSha256": "bb5f082c067f083556f90a4878ccbe0a630d424cbffb611ebd437a9ae1447a2f",
+  "registration": "voice-ios-glimmer-20270102/release.json",
+  "previousEntryCommit": "05f0523fa1e624ea957abdfac84af941316acf0d",
   "gatewayRestartRequired": false,
-  "validatedAt": "2027-01-02T17:58:25+08:00",
-  "runtimeDifference": "已有 Ultra 权限的网页用户可点首页头像进入微光，点声纹发起对话。保留实时导演和动作记录。普通首页、X、课程与原生设备沿用既有权限。"
+  "validatedAt": "2027-01-02T20:22:01+08:00",
+  "runtimeDifference": "iOS 1.0.0 (76) 在支持 Ultra 的会话中开放微光房间、E9 实时导演和动作记录。普通首页和旧版通话保留。"
 }
