@@ -59,7 +59,7 @@ export function sceneWork(meaning,read) {
     for(const id of keys.keys())if(!rows.some(t=>t.callId===id))keys.delete(id);
     for(const task of rows){
       if(!keys.has(task.callId))keys.set(task.callId,{key:{}});
-      if(task.activity==='background'&&task.step>0)parents.push(task.callId);
+      if(task.activity==='background')parents.push(task.callId);
     }
     function publish() {
       meaning.work?.(rows.map(({callId,activity})=>{
@@ -69,7 +69,19 @@ export function sceneWork(meaning,read) {
     }
     publish();
     if(!parents.length)return;
-    void read(parents).then(({steps})=>{
+    async function refresh(retry) {
+      let steps;
+      try {
+        ({steps}=await read(parents));
+      } catch {
+        if(generation!==revision)return;
+        if(retry){
+          await new Promise(resolve=>setTimeout(resolve,200));
+          if(generation===revision)return refresh(false);
+          return;
+        }
+        steps=parents.map(()=>null);
+      }
       if(generation!==revision||!Array.isArray(steps)||steps.length!==parents.length)return;
       parents.forEach((id,index)=>{
         const parent=keys.get(id),item=steps[index];
@@ -80,7 +92,8 @@ export function sceneWork(meaning,read) {
         }
       });
       publish();
-    }).catch(()=>{if(generation===revision){for(const id of parents)keys.get(id).child=undefined;publish();}});
+    }
+    void refresh(true);
   }
   return {update,dispose(){revision++;keys.clear();}};
 }

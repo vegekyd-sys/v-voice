@@ -248,7 +248,10 @@ function receive(snapshot){
   document.body.dataset.callState=call;
   document.body.dataset.voiceState=snapshot.voice;
   document.body.dataset.microphoneMuted=String(snapshot.muted);
-  const tasks=snapshot.tasks.filter(t=>t.activity!=='boardApp' && t.activity!=='workspace');
+  // A room's delegated-task ordinal invalidates cached state. It does not
+  // count user-facing steps. Phone progress uses its own unchanged counter.
+  const tasks=snapshot.tasks.filter(t=>t.activity!=='boardApp' && t.activity!=='workspace')
+    .map(t=>snapshot.scene?.admitted&&t.activity==='background'?{...t,step:0}:t);
   const work=snapshot.tasks.filter(t=>t.activity==='workspace');
   document.body.dataset.avatarState=tasks.length>1?'very-busy':tasks.length?'busy':'idle';
   let entry=null;

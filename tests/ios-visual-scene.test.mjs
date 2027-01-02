@@ -71,7 +71,8 @@ test('native room projects typed tasks, not progress text, and discards an obsol
  work.update([direct,parent]);
  assert.deepEqual(drawn.at(-1).rows.map(r=>r.activity),['memory','background']);
  const key=drawn.at(-1).rows[1].key;
- assert.equal(requests.length,0);
+ assert.equal(requests.length,1);
+ requests.shift().resolve({steps:[null]});await Promise.resolve();
  work.update([{...parent,step:1}]);
  stamp++;
  work.update([{...parent,step:2}]);
@@ -90,5 +91,20 @@ test('native room projects typed tasks, not progress text, and discards an obsol
  work.update([{...parent,step:4}]);work.update([]);
  requests[3].resolve({steps:[{activity:'memory',sequence:3}]});await Promise.resolve();
  assert.deepEqual(drawn.at(-1).rows,[]);
+ work.dispose();
+});
+
+test('a recovered delegate without a step refreshes once after a transient page error',async()=>{
+ let reads=0,last;
+ const work=sceneWork({work:rows=>last=rows},async()=>{
+  if(++reads===1)throw Error('offline');
+  return {steps:[{activity:'memory',sequence:1}]};
+ });
+ const tasks=[{callId:'b',activity:'background'}];
+ work.update(tasks);
+ work.update(tasks);
+ await new Promise(resolve=>setTimeout(resolve,250));
+ assert.equal(reads,2);
+ assert.equal(last[0].activity,'memory');
  work.dispose();
 });
