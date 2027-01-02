@@ -1,0 +1,17 @@
+{
+  "version": "voice-glimmer.20270102.1",
+  "date": "2027-01-02",
+  "title": "点一下头像，和微光面对面",
+  "status": "pending",
+  "previousRunningCommit": "13cef1a84478dcbead22ae8b343bafe2422ef95f",
+  "validationGuide": "docs/acceptance/voice-glimmer-20270102.md",
+  "gatewayRestartRequired": false,
+  "scope": [
+    "web",
+    "devices"
+  ],
+  "enablement": "All admitted Voice web entries with Ultra. The room uses Ultra and restores the previous home model. Existing X, device, lesson and account permissions are unchanged.",
+  "glimmerManifestSha256": "c0e25275635a10c6a290e73bc7b9ca18d0edcd7f5b880f254a8feb60b42f9b4f",
+  "nativeInstall": false,
+  "physicalDevice": "No new physical device call during release validation."
+}

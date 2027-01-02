@@ -287,6 +287,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-glimmer.20270102.1',date:'2027-01-02',
+    title:'点一下头像，和微光面对面',status:'released',
+    items:[
+      '可以使用 Ultra 的网页用户，点首页头像的流光就能见到微光。想说话时再点声纹，退出后首页仍用原来的模型。',
+      '进门时微光会笑着迎接你。双指缩放或滚动鼠标切换近景和半身，字幕跟着当前说话人切换。眼球追踪默认关闭。',
+      '点「表演 E9」可以开关 Ultra 实时导演、查看或清除本次动作记录。记录只保存动作和耗时，约 7 天后清理。',
+    ],
+  },
+  {
     version:'voice-board.20270102.1',date:'2027-01-02',
     title:'讲解页可以接着改了',status:'released',
     items:[

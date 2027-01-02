@@ -2,6 +2,7 @@
 import {feishuDesktopContainer} from './feishu-desktop.mjs';
 import {once} from 'node:events';
 import {programSound} from './program-sound.mjs';
+import {loadPortrait,portraitPrefix,isRoomResource} from './portrait-assets.mjs';
 import {phoneAssets} from './phone-assets.mjs';
 import {createImprovShow,directorCommand} from '../realtime-direct-tools/improv-live.mjs';
 import {modelTraits,RELAY_MODELS,traitsWith,traitsWithTrials} from '../realtime-direct-tools/capabilities.mjs';
@@ -27,6 +28,11 @@ import {createModelChoices} from './model-choices.mjs';
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { portraitResponder } from './portrait-response.mjs';
+import { createStudioJournal } from './studio-journal.mjs';
+import { createStudioNormalizer } from './studio-events.mjs';
+import { createStudioDirector } from './studio-director.mjs';
+import { createStudioBody } from './studio-body.mjs';
 import { createAvatarReactionSelector, avatarEvaluatorFromEnv } from "./avatar-decision.mjs";
 import { AVATAR_FILES, taskActivity } from "./avatar-state.mjs";
 import { createVoiceAccess, REMEMBERED_TTL_MS } from "./access.mjs";
@@ -108,7 +114,7 @@ const PAGE_FEATURES = Object.freeze({
 });
 export const callAttemptLimit = binding => binding.permissionProfile === 'unidentified' ? 6 : 30;
 
-export function createLiveH5Server({ gateway, offer, directVoice, listening, speakerRouting, speakerFixture, candidateRelease, board = null, boardPhotos = null, renderBoardMap = boardGoogleMap, boardAssets = null, boardAudience = 'owner', director = process.env.VOICE_IMPROV_LIVE === '1' ? directorCommand() : null, directorOrigin = process.env.MAKARON_DIRECTOR_URL, enableGrok = false, enableGptLive11 = false, enableGptLive12 = false, enableGptLiveOne = true, phoneInputPolicy = "speaker", preview = false, basePath = "", publicOrigin = "", accessToken = "", maxActiveSessions = 8, maxActiveSessionsPerIp = 2, avatarEvaluate = avatarEvaluatorFromEnv(), avatarLog, callControlAudit=()=>{}, callControlEvaluate=callControlEvaluatorFromEnv(), relayUsageFile = process.env.VOICE_RELAY_USAGE_FILE || '/var/lib/v-voice-usage/snapshot.json', conversationEntries = [], personalReply = {}, feishuAccounts = {}, feishuLogin, iosBindingsFile, iosPublicEntry = false, publicTools = iosPublicEntry, iosAppDownloadUrl = 'https://testflight.apple.com/join/5DybcrZA', callReportsDirectory, callSummarize=callSummarizerFromEnv(), defaultModel = "gpt-live", gptProvider = process.env.VOICE_GPT_PROVIDER ?? "openai", deviceEndpoint = null, backendDeviceEndpoint = '', lessons = null, teach = null }) {
+export function createLiveH5Server({ gateway, offer, directVoice, listening, speakerRouting, speakerFixture, candidateRelease, portrait, studioChat, studioLogDirectory, board = null, boardPhotos = null, renderBoardMap = boardGoogleMap, boardAssets = null, boardAudience = 'owner', director = process.env.VOICE_IMPROV_LIVE === '1' ? directorCommand() : null, directorOrigin = process.env.MAKARON_DIRECTOR_URL, enableGrok = false, enableGptLive11 = false, enableGptLive12 = false, enableGptLiveOne = true, phoneInputPolicy = "speaker", preview = false, basePath = "", publicOrigin = "", accessToken = "", maxActiveSessions = 8, maxActiveSessionsPerIp = 2, avatarEvaluate = avatarEvaluatorFromEnv(), avatarLog, callControlAudit=()=>{}, callControlEvaluate=callControlEvaluatorFromEnv(), relayUsageFile = process.env.VOICE_RELAY_USAGE_FILE || '/var/lib/v-voice-usage/snapshot.json', conversationEntries = [], personalReply = {}, feishuAccounts = {}, feishuLogin, iosBindingsFile, iosPublicEntry = false, publicTools = iosPublicEntry, iosAppDownloadUrl = 'https://testflight.apple.com/join/5DybcrZA', callReportsDirectory, callSummarize=callSummarizerFromEnv(), defaultModel = "gpt-live", gptProvider = process.env.VOICE_GPT_PROVIDER ?? "openai", deviceEndpoint = null, backendDeviceEndpoint = '', lessons = null, teach = null }) {
   let agentControl = null;
   if (!['native','speaker'].includes(phoneInputPolicy)) throw new Error('Invalid phone input policy');
   if (modelTraits(defaultModel).workspace || (defaultModel !== "gpt-live" && !RELAY_MODELS.includes(defaultModel))) throw new Error("Invalid default voice model");
@@ -132,6 +138,37 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   basePath = basePath.replace(/\/$/u, "");
   if (basePath && !/^\/[a-zA-Z0-9_-]+$/u.test(basePath)) throw new Error("Invalid voice base path");
   const hosted = Boolean(publicOrigin || accessToken);
+  // The visual identity is a web capability. The first integrated edition
+  // uses Ultra only. No new model, account permission or tool scope is granted.
+  const profile = portrait?.portal ? portrait.profile : null;
+  function glimmer(binding,req) {
+    // All status/entry snapshots have already passed Voice admission. A newly
+    // issued visitor cookie may only exist on the response at this point.
+    return Boolean(profile && hosted && binding && !binding.cliManaged &&
+      typeof studioChat==='function' && !(req && (readVisitor(req,binding)?.lessonOnly || iosBindings?.read(req,binding))) &&
+      entryModels(binding,req).some(m=>m.id==='ultra' && m.available && m.nativeTransport==='gateway-relay'));
+  }
+  // Contexts are already visitor-specific. Also bind the on-screen call to
+  // the admitted account, including a change of actor on a shared phone.
+  // Neither the principal nor this in-memory marker enters the journal.
+  function roomOwner(binding,req) {
+    const p=bindingPrincipal(req,binding);
+    if(!p)return null;
+    return JSON.stringify([binding.id,binding.sessionKey,p.type,p.tenantKey,p.openId,p.visitorId]);
+  }
+  const ownsRoom=(active,binding,req)=>
+    Boolean(active?.roomOwner && active.roomOwner===roomOwner(binding,req));
+  // The optional action journal never blocks a Voice call.
+  let studioJournal;
+  if (profile && studioLogDirectory) {
+    try {
+      studioJournal=createStudioJournal({directory:studioLogDirectory,version:portrait.digest,
+        normalize:createStudioNormalizer(profile.readings)});
+    } catch { console.warn('Optional action journal unavailable.'); }
+  }
+  const portraitInfo = (binding,req) => glimmer(binding,req)
+    ? {glimmer:true,glimmerPortal:1,glimmerVoice:'ultra',glimmerStudio:1,glimmerEnsemble:1,
+      ...(studioJournal?{glimmerJournal:1}:{})} : {};
   const bundles = new Map();
   const encodePhoneAsset = phoneAssets();
   function browserBundle(name = 'app-bundle.mjs') {
@@ -363,8 +400,10 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   const entrySnapshot=(binding,req)=>({ready:backendReady(),preview,defaultModel,
     ...(directVoice?.attach?{nativeDialVersion:1,nativeMediaVersion:1,nativeFeatures:NATIVE_FEATURES,webDialVersion:2,dialGreeting:true,tvDialStandby:hosted}:{}),conversation:conversationPresentation(binding),iosBindingAvailable:hosted,
     ...(speakerRouting?{speakerRouting:true,phoneInputPolicy}:{}),...(listening?{comparisonAvailable:true}:{}),
-    models:entryModels(binding,req),...(visionAllowed(binding)?{directVision:true}:{}),...entryPresentation(binding,req),...recordingInfo(binding),...(improvAllowed(binding)?{improvLive:true,...(referenceAllowed(binding) ? {referenceUpload:true} : {})}:{}),...(boardAllowed(binding)?{board:true}:{})});
+    models:entryModels(binding,req),...portraitInfo(binding,req),...(visionAllowed(binding)?{directVision:true}:{}),...entryPresentation(binding,req),...recordingInfo(binding),...(improvAllowed(binding)?{improvLive:true,...(referenceAllowed(binding) ? {referenceUpload:true} : {})}:{}),...(boardAllowed(binding)?{board:true}:{})});
   const visual = createAvatarReactionSelector({evaluate:avatarEvaluate});
+  const expression = profile ? portraitResponder(avatarEvaluate,profile.expression) : null;
+  const studio = profile ? createStudioDirector({chat:studioChat,profile}) : null;
   // The board sends lookup results to its own text model, so it stays on the
   // owner's fixed entry until other callers have agreed to that.
   // (VOICE_BOARD_AUDIENCE=all opens it to every caller, Feishu and public; their words then go to the board's text model
@@ -385,7 +424,9 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     for(const [id,owner] of registry)if(owner.endedAt&&Date.now()-owner.endedAt>300000)registry.delete(id);
     if(registry.size>=3)registry.delete(registry.keys().next().value);
     registry.set(active.reservation.voiceSessionId,{voiceSessionId:active.reservation.voiceSessionId,sessionKey:active.sessionKey,
-      provider,model:active.reservation.model??null,avatarSequences:new Map()});
+      provider,model:active.reservation.model??null,avatarSequences:new Map(),
+      roomOwner:active.roomOwner,
+      studioEligible:Boolean(studioJournal && active.roomOwner && provider==='ultra' && active.reservation.provider==='ultra')});
   };
   // A relay can finish cleanup before the phone's HTTP close arrives. Retain
   // only confirmed completions in the same authenticated visitor context, so
@@ -428,7 +469,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     await old?.replyDelivery?.close();
     old?.callControl?.close();
     if(old)speakerRouting?.close(old.reservation.voiceSessionId);
-    if (old) visual.forget(old.reservation.voiceSessionId);
+    if (old) { visual.forget(old.reservation.voiceSessionId); expression?.forget(old.reservation.voiceSessionId); studio?.forget(old.reservation.voiceSessionId); }
     // (A new dial while the last call was never hung up: that call is being connected again.)
     if (old) { if (redial && old.direct && board?.adopt) keepForRedial(context, old.reservation.voiceSessionId); else { letGo(context); forgetBoard(old.reservation.voiceSessionId); } }
     if (old?.reservation?.voiceSessionId) teach?.close(old.reservation.voiceSessionId);
@@ -450,6 +491,8 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if(!old?.direct||directVoice.hasSession(old.reservation.voiceSessionId))continue;
       old.improv?.close();
       visual.forget(old.reservation.voiceSessionId);
+      expression?.forget(old.reservation.voiceSessionId);
+      studio?.forget(old.reservation.voiceSessionId);
       if(board?.adopt&&directVoice.lostCall?.(old.reservation.voiceSessionId))keepForRedial(context,old.reservation.voiceSessionId);else forgetBoard(old.reservation.voiceSessionId);
       rememberClosedCall(context,old.reservation.voiceSessionId);
       context.active=null;
@@ -607,7 +650,15 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           ? createHash('sha256').update(JSON.stringify([binding.id,visitor.id,binding.actorPrincipal])).digest('hex') : null;
         const groupPhone = !lessonGuest && !unidentified && binding.kind === 'group'
           ? phoneLogin?.groupPhone?.(req,binding,iosBindings) : null;
-        const reservation = await directVoice.reserve({...(groupPhone?{groupPhone}:{}),...(resumeScope?{resumeScope}:{}),...(improv?{improv}:{}),...(!lessonGuest&&binding.permissionProfile==='personal-tianyi'?{ownerMedia:true,...(modelTraits(params.model).workspace&&!teachLesson?{workspaceOwner:true}:{})}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(!lessonGuest&&binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(!lessonGuest&&binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(lessonGuest?{gateway:callGateway}:binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal,registeredPhone:!lessonGuest&&registeredPhoneDm(binding)}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeFeatures?{nativeFeatures:params.nativeFeatures}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>beginReport(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{}),...(teachLesson?{teachLesson}:{}),
+        // Only a server-admitted browser visit can opt in. Attach the
+        // performance independently of media, tool and workspace permissions.
+        const visualCall=params.glimmerRoom===true &&
+          params.model==='ultra' && !teachLesson && !lessonGuest && !params.nativeRuntimeVersion &&
+          meta.terminal==='web' && typeof studioChat==='function' && glimmer(binding,req) &&
+          modelTraits(params.model).portraitPlanner;
+        const roomPrincipal=visualCall ? roomOwner(binding,req) : null;
+        const reservation = await directVoice.reserve({
+          ...(roomPrincipal?{studioRoom:true}:{}),...(groupPhone?{groupPhone}:{}),...(resumeScope?{resumeScope}:{}),...(improv?{improv}:{}),...(!lessonGuest&&binding.permissionProfile==='personal-tianyi'?{ownerMedia:true,...(modelTraits(params.model).workspace&&!teachLesson?{workspaceOwner:true}:{})}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(!lessonGuest&&binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(!lessonGuest&&binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(lessonGuest?{gateway:callGateway}:binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal,registeredPhone:!lessonGuest&&registeredPhoneDm(binding)}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeFeatures?{nativeFeatures:params.nativeFeatures}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>beginReport(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{}),...(teachLesson?{teachLesson}:{}),
           ...(lessons && teach && !lessonGuest && !params.nativeRuntimeVersion ? {
             openClass,
             transferClass: (from, lesson) => {
@@ -616,14 +667,18 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
               return true;
             }
           } : {}),...(lessonGuest?{lessonGuest:true}:{})});
-        context.active={improv,sessionKey,bindingKey:binding.sessionKey,gateway:callGateway,reservation,direct:true,touchedAt:Date.now(),cookie:req.headers.cookie,meta};
+        const studioBody=visualCall && reservation.provider==='ultra' &&
+          !reservation.speakerRouting && roomPrincipal ? createStudioBody(profile.body) : null;
+        // Dial cancellation compares this object by identity.
+        const admitted=studioBody?{...reservation,studioBody:1}:reservation;
+        context.active={improv,sessionKey,bindingKey:binding.sessionKey,gateway:callGateway,reservation:admitted,direct:true,touchedAt:Date.now(),cookie:req.headers.cookie,meta,studioBody,roomOwner:studioBody?roomPrincipal:null};
         if (teachLesson) openClass(reservation.voiceSessionId,teachLesson,params);
         callControlAudit({type:'call.entry',voiceSessionId:reservation.voiceSessionId,entryKind:meta.entryKind,terminal:meta.terminal});
         carryOn(context,reservation.voiceSessionId);
         if(cancelled()){await close(context);return reply(499,{error:"拨号已取消"});}
         rememberAvatarCall(context,context.active,params.model);
         recordAdmissionTiming(reservation);
-        return reply(200,reservation);
+        return reply(200,admitted);
       }
       const reservation = await callGateway.request("talk.client.create", { sessionKey, provider: gptProvider, model: "gpt-live-1-codex", voice: "sol", mode: "realtime", transport: "webrtc", brain: "agent-consult", capabilities: ["voice-transcript"] }, { timeoutMs: 45000 });
       const replyDelivery=createConversationReplyDelivery({gateway:callGateway,target:replyTarget,ownerId:reservation.voiceSessionId,audit:callControlAudit,callReport:beginReport(binding,replyTarget,reservation.voiceSessionId,reportOptions),onStatus:value=>{for(const response of context.listeners)response.write(`data: ${JSON.stringify({type:'reply.sync',voiceSessionId:reservation.voiceSessionId,...value})}\n\n`);}});
@@ -1102,7 +1157,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         // Model traits are one file for the service and the page (model-traits.mjs re-exports it for Node).
         ["/speech-evidence.mjs", [join(here, "../realtime-direct-tools/speech-evidence.mjs"), "text/javascript; charset=utf-8"]],
         ["/model-traits.mjs", [join(here, "../realtime-direct-tools/capabilities.mjs"), "text/javascript; charset=utf-8"]],
-        ...["camera-photo.mjs", "frame-mark.mjs", "device-location.mjs", "caller-context.mjs", "ui-bundle.mjs", "call-view.mjs", "improv-player.mjs", "board-client.mjs", "board-assets-client.mjs", "board-markup.mjs", "board-scene.mjs", "board-model.mjs", "board-three.js", "board-plot.mjs", "board-sketch.mjs", "media-references.mjs", "screen-wake-lock.mjs", "content-view.mjs", "microphone-capture.mjs", "microphone-session.mjs", "transcript-presentation.mjs", "call-sounds.mjs", "voice-probe.mjs", "turn-review.mjs", "mic-resampler.mjs", "residual-echo.mjs", "relay-audio.mjs", "upload-backpressure.mjs", "avatar.mjs", "avatar-state.mjs", "avatar-catalog.mjs", "avatar-approved-reactions.mjs", "avatar-reactions.mjs", "avatar-telemetry.mjs"].map((name) => [`/${name}`, [join(here, name), "text/javascript; charset=utf-8"]]),
+        ...["room/door.mjs", "camera-photo.mjs", "frame-mark.mjs", "device-location.mjs", "caller-context.mjs", "ui-bundle.mjs", "call-view.mjs", "improv-player.mjs", "board-client.mjs", "board-assets-client.mjs", "board-markup.mjs", "board-scene.mjs", "board-model.mjs", "board-three.js", "board-plot.mjs", "board-sketch.mjs", "media-references.mjs", "screen-wake-lock.mjs", "content-view.mjs", "microphone-capture.mjs", "microphone-session.mjs", "transcript-presentation.mjs", "call-sounds.mjs", "voice-probe.mjs", "turn-review.mjs", "mic-resampler.mjs", "residual-echo.mjs", "relay-audio.mjs", "upload-backpressure.mjs", "avatar.mjs", "avatar-state.mjs", "avatar-catalog.mjs", "avatar-approved-reactions.mjs", "avatar-reactions.mjs", "avatar-telemetry.mjs"].map((name) => [`/${name}`, [join(here, name), "text/javascript; charset=utf-8"]]),
         ["/styles.css", [join(here, "styles.css"), "text/css; charset=utf-8"]],
         ["/changelog.mjs", [join(here, "changelog.mjs"), "text/javascript; charset=utf-8"]],
         ["/assets/v-voice-icon.svg", [join(here, "assets/v-voice-icon.svg"), "image/svg+xml"]],
@@ -1183,7 +1238,13 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         res.writeHead(200, { ...asset.headers, "content-type": type, "cache-control": (pathname.startsWith("/assets/tv-aec/webrtcaec3-0.3.0.") || pathname.startsWith("/assets/opus-0.1.1/")) ? "public, max-age=31536000, immutable" : bundled && url.searchParams.get("v") === bundled.revision ? "private, max-age=31536000, immutable" : pathname.startsWith("/assets/v-operator-") ? "public, max-age=86400" : "no-store" });
         res.end(asset.body); return;
       }
-      if(binding.permissionProfile==='unidentified'&&!pathname.startsWith('/api/page/')&&!new Set([...LESSON_VISITOR_PATHS,'/api/ios-binding','/api/ios-binding/redeem','/api/ios-binding/access','/api/ios-binding/revoke',...(binding.cliManaged?['/api/access']:[])]).has(pathname))return json(res,403,{error:'当前是身份未确认的临时通话。'});
+      // An admitted guest with Ultra may use the same visual presentation.
+      // Keep the lesson-only allowlist and every media / tool gate unchanged.
+      const guestRoomRequest=binding.permissionProfile==='unidentified' && profile &&
+        ((req.method==='GET' && pathname.startsWith(portraitPrefix)) ||
+         (req.method==='POST' && ['/api/studio-body','/api/studio-events'].includes(pathname))) &&
+        glimmer(binding,req);
+      if(binding.permissionProfile==='unidentified'&&!guestRoomRequest&&!pathname.startsWith('/api/page/')&&!new Set([...LESSON_VISITOR_PATHS,'/api/ios-binding','/api/ios-binding/redeem','/api/ios-binding/access','/api/ios-binding/revoke',...(binding.cliManaged?['/api/access']:[])]).has(pathname))return json(res,403,{error:'当前是身份未确认的临时通话。'});
       const readBody = async () => {
         const chunks = []; let size = 0;
         for await (const chunk of req) { size += chunk.length; if (size > 70000) throw new Error("Request too large"); chunks.push(chunk); }
@@ -1232,6 +1293,10 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           contexts.set(contextId, context);
         }
       } else if (!String(req.headers.cookie ?? "").split(/;\s*/u).includes(`v_live_experiment=${cookie}`)) return json(res, 401, { error: "请先打开实验页面" });
+      if (pathname.startsWith(portraitPrefix)) {
+        if (req.method !== 'GET' || !glimmer(binding,req) || !isRoomResource(pathname)) return json(res,404,{error:'Not found'});
+        return portrait(res,pathname,req.headers['accept-encoding'],url.searchParams.get('piece'));
+      }
       releaseClosedDirectCalls();
       context.touchedAt = Date.now();
       if(req.method==='GET'&&/^\/api\/calls\/[a-f0-9-]{36}\/board(?:-photo)?$/u.test(pathname)){
@@ -1267,7 +1332,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         ready: backendReady(), preview, defaultModel, ...(directVoice?.attach?{nativeDialVersion:1,nativeMediaVersion:1,nativeFeatures:NATIVE_FEATURES,webDialVersion:2,dialGreeting:true,tvDialStandby:hosted}:{}), conversation:conversationPresentation(binding),iosBindingAvailable:hosted, ...(speakerRouting&&binding.permissionProfile!=='unidentified'?{speakerRouting:true,phoneInputPolicy,speakerStats:speakerRouting.snapshot()}:{}),
         releaseReadiness: releaseReadiness(),
         ...(listening?{comparisonAvailable:true}:{}), model: "gpt-live-1-codex", activeCall: Boolean(context.active), creatingSession: context.creatingSession,
-        models:entryModels(binding,req),...(visionAllowed(binding)?{directVision:true}:{}),...entryPresentation(binding,req),...recordingInfo(binding),
+        models:entryModels(binding,req),...portraitInfo(binding,req),...(visionAllowed(binding)?{directVision:true}:{}),...entryPresentation(binding,req),...recordingInfo(binding),
         ...(improvAllowed(binding)?{improvLive:true,...(referenceAllowed(binding) ? {referenceUpload:true} : {})}:{}),
         ...(boardAllowed(binding)?{board:true}:{}),
       });
@@ -1421,6 +1486,21 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         const result=await reservePhoneCall({context,binding,params,req,ip});
         return json(res,result.status,result.body);
       }
+      if(pathname==='/api/studio-events'){
+        if(!studioJournal || !glimmer(binding,req))return json(res,404,{error:'Not found'});
+        if(!params || typeof params.voiceSessionId!=='string' || Object.keys(params).length!==2 ||
+          !(params.erase===true || Array.isArray(params.events)))return json(res,400,{error:'动作记录无效'});
+        const owner=context.avatarOwners?.get(params.voiceSessionId);
+        if(!owner?.studioEligible || !ownsRoom(owner,binding,req) || (owner.endedAt ? Date.now()-owner.endedAt>300000 :
+          context.active?.reservation.voiceSessionId!==params.voiceSessionId))
+          return json(res,409,{error:'无法访问此通话'});
+        try{
+          const result=await (params.erase===true ? studioJournal.erase({owner}) :
+            studioJournal.write({owner,events:params.events}));
+          if(result.ok)return json(res,200,result);
+          return json(res,({invalid:400,busy:429,quota:429,erased:409})[result.reason]||503,{error:'动作记录暂不可用'});
+        }catch{return json(res,503,{error:'动作记录暂不可用'});}
+      }
       if(pathname==='/api/avatar-events'){
         const owner=context.avatarOwners?.get(params.voiceSessionId);
         if(!owner||owner.endedAt&&Date.now()-owner.endedAt>300000)return json(res,409,{error:'头像记录不属于此通话'});
@@ -1438,6 +1518,19 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         return json(res,200,{ok:true});
       }
       if (!context.active || params.voiceSessionId !== context.active.reservation.voiceSessionId) return json(res, 409, { error: "通话已结束，请重新开始" });
+      if(pathname==='/api/studio-body'){
+        // No recording dependency or grace period. Only the current signed-in
+        // web call can update its own ephemeral screen facts, never its tools.
+        const body=context.active.studioBody;
+        if(!body||!glimmer(binding,req)||!ownsRoom(context.active,binding,req))return json(res,404,{error:'Not found'});
+        if(Object.keys(params).length!==2||!Object.hasOwn(params,'body'))return json(res,400,{error:'画面反馈无效'});
+        if(!body.accept(params.body))return json(res,409,{error:'画面反馈已忽略'});
+        if(!directVoice?.studioBody?.(params.voiceSessionId,body)){
+          body.suspend();
+          return json(res,409,{error:'画面反馈已暂停'});
+        }
+        return json(res,200,{ok:true});
+      }
       context.active.touchedAt = Date.now();
       if (pathname==='/api/native-board-app' || pathname==='/api/native-board-media') {
         if (!context.active.direct || !context.active.reservation.nativeRuntime || !modelTraits(context.active.reservation.provider).workspace ||
@@ -1498,8 +1591,33 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         if (!Number.isSafeInteger(params.revision) || params.revision < 1 || !Array.isArray(params.turns)
           || params.turns.length > 6 || params.turns.some(t => !['user','assistant'].includes(t?.role)
             || typeof t.text !== 'string' || t.text.length > 600)) return json(res,400,{error:'头像上下文无效'});
+        const directing = Object.hasOwn(params,'studio');
+        if ((directing && (!studio || params.glimmer !== true || params.spatial !== true || params.studio?.v !== 1)) ||
+            (params.glimmer === true && (!glimmer(binding,req) || !ownsRoom(active,binding,req) || active.reservation.provider !== 'ultra'))) {
+          return json(res,404,{error:'Not found'});
+        }
         if (params.revision <= (active.avatarRevision ?? 0)) return json(res,409,{error:'头像上下文已更新'});
         active.avatarRevision = params.revision;
+        if (params.glimmer === true) {
+          const selector = directing ? studio : expression;
+          const closed = new AbortController();
+          const abort = () => closed.abort();
+          if (directing) res.once('close',abort);
+          try {
+            const result = await selector.select({owner:active.reservation.voiceSessionId,context:params,
+              signal:closed.signal,
+              isCurrent:()=>context.active===active && active.avatarRevision===params.revision && !res.destroyed});
+            if (!res.destroyed) {
+              if(directing&&context.active===active&&active.avatarRevision===params.revision)
+                active.studioBody?.selected(result,{role:params.turns?.at?.(-1)?.role,partial:params.partial===true,
+                  from:params.studio?.readings===1?params.studio?.phrase?.from:undefined});
+              return json(res,200,result);
+            }
+            return;
+          } finally {
+            if (directing) res.off('close',abort);
+          }
+        }
         let outcome;
         const reaction = await visual.select({owner:params.voiceSessionId,context:params,
           onOutcome:value=>{outcome=value;},
@@ -1762,7 +1880,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if(stopping||releaseGate.blocked()||!backendReady())return reject(503);
       if(typeof directVoice.attach!=='function')return reject(404);
       const dialVersion=url.searchParams.get('dialVersion');
-      const allowed=new Set(['phone','model','voice','nativeRuntimeVersion','nativeDeviceActions','dialVersion','resumed','lesson','lessonKey','lessonMode','lessonScreen','lessonFrom',...(dialVersion==='1'?['nativeMediaVersion','nativeFeatures']:[]),...(dialVersion==='2'?['inputPolicy','improvLive','greeting']:[])]);
+      const allowed=new Set(['phone','model','voice','nativeRuntimeVersion','nativeDeviceActions','dialVersion','resumed','lesson','lessonKey','lessonMode','lessonScreen','lessonFrom',...(dialVersion==='1'?['nativeMediaVersion','nativeFeatures']:[]),...(dialVersion==='2'?['inputPolicy','improvLive','greeting',...(profile?['glimmerRoom']:[])]:[])]);
       if([...url.searchParams.keys()].some(k=>!allowed.has(k)||url.searchParams.getAll(k).length!==1)
         ||!['1','2'].includes(dialVersion)
         ||url.searchParams.has('lessonScreen')&&!/^[0-9]{1,4}$/.test(url.searchParams.get('lessonScreen'))
@@ -1771,6 +1889,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         ||url.searchParams.has('nativeMediaVersion')&&url.searchParams.get('nativeMediaVersion')!=='1'
         ||url.searchParams.has('nativeFeatures')&&!/^[a-z]{1,16}(,[a-z]{1,16}){0,15}$/u.test(url.searchParams.get('nativeFeatures'))
         ||(url.searchParams.get('resumed')?.length??0)>1000
+        ||url.searchParams.has('glimmerRoom')&&(url.searchParams.get('glimmerRoom')!=='1'||url.searchParams.get('model')!=='ultra')
         ||url.searchParams.has('greeting')&&url.searchParams.get('greeting')!=='1'
         ||url.searchParams.has('inputPolicy')&&!['native','speaker'].includes(url.searchParams.get('inputPolicy'))
         ||!RELAY_MODELS.includes(url.searchParams.get('model')))return reject(400);
@@ -1789,7 +1908,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       }
       releaseClosedDirectCalls();context.touchedAt=Date.now();
       let actions;try{actions=url.searchParams.has('nativeDeviceActions')?JSON.parse(url.searchParams.get('nativeDeviceActions')):undefined;normalizeDeviceActions(actions);}catch{return reject(400);}
-      const params={model:url.searchParams.get('model'),...(dialVersion==='2'&&url.searchParams.get('improvLive')==='1'?{improvLive:true}:{}),...(dialVersion==='1'?{nativeRuntimeVersion:1,...(url.searchParams.get('nativeMediaVersion')==='1'?{nativeMediaVersion:1}:{}),...(url.searchParams.has('nativeFeatures')?{nativeFeatures:url.searchParams.get('nativeFeatures')}:{}),inputPolicy:phoneInputPolicy}:url.searchParams.has('inputPolicy')?{inputPolicy:url.searchParams.get('inputPolicy')}:{}),...(actions?{nativeDeviceActions:actions}:{}),
+      const params={model:url.searchParams.get('model'),...(url.searchParams.has('glimmerRoom')?{glimmerRoom:true}:{}),...(dialVersion==='2'&&url.searchParams.get('improvLive')==='1'?{improvLive:true}:{}),...(dialVersion==='1'?{nativeRuntimeVersion:1,...(url.searchParams.get('nativeMediaVersion')==='1'?{nativeMediaVersion:1}:{}),...(url.searchParams.has('nativeFeatures')?{nativeFeatures:url.searchParams.get('nativeFeatures')}:{}),inputPolicy:phoneInputPolicy}:url.searchParams.has('inputPolicy')?{inputPolicy:url.searchParams.get('inputPolicy')}:{}),...(actions?{nativeDeviceActions:actions}:{}),
         ...(url.searchParams.has('voice')?{voice:url.searchParams.get('voice')}:{}),...(url.searchParams.has('resumed')?{resumed:(()=>{try{return JSON.parse(url.searchParams.get('resumed'));}catch{return {};}})()}:{}),...(url.searchParams.has('lessonFrom')?{lessonFrom:url.searchParams.get('lessonFrom')}:{}),
         ...(url.searchParams.has('lessonMode')?{lessonMode:url.searchParams.get('lessonMode')}:{}),
         ...(url.searchParams.has('lessonScreen')?{lessonScreen:Number(url.searchParams.get('lessonScreen'))}:{}),
@@ -1928,7 +2047,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     for(const delivery of nativeTaskOwners)delivery.dispose();nativeTaskOwners.clear();nativeTasks.clear();
     for(const client of dialSockets.clients)client.terminate();dialSockets.close();
     await directVoice?.dispose({drain});
-    await iosBindings?.flush();await boardHistory?.flush();await callReports.flush();
+    await iosBindings?.flush();await boardHistory?.flush();await callReports.flush();await studioJournal?.close();
     speakerRouting?.dispose();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
   } };
@@ -2182,6 +2301,13 @@ export async function startVoicePhone({connectCandidate,modelStandby} = {}) {
         robotEvaluate:await robotEvaluatorFromEnv(process.env)});
     }
     bridge = createLiveH5Server({ gateway, deviceEndpoint,lessons,teach,backendDeviceEndpoint:process.env.VOICE_BACKEND_DEVICE_ENDPOINT??'',
+      studioChat:ultraVoice?.chat,
+      studioLogDirectory:process.env.STATE_DIRECTORY && !process.env.STATE_DIRECTORY.includes(':')
+        ? join(process.env.STATE_DIRECTORY,'glimmer-actions-v1') : undefined,
+      portrait:ultraVoice?.chat && process.env.VOICE_RELEASE_SOCKET && !process.env.VOICE_DEVICES_FILE &&
+          !process.env.VOICE_CANDIDATE_RELEASE_FILE && process.env.VOICE_GLIMMER!=='0'
+        ? await loadPortrait().catch(()=>{ console.warn('Optional Glimmer assets unavailable. Voice will start without the room.'); })
+        : undefined,
       candidateRelease:process.env.VOICE_CANDIDATE_RELEASE_FILE?JSON.parse(await readFile(process.env.VOICE_CANDIDATE_RELEASE_FILE,'utf8')):undefined,
       listening:process.env.VOICE_LISTENING_DIR ? await (await import('./listening.mjs')).loadVoiceListening(process.env.VOICE_LISTENING_DIR) : undefined,
       directVoice, speakerRouting, avatarLog,board,boardAssets:assets,boardAudience:process.env.VOICE_BOARD_AUDIENCE==='all'?'all':'owner',boardPhotos:board?photos=createPhotoFinder({braveKey:process.env.VOICE_BOARD_BRAVE_KEY??'',directory:process.env.VOICE_BOARD_PHOTO_DIR??(process.env.RTC_H5_TRANSCRIPT_DIR?join(process.env.RTC_H5_TRANSCRIPT_DIR,'board-photos'):''),keepUnchecked:!assets?.canLook,observe:event=>board.log?.(event)}):null,callControlAudit:transcriptLog.audit,
