@@ -53,16 +53,23 @@ export function createStudioNormalizer(repertoire){
   const adjustments=a=>Array.isArray(a)&&a.length<=8?a.map(adjustment):invalid();
   const base={seq:positive,ms:count};
   const rev={revision:positive,epoch:count};
+  const activity=one('memory web calendar background phone');
+  const pending=n=>count(n)<=99?n:invalid();
   const schemas={
     start:[{mode,near: boolean,edition:one('classic expressive ensemble')}],
     mode:[{mode,near:boolean,change:one('mode shot hidden restored pause resume')}],
-    requested:[{...rev,role,partial:boolean,triggerMs:count,playheadMs:count,near:boolean}],
+    requested:[{...rev,role,partial:boolean,triggerMs:count,playheadMs:count,near:boolean},{waiting:activity}],
+    // A command has no amplitude, geometry, task IDs or free text. The
+    // separate post-draw attention event remains the only eye receipt.
+    look:[{activity:one('memory web calendar background phone idle'),pending,immediate:boolean}],
+    // This is an observed, local eye movement, independent of director revisions.
+    attention:[{activity,pending,weight:ratio,gazeX:n=>round(n,-.6,.6),gazeY:n=>round(n,-.52,.52),brow:n=>round(n,0,.32)}],
     selected:[{...rev,decisionMs:count,proposal:choice,choice,adjustments},{serverMs:count,firstTokenMs:count,promptTokens:count,completionTokens:count}],
     skipped:[{reason},{revision:positive,epoch:count,decisionMs:count}],
     cancelled:[{revision:positive,epoch:count,reason}],
     receipt:[{...rev,ack:one('accepted started held completed interrupted skipped'),intent,hand},{reason,reading}],
     draw:[{...rev,latencyMs:count},{resumed:boolean}],
-    motion:[{...rev,phase,progress:ratio,left:arm,right:arm,face:object({gazeX:relative,gazeY:relative,brow:relative,nod:relative}),memory,frameMs:count,overlap:boolean},
+    motion:[{...rev,phase,progress:ratio,left:arm,right:arm,face:object({gazeX:relative,gazeY:relative,brow:relative,nod:relative},{smileEyes:ratio}),memory,frameMs:count,overlap:boolean},
       {reading,body:object({fore:axis,side:axis,turn:axis,drop:axis,plantL:restAngle,plantR:restAngle})}],
     observed:[{...rev,samples:positive,leftMax:ratio,rightMax:ratio,leftAt:count,rightAt:count,overlap:boolean}],
     gap:[{dropped:positive}],
@@ -72,6 +79,8 @@ export function createStudioNormalizer(repertoire){
     [type,object({...base,type:one(type),...required},optional)]));
   return function normalizeStudioEvent(event){
     if(!plain(event)||typeof event.type!=='string'||!Object.hasOwn(checks,event.type))invalid();
-    return checks[event.type](event);
+    const row=checks[event.type](event);
+    if(row.type==='look'&&((row.activity==='idle')!==(row.pending===0)||row.immediate&&row.pending))invalid();
+    return row;
   };
 }

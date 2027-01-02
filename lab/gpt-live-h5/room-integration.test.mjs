@@ -194,7 +194,7 @@ test('iOS uses the same Ultra entitlement but an isolated device owner for the d
   const {voiceSessionId,studioBody}=await a.dial(true);
   assert.equal(studioBody,1);
   assert.deepEqual(f.calls[0],{room:true,guest:true,owner:false,workspace:false,model:'ultra'});
-  for(const [route,body] of [['avatar',direction],['page/studio-body',{body:pose}],['page/studio-events',{events:[event]}]]){
+  for(const [route,body] of [['avatar',direction],['page/studio-work',{tasks:['pending']}],['page/studio-body',{body:pose}],['page/studio-events',{events:[event]}]]){
     assert.equal((await other.api(route,{voiceSessionId,...body})).status,409,route);
     assert.equal((await a.api(route,{voiceSessionId,...body})).status,200,route);
   }

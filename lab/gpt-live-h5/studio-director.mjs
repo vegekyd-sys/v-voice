@@ -20,7 +20,7 @@ function usageOf(usage) {
 async function request(chat,input,flight,elapsed,{framing,decode,decisionField}) {
   const {controller} = flight;
   const {signal} = controller;
-  const messages = [{role:'system',content:framing(input,flight.opening,flight.named)},{role:'user',content:JSON.stringify(input)}];
+  const messages = [{role:'system',content:framing(input,flight.opening,flight.named,flight.smile)},{role:'user',content:JSON.stringify(input)}];
   let text='', packets=0;
   for await (const part of chat({messages,tools:[],signal,disposition:true,maxTokens:40,...(flight.named?{}:{temperature:.2})})) {
     if (signal.aborted) return;
@@ -37,8 +37,8 @@ async function request(chat,input,flight,elapsed,{framing,decode,decisionField})
       return controller.abort('invalid');
     }
   }
-  const choice=decode(text,{legacy:!flight.named});
-  if(!choice && flight.named)flight.stats.decisionField=decisionField(text);
+  const choice=decode(text,{legacy:!flight.named,smile:flight.smile});
+  if(!choice && flight.named)flight.stats.decisionField=decisionField(text,flight.smile);
   return choice;
 }
 
@@ -58,9 +58,9 @@ export function createStudioDirector({chat,profile,now=()=>performance.now()}) {
     return owners.get(owner);
   }
 
-  function begin(row,input,key,start,named) {
+  function begin(row,input,key,start,named,smile) {
     const controller=new AbortController(), {signal}=controller;
-    const flight={controller,start,key,named,stats:{},opening:input.speaking==='assistant'&&row.previous?.speaker!=='assistant'};
+    const flight={controller,start,key,named,smile,stats:{},opening:input.speaking==='assistant'&&row.previous?.speaker!=='assistant'};
     row.flight=flight;
     const elapsed=()=>Math.max(0,now()-start);
     // Race cancellation independently of the transport. A provider which
@@ -106,15 +106,18 @@ export function createStudioDirector({chat,profile,now=()=>performance.now()}) {
         (c.voiceSessionId!==undefined && c.voiceSessionId!==owner)) return done('invalid');
     const current=()=>!signal?.aborted && live(isCurrent);
     if (!current()) return done('superseded');
-    const input=visualInput(c);
-    if (!input) return done('invalid');
+    const input=visualInput(c,!!profile.expressive);
+    if (!input || (stamp.attention?.waiting===true&&
+        (!input.attention?.waiting||input.playing||input.partial||!input.turns.some(t=>t.role==='user'))))
+      return done('invalid');
     const row=reserve(owner);
     if (revision<=row.revision || meta.epoch<row.epoch || meta.generation<row.generation)
       return done('superseded');
     // No raw transcript is retained for duplicate checks. A fresh speech
     // epoch or listener generation may legitimately repeat the same words.
     const named=stamp.readings===1;
-    const key=createHash('sha256').update(named?'named':'legacy').update(meaning(input)).digest('hex');
+    const smile=!!profile.expressive&&named&&stamp.smile===1;
+    const key=createHash('sha256').update(smile?'smile':named?'named':'legacy').update(meaning(input)).digest('hex');
     const same=meta.epoch===row.epoch && meta.generation===row.generation;
     Object.assign(row,{revision,epoch:meta.epoch,generation:meta.generation});
     if (!same) row.previous=null;
@@ -128,7 +131,7 @@ export function createStudioDirector({chat,profile,now=()=>performance.now()}) {
 
     // A retransmitted in-flight context shares one request. Only the newest
     // revision can consume it, without moving the original deadline.
-    const flight=row.flight??begin(row,input,key,start,named);
+    const flight=row.flight??begin(row,input,key,start,named,smile);
     // Even after a retransmission, firstTokenMs and durationMs must share
     // one origin. The page measures its own request latency separately.
     origin=flight.start;
@@ -144,7 +147,9 @@ export function createStudioDirector({chat,profile,now=()=>performance.now()}) {
       if (now()-flight.start>=limitMs) return done('expired',null,flight.stats);
       if (result.reason!=='selected') return done(result.reason,null,flight.stats);
       const decision=admit(result.proposal);
-      row.previous={key,at:now(),speaker:input.speaking};
+      // A visual wait carries the most recent words for context. It cannot
+      // consume the start of a spoken reply or announce a new speaker.
+      row.previous={key,at:now(),speaker:input.attention?.waiting?row.previous?.speaker:input.speaking};
       return done('selected',decision,flight.stats);
     } finally {
       signal?.removeEventListener('abort',cancel);
