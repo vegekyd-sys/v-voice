@@ -431,3 +431,111 @@ import VVoiceCore
     }
 
 }
+
+@MainActor final class VoiceSceneTests: XCTestCase {
+    private let ultra = VoiceModelOption(id: "ultra", title: "Ultra", available: true, nativeTransport: "gateway-relay")
+    private func catalogue() -> [String:Any] {
+        var assets = [String:Any]()
+        let hash = String(repeating:"a", count:64)
+        for name in ["room.mjs","room.css","portal.mjs","speech.mjs","still.webp","near.webp","wide.webp","horizon.webp","dawn.webp","iris.webp"] {
+            assets[name] = ["length":123, "sha256":hash]
+        }
+        for name in ["body.br","face.br","voice.br","outfit.br"] {
+            assets[name] = ["length":VoiceSceneCatalog.stride+25, "sha256":hash, "pieces":[hash,hash]]
+        }
+        return ["version":1, "model":"ultra", "journal":true, "assets":assets]
+    }
+    func testSceneRequiresAnEligibleUltraAndCompleteCatalogue() throws {
+        var raw = catalogue()
+        XCTAssertNil(VoiceSceneCatalog.read(nil,models:[ultra]))
+        XCTAssertNil(VoiceSceneCatalog.read(raw,models:[]))
+        let other = VoiceModelOption(id:"x",title:"X",available:true,nativeTransport:"gateway-relay")
+        let unavailable = VoiceModelOption(id:"ultra",title:"Ultra",available:false,nativeTransport:"gateway-relay")
+        XCTAssertNil(VoiceSceneCatalog.read(raw,models:[other,unavailable]))
+        XCTAssertNotNil(VoiceSceneCatalog.read(raw,models:[ultra]))
+        raw["model"]="x"
+        XCTAssertNil(VoiceSceneCatalog.read(raw,models:[other,ultra]))
+        raw["model"]="ultra"
+        var files = try XCTUnwrap(raw["assets"] as? [String:Any])
+        files["body.br"]=["length":1,"sha256":String(repeating:"a",count:64)]
+        raw["assets"]=files
+        XCTAssertNil(VoiceSceneCatalog.read(raw,models:[ultra]))
+        files["body.br"]=nil
+        raw["assets"]=files
+        XCTAssertNil(VoiceSceneCatalog.read(raw,models:[ultra]))
+    }
+    func testSceneCanReadOnlyNamedFilesAndValidChunks() throws {
+        let list = try XCTUnwrap(VoiceSceneCatalog.read(catalogue(),models:[ultra]))
+        let base = "vvoice-h5://app/api/glimmer/"
+        let part = try XCTUnwrap(list.item(URL(string:base+"voice.br?try=1&piece=1")!))
+        XCTAssertEqual(part.bytes,25)
+        XCTAssertEqual(part.piece,1)
+        XCTAssertEqual(list.item(URL(string:base+"room.mjs?retry=2")!)?.mime,"text/javascript")
+        for candidate in ["profile.json","body.br?phone=test","body.br?piece=2","face.br?piece=-1",
+                          "body.br?piece=0&piece=0","room.css?piece=0","%62ody.br","foo/body.br","face.br#fragment"] {
+            XCTAssertNil(list.item(URL(string:base+candidate)!),candidate)
+        }
+        XCTAssertNil(list.item(URL(string:"https://app/api/glimmer/room.mjs")!))
+        XCTAssertNil(list.item(URL(string:"vvoice-h5://other/api/glimmer/room.mjs")!))
+    }
+    func testPlaybackFollowsAudibleCursorAndNeverReplaysDiscardedSpeech() throws {
+        var visual=PlaybackObservation()
+        visual.skipCue(3360)
+        visual.append(Data([1,2,3,4,5,6,7,8]))
+        let first=visual.read(queued:4,position:3361,playing:true)
+        XCTAssertEqual(first["played"] as? Int,1)
+        XCTAssertEqual(first["offset"] as? Int,0)
+        XCTAssertEqual(first["pcm"] as? String,Data([1,2,3,4,5,6,7,8]).base64EncodedString())
+        let hold=visual.read(queued:4,position:nil,playing:false)
+        XCTAssertEqual(hold["played"] as? Int,1)
+        XCTAssertEqual(hold["playing"] as? Bool,false)
+        XCTAssertNil(hold["pcm"])
+        visual.finish()
+        let done=visual.read(queued:0,position:nil,playing:false)
+        XCTAssertEqual(done["played"] as? Int,4)
+        XCTAssertEqual(done["tail"] as? Bool,true)
+        visual.append(Data([9,10]))
+        visual.clear()
+        let cut=visual.read(queued:0,position:nil,playing:false)
+        XCTAssertNil(cut["pcm"])
+        XCTAssertEqual(cut["played"] as? Int,0)
+        XCTAssertEqual(cut["epoch"] as? Int,1)
+        XCTAssertEqual(cut["tail"] as? Bool,false)
+    }
+    func testSleepingPageHasBoundedOneSecondMailbox() throws {
+        var visual=PlaybackObservation()
+        visual.append(Data(repeating:1,count:120_000))
+        visual.append(Data(repeating:2,count:240))
+        let latest=visual.read(queued:12_000,position:nil,playing:true)
+        let base64=try XCTUnwrap(latest["pcm"] as? String)
+        XCTAssertEqual(Data(base64Encoded:base64)?.count,48_000)
+        XCTAssertEqual(latest["offset"] as? Int,36_120)
+        XCTAssertEqual(latest["played"] as? Int,48_120)
+    }
+    func testOnlyTheSameVisibleVisitCanFinishMicrophoneConsent() {
+        let store = BindingStore(service:"com.versa.vvoice.scene-tests.\(UUID().uuidString)")
+        let call = CallCoordinator(api:VoiceAPI(store:store))
+        call.immersivePage = true
+        let first = call.sceneVisit
+        call.sceneChanged(.inactive)
+        XCTAssertEqual(first,call.sceneVisit)
+        call.sceneChanged(.background)
+        XCTAssertNotEqual(first,call.sceneVisit)
+        let second = call.sceneVisit
+        call.sceneNeedsMicrophone = true
+        call.immersivePage = false
+        XCTAssertNotEqual(second,call.sceneVisit)
+        XCTAssertFalse(call.sceneNeedsMicrophone)
+    }
+    func testOrdinaryPageHasNoScenePlaybackOrJournal() async throws {
+        let store = BindingStore(service:"com.versa.vvoice.scene-tests.\(UUID().uuidString)")
+        let call = CallCoordinator(api:VoiceAPI(store:store))
+        XCTAssertThrowsError(try call.scenePlayback(owner:call.presentationID))
+        let snapshot = H5Snapshot.make(call,visible:true)
+        XCTAssertEqual((snapshot["scene"] as? [String:Any])?.count,0)
+        do {
+            _ = try await call.pageRequest("page/studio-events",body:["erase":true],owner:call.presentationID)
+            XCTFail("An idle page must not have access to any journal")
+        } catch is CancellationError {}
+    }
+}

@@ -32,7 +32,10 @@ test('the App shell pins its program bootstrap and allows only its own local fra
  const boot='('+startProgramFrame.toString()+')()';
  assert.ok(html.includes('<script>'+boot+'</script>'));
  assert.deepEqual(rule('script-src'),["'self'","'sha256-"+createHash('sha256').update(boot).digest('base64')+"'",'https://*.amap.com',"'unsafe-eval'"]);
- assert.deepEqual(rule('worker-src'),['blob:']);
+ assert.deepEqual(rule('worker-src'),['blob:','vvoice-h5://app/api/glimmer/speech.mjs']);
+ const comparison=await readFile(new URL('../ios/VVoice/Resources/H5Shell/comparison.html',import.meta.url),'utf8');
+ assert.match(comparison,/worker-src blob:;/u);
+ assert.doesNotMatch(comparison,/glimmer\/speech/u);
  assert.ok(rule('connect-src').includes('https://*.amap.com')&&rule('connect-src').includes('https://*.autonavi.com'));
  assert.deepEqual(rule('frame-src'),['vvoice-h5://app/index.html']);assert.deepEqual(rule('default-src'),["'none'"]);
 });

@@ -130,6 +130,13 @@ private final class CaptureHandoff: @unchecked Sendable {
         catch { throw VoiceError.audio }
         rtcActive = true; session.isAudioEnabled = true
     }
+    var observation: PlaybackObservation?
+    func observePlayback() -> [String:Any]? {
+        let played = playbackSampleTime
+        let moving = startingOutput && !playbackPaused && player?.isPlaying == true
+        let queued = ledger.queuedFrames
+        return observation?.read(queued:queued,position:played,playing:moving)
+    }
     var queuedFrames: Int { ledger.queuedFrames }
     /// Hardware render position, used to verify continuity without recording audio.
     var playbackSampleTime: Int64? {
@@ -246,6 +253,7 @@ private final class CaptureHandoff: @unchecked Sendable {
             for i in 0..<count { dst[i] = Float(Int16(littleEndian: samples[i])) / 32768 }
         }
         outputEnvelope.appendPCM16(data)
+        observation?.append(data)
         outputFinished = false; buffer.frameLength = AVAudioFrameCount(count)
         let epoch = ledger.epoch
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { @Sendable [weak self] _ in
@@ -295,6 +303,7 @@ private final class CaptureHandoff: @unchecked Sendable {
             dst[i] = Float((sin(2 * Double.pi * 660 * t) + sin(2 * Double.pi * 880 * t)) * envelope)
         }
         outputEnvelope.skip(frames: 3360)
+        observation?.skipCue(3360)
         let epoch = ledger.epoch
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { @Sendable [weak self] _ in
             Task { @MainActor [weak self] in
@@ -306,11 +315,13 @@ private final class CaptureHandoff: @unchecked Sendable {
     func markOutputDone() {
         CallDiagnostics.record("audio.output-done", code: "queuedMS=\(ledger.queuedFrames / 24) paused=\(playbackPaused)")
         outputFinished = true
+        observation?.finish()
         if ledger.queuedFrames > 0 { startPlayback() } else { onDrained?() }
     }
     func clear() {
         outputFirstAt = nil; outputStartedOnce = false
         outputEnvelope.reset()
+        observation?.clear()
         ledger.clear(); playbackPaused = false; player?.stop(); startingOutput = false; outputFinished = false; onPlayback?(false)
         if playbackDucked { playbackDucked = false; player?.volume = 1 }
     }
@@ -430,4 +441,45 @@ final class VoiceSpeechClassifier: NSObject, SNResultsObserving, @unchecked Send
     }
     func request(_ request: any SNRequest, didFailWithError error: any Error) { result(0, 0) }
     func requestDidComplete(_ request: any SNRequest) {}
+}
+
+/// Temporary, output-only observation of accepted 24 kHz playback. No capture
+/// samples, files, polling tasks, or additional audio sessions. A slow visible
+/// surface may drop visual frames, but must never block or replay the player.
+struct PlaybackObservation {
+    private(set) var epoch = 0
+    private var written = 0
+    private var pending = Data()
+    private var pendingAt = 0
+    private var tail = false
+    private var consumed = 0
+    private var cueFrames = 0
+    private static let capacity = 48_000
+    mutating func clear() {
+        epoch += 1; written=0; pending=Data(); pendingAt=0; consumed=0; cueFrames=0; tail=false
+    }
+    mutating func skipCue(_ count: Int) { cueFrames += count }
+    mutating func append(_ frames: Data) {
+        guard frames.count.isMultiple(of: 2) else { return }
+        written += frames.count/2
+        if frames.count >= Self.capacity {
+            pending=Data(frames.suffix(Self.capacity))
+        } else {
+            let extra=pending.count+frames.count-Self.capacity
+            if extra>0 { pending.removeFirst(extra) }
+            pending.append(frames)
+        }
+        pendingAt=written-pending.count/2
+        tail=false
+    }
+    mutating func finish() { tail=true }
+    mutating func read(queued: Int, position: Int64?, playing: Bool) -> [String:Any] {
+        let hardware = position.map { max(0, Int($0)-cueFrames) } ?? 0
+        consumed = min(written, max(consumed, written-queued, hardware))
+        var reply: [String:Any] = ["epoch":epoch,"offset":pendingAt,"played":consumed,
+                                   "playing":playing && consumed<written, "tail":tail]
+        if !pending.isEmpty { reply["pcm"]=pending.base64EncodedString();pending=Data();pendingAt=written }
+        tail=false
+        return reply
+    }
 }
