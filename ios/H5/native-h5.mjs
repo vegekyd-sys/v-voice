@@ -1,3 +1,5 @@
+import {nativeScene} from './visual-scene.mjs';
+import {portraitView} from '../../lab/gpt-live-h5/room/door.mjs';
 import {createWorkspaceScreen} from './workspace.mjs';
 import {photoJpeg} from '../../lab/gpt-live-h5/camera-photo.mjs';
 import {markedFrame} from '../../lab/gpt-live-h5/frame-mark.mjs';
@@ -28,7 +30,7 @@ const send = async (action,payload) => {
 const readerWindow={get location(){return {href:current?.baseURL??'https://voice.invalid/voice/'};},matchMedia:q=>window.matchMedia(q),requestAnimationFrame:fn=>window.requestAnimationFrame(fn),getComputedStyle:el=>window.getComputedStyle(el)};
 const content = createContentView(document,readerWindow,{mediaSaveLabel:()=>current?.capabilities?.mediaSave?'保存':'分享链接',onSaveMedia:async entry=>{if(current?.capabilities?.mediaSave){view.set({message:null});try{await post('saveMedia',{url:entry.url,kind:entry.kind});}catch(error){view.message(String(error.message??error),'problem');throw error;}return '已存到相册';}await send('share',{text:entry.url,title:entry.title}).catch(()=>{});},onReading:reading=>{view.set({reading});void post('reading',{reading}).catch(()=>{});if(!reading){reactions?.resume();if(pendingDocument)requestAnimationFrame(openPending);}}});
 const cards=new Map();
-mountCallUi(document,view,{
+mountCallUi(document,portraitView(view),{
   loadBoardPhoto:Object.assign(query=>loadBoardPhoto(query),{
     route:async query=>board?(await page('board-image',{query,preview:true},owner))?.route:null,
   }),
@@ -154,6 +156,7 @@ function stopVisuals(){workspace.reset();film.stop();reactions?.dispose();reacti
 // feature needs a service route and this page, not an App update.
 const pageRequests=()=>current?.capabilities?.pageRequests>=1;
 const page=(name,body,callID)=>post('service',{route:'page/'+name,body},callID);
+const scene=nativeScene({view,post,send,page});
 const workspace=createWorkspaceScreen({view,page,film,isCurrent:id=>owner===id&&current?.active&&current.model==='x'});
 const defaultModel=createDefaultModelFollower({
   fetchDefault:callID=>page('default-model',{},callID),
@@ -212,8 +215,9 @@ function startBoard(callID){
   boardTimer=setInterval(()=>{if(!boardFollow||owner!==callID)return;
     if(current?.capabilities?.audioProgress>=1&&view.get().voice==='speaking')void post('audioProgress',{},callID).then(value=>{if(Number.isFinite(value?.outputBytes)&&Number.isFinite(value?.queuedBytes))audio=value;}).catch(()=>{});const spoken=boardFollow();if(JSON.stringify(view.get().boardSpoken)!==JSON.stringify(spoken))view.set({boardSpoken:spoken});},400);
 }
-function startVisuals(id){
+function startVisuals(id,room){
   stopVisuals();const callID=id;startBoard(callID);
+  if(room)return;
   telemetry=createAvatarTelemetry({snapshot:()=>view.get().transcript,send:body=>post('avatarEvents',body,callID)});
   reactions=createAvatarReactions({
     request:body=>post('avatar',body,callID),current:()=>avatar.context(),apply:value=>{avatar.select(value);telemetry?.decision(value);},attend:()=>avatar.attend(),
@@ -261,9 +265,10 @@ function receive(snapshot){
     listeningRows:snapshot.transcript.history.filter(r=>r.listenOnly && r.speakerId?.startsWith('room:')).length,
   } : null;
   const notice=snapshot.notice?{...snapshot.notice,at:Date.now()}:null;
-  if(snapshot.active&&call!=='dialing'&&!reactions)startVisuals(snapshot.callID);
+  scene.receive(snapshot);
+  if(snapshot.active&&call!=='dialing'&&!board&&!reactions)startVisuals(snapshot.callID,scene.open&&snapshot.scene?.calling);
   view.set({nativeSettings:true,directVision:snapshot.capabilities?.photoUpload===1,nativeCamera:snapshot.capabilities?.cameraPreview===1, cameraForeground:snapshot.visible,accessContext:snapshot.accessContext??null,entrySummary:snapshot.entrySummary,call,voice:snapshot.voice,thinkingAt:snapshot.thinking?Date.now():null,callStartedAt:snapshot.startedAt,
-    muted:snapshot.muted,models:snapshot.models,model:snapshot.model,modelDisabled:snapshot.active||cleaningUp,
+    muted:snapshot.muted,models:snapshot.models,roomEnabled:snapshot.scene?.v===1,model:scene.open&&snapshot.scene?.model||snapshot.model,modelDisabled:snapshot.active||cleaningUp,
     grok:snapshot.grok,entry,dial:{disabled:!snapshot.bound||cleaningUp,label:'和 V 通话'},stopLabel:call==='dialing'?'取消拨号':'结束通话',
     // A bound App at rest says nothing under the model, as on the web (the App's own word for it is 就绪).
     badge:snapshot.bound&&snapshot.phase!=='connecting'?'可以拨号':snapshot.badge,homeNote:snapshot.active?null:snapshot.homeNote,homeNoteTone:snapshot.phase==='failed'?'error':'info',
@@ -283,7 +288,7 @@ function receive(snapshot){
   document.body.dataset.nativeOwner=snapshot.callID;
   document.body.dataset.nativeReady='true';
   refreshIdleCatalog();
-  defaultModel.observe(snapshot);
+  if(!scene.open)defaultModel.observe(snapshot);
 }
 function refreshIdleCatalog(){
   const id=idleCatalogOwner;

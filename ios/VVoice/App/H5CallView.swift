@@ -14,6 +14,7 @@ struct H5CallView: View {
     @State private var reading = false
     @State private var bindingLink = ""
     @Environment(\.scenePhase) private var scene
+    @Environment(\.openURL) private var openURL
     var body: some View {
         let snapshot = H5Snapshot.make(call, visible: scene == .active && sheet == nil && !reading)
         ZStack(alignment: .topTrailing) {
@@ -22,7 +23,7 @@ struct H5CallView: View {
                 if let pendingDestination { self.pendingDestination = nil; navigate(pendingDestination, host: value) }
             }, onError: { error = $0 }, onReading: { reading = $0 })
                 .ignoresSafeArea()
-            if !reading { Button { sheet = .settings } label: {
+            if !reading && !call.immersivePage { Button { sheet = .settings } label: {
                 Group {
                     if call.active { Image(systemName: "slider.horizontal.3").font(.system(size: 17)).frame(width: 40, height: 40) }
                     else { Text("设置").font(VoiceStyle.font(12)).padding(.horizontal, 8).frame(height: 40) }
@@ -47,6 +48,14 @@ struct H5CallView: View {
                 }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)).frame(maxWidth: 320).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }.background(VoiceStyle.background).tint(VoiceStyle.accent)
+            .alert("和微光说话需要麦克风", isPresented: $call.sceneNeedsMicrophone) {
+                Button("先看看", role: .cancel) {}
+                Button("去设置") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+            } message: {
+                Text("请在设置中允许 V Voice 使用麦克风，回来后再点「打个招呼」。")
+            }
             .sheet(item: $sheet, onDismiss: { bindingLink = "" }) { _ in SettingsView(call: call, initialLink: bindingLink) }
             .task { if call.needsPublicPreparation { await call.preparePublicIfNeeded() } }
             .onOpenURL { url in
@@ -112,6 +121,9 @@ struct H5WebSurface: UIViewRepresentable {
         cameraLayer?.removeFromSuperview(); cameraLayer = nil
     }
     private var pageID = UUID().uuidString
+    // An in-page action history must never follow a switch of accounts,
+    // including two conversations served from the same origin.
+    private var sceneBinding: Int?
     private let cacheRoot: URL?
     private let onError: (String) -> Void
     private let onReading: (Bool) -> Void
@@ -146,6 +158,10 @@ struct H5WebSurface: UIViewRepresentable {
         if camera != nil && (!foreground || value["visible"] as? Bool != true || !call.active || cameraOwner != call.presentationID) { stopCamera() }
         if foreground, startInForeground, !ready { startInForeground = false; reload() }
         configureDelivery()
+        if let sceneBinding, sceneBinding != call.api.bindingRevision {
+            reload()
+            return
+        }
         if call.active { fetching?.cancel(); fetching = nil }
         if !foreground { pending?.cancel(); pending = nil; call.silenceFilm(); webView?.pauseAllMediaPlayback(completionHandler: nil); return }
         applyStagedIfSafe()
@@ -158,6 +174,7 @@ struct H5WebSurface: UIViewRepresentable {
     }
     private func push() {
         guard ready, foreground, let webView else { return }
+        if call.scene != nil { sceneBinding = call.api.bindingRevision }
         webView.callAsyncJavaScript("window.VVoiceH5?.receive(snapshot)", arguments: ["snapshot":latest], in: nil, in: .page, completionHandler: nil)
         if returnToConversation { returnToConversation = false; webView.evaluateJavaScript("window.VVoiceH5?.showConversation()") }
         if let id = documentID { documentID = nil; webView.callAsyncJavaScript("window.VVoiceH5?.openDocument(id)", arguments: ["id":id], in: nil, in: .page, completionHandler: nil) }
@@ -190,14 +207,14 @@ struct H5WebSurface: UIViewRepresentable {
         }
     }
     func applyStagedIfSafe() {
-        guard ready, foreground, latest["visible"] as? Bool == true, !reading, !call.active,
+        guard ready, foreground, latest["visible"] as? Bool == true, !reading, !call.immersivePage, !call.active,
               let release = delivery?.preferred(), release.revision != scheme.release?.revision,
               !["/compare", "/comparison.html"].contains(webView?.url?.path ?? "") else { return }
         scheme.select(release); reload()
     }
     func reload() {
         guard !disposed else { return }
-        stopCamera(); ready = false; call.silenceFilm()
+        stopCamera(); ready = false; call.silenceFilm(); call.immersivePage=false; sceneBinding=nil
         if reading { reading = false; onReading(false) }
         if let release = scheme.release { delivery?.attempting(release) }
         pageID = UUID().uuidString
@@ -229,7 +246,7 @@ struct H5WebSurface: UIViewRepresentable {
         } else if !foreground { startInForeground = true }
         else { onError("界面暂时无法载入，请重新加载。") }
     }
-    func dispose() { stopCamera(); disposed = true; pending?.cancel(); fetching?.cancel(); watchdog?.cancel(); pending = nil; fetching = nil; watchdog = nil; ready = false }
+    func dispose() { stopCamera(); call.immersivePage=false; disposed = true; pending?.cancel(); fetching?.cancel(); watchdog?.cancel(); pending = nil; fetching = nil; watchdog = nil; ready = false }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
         guard Self.trusted(message.frameInfo.request.url, mainFrame: message.frameInfo.isMainFrame),
               let value = message.body as? [String: Any], value["pageID"] as? String == pageID, let action = value["action"] as? String,
@@ -258,10 +275,43 @@ struct H5WebSurface: UIViewRepresentable {
             }
             await call.refreshOptions(); latest = H5Snapshot.make(call, visible: foreground); push()
             checkForUpdates()
+        case "sceneVisibility":
+            guard owned, let open=payload["open"] as? Bool, !open || call.scene != nil else { throw CancellationError() }
+            call.immersivePage=open
+            return [:]
+        case "scenePlayback":
+            guard foreground, latest["visible"] as? Bool == true else { throw CancellationError() }
+            return try call.scenePlayback(owner:owner)
         case "dial":
+            let inScene = payload["scene"] as? Int == 1
+            let requestingPage = pageID, visit = call.sceneVisit
+            if inScene {
+                guard owned, foreground, latest["visible"] as? Bool == true,
+                      call.scene != nil, call.immersivePage, !call.active else { throw CancellationError() }
+            }
             await webView?.pauseAllMediaPlayback()
-            if call.permission == .undetermined { await call.requestMicrophone() }
-            do { try await call.startOrContinue() } catch { call.report(error); throw error }
+            let requestingPermission = call.permission == .undetermined
+            if requestingPermission { await call.requestMicrophone() }
+            if inScene {
+                // The system may answer before the presenting scene is active.
+                // Only the tap that displayed this sheet can finish this dial.
+                if requestingPermission {
+                    for _ in 0..<50 {
+                        guard !disposed, requestingPage == pageID, visit == call.sceneVisit,
+                              call.immersivePage, owner == call.presentationID, !call.active else { return [:] }
+                        if foreground && call.appScenePhase == .active && latest["visible"] as? Bool == true { break }
+                        try await Task.sleep(for: .milliseconds(25))
+                    }
+                }
+                guard !disposed, requestingPage == pageID, visit == call.sceneVisit,
+                      call.immersivePage, owner == call.presentationID, !call.active,
+                      foreground, call.appScenePhase == .active, latest["visible"] as? Bool == true else { return [:] }
+                if call.permission == .denied {
+                    call.sceneNeedsMicrophone = true
+                    return [:]
+                }
+            }
+            do { try await call.startOrContinue(inScene:inScene) } catch { call.report(error); throw error }
         case "end", "redial", "resume", "mute", "steer", "cancel", "shown":
             guard owned else { throw CancellationError() }
             switch action {

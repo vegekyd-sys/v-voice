@@ -48,7 +48,7 @@ async function fixture(t,{publicUltra=true,portal=true,configured=true}={}){
       workspace:input.workspaceOwner===true,model:input.model});
     return reserve(input);
   };
-  const portrait=Object.assign(res=>{res.writeHead(200);res.end('1');},{portal,digest:'a'.repeat(64),profile:configured?profile:null});
+  const portrait=Object.assign(res=>{res.writeHead(200);res.end('1');},{portal,nativeFiles:{'body.br':{length:30,sha256:'c'.repeat(64)}},digest:'a'.repeat(64),profile:configured?profile:null});
   const bridge=createLiveH5Server({gateway,directVoice,basePath:'/voice',publicOrigin:origin,
     accessToken:access,phoneInputPolicy:'native',defaultModel:'ultra',iosPublicEntry:true,
     iosBindingsFile:join(dir,'grants.json'),publicTools:true,
@@ -74,13 +74,21 @@ async function fixture(t,{publicUltra=true,portal=true,configured=true}={}){
       req.on('error',reject);req.end(body===undefined?undefined:JSON.stringify(body));
     });
   }
-  async function open(phone=''){
-    const auth=phone?await send(phone==='public'?'/?phone=public':'/feishu?phone='+phone+'&guest=1'):await send('/api/access','',{access});
+  async function device(){
+    const provision=await send('/api/ios-public','',{deviceKey:key()});
+    assert.equal(provision.status,200);
+    const {phone,deviceAccess}=provision.data();
+    const auth=await send('/api/ios-binding/access?phone='+phone,'',{deviceAccess});
+    assert.equal(auth.status,200);
+    return open(phone,auth);
+  }
+  async function open(phone='',deviceAuth){
+    const auth=deviceAuth??(phone?await send(phone==='public'?'/?phone=public':'/feishu?phone='+phone+'&guest=1'):await send('/api/access','',{access}));
     assert.ok(auth.cookie,'admitted visitor');
     const query=phone?'?phone='+encodeURIComponent(phone):'';
     const api=(path,body)=>send('/api/'+path+query,auth.cookie,body);
     const dial=room=>new Promise((resolve,reject)=>{
-      const params=new URLSearchParams({dialVersion:'2',model:'ultra',...(phone?{phone}:{}),...(room?{glimmerRoom:'1'}:{})});
+      const params=new URLSearchParams({dialVersion:deviceAuth?'1':'2',...(deviceAuth?{nativeRuntimeVersion:'1'}:{}),model:'ultra',...(phone?{phone}:{}),...(room?{glimmerRoom:'1'}:{})});
       const socket=new ws.WebSocket('ws://127.0.0.1:'+port+'/voice/api/dial?'+params,{origin,headers:{host,cookie:auth.cookie}});
       clients.push(socket);socket.on('error',reject);
       let reservation;
@@ -94,7 +102,7 @@ async function fixture(t,{publicUltra=true,portal=true,configured=true}={}){
     });
     return {api,dial};
   }
-  return {send,open,calls,journal};
+  return {send,open,device,calls,journal};
 }
 
 test('room web admission follows the available Ultra catalogue and never adds a guest entitlement',async t=>{
@@ -171,4 +179,37 @@ test('the room renderer and resumed packets carry only the Voice phone selector'
   }});
   await load('face',{signal:new AbortController().signal});
   assert.deepEqual(requests,['?phone=public','?phone=public&piece=0']);
+});
+
+test('iOS uses the same Ultra entitlement but an isolated device owner for the director and the journal',async t=>{
+  const f=await fixture(t),a=await f.device(),other=await f.device();
+  const status=(await a.api('status')).data();
+  assert.equal(status.glimmerPortal,undefined);
+  assert.equal(status.nativeScene?.model,'ultra');
+  assert.equal(status.nativeScene?.journal,true);
+  assert.equal(status.nativeScene.assets['body.br'].length,30);
+  assert.equal((await a.api('glimmer/room.mjs')).status,200);
+  assert.equal((await a.api('glimmer/profile.json')).status,404);
+  assert.equal((await a.api('glimmer/manifest.json')).status,404);
+  const {voiceSessionId,studioBody}=await a.dial(true);
+  assert.equal(studioBody,1);
+  assert.deepEqual(f.calls[0],{room:true,guest:true,owner:false,workspace:false,model:'ultra'});
+  for(const [route,body] of [['avatar',direction],['page/studio-body',{body:pose}],['page/studio-events',{events:[event]}]]){
+    assert.equal((await other.api(route,{voiceSessionId,...body})).status,409,route);
+    assert.equal((await a.api(route,{voiceSessionId,...body})).status,200,route);
+  }
+  assert.equal((await a.api('close',{voiceSessionId})).status,200);
+  assert.equal((await other.api('page/studio-events',{voiceSessionId,erase:true})).status,409);
+  assert.equal((await a.api('page/studio-events',{voiceSessionId,erase:true})).status,200);
+});
+test('iOS ordinary Ultra and entries without Ultra stay outside the room',async t=>{
+  const f=await fixture(t),a=await f.device();
+  const {voiceSessionId,studioBody}=await a.dial(false);
+  assert.equal(studioBody,undefined);
+  assert.equal(f.calls[0].room,false);
+  assert.equal((await a.api('page/studio-events',{voiceSessionId,events:[event]})).status,409);
+  assert.equal((await a.api('close',{voiceSessionId})).status,200);
+  const missing=await fixture(t,{publicUltra:false}),entry=await missing.device();
+  assert.equal((await entry.api('status')).data().nativeScene,undefined);
+  assert.notEqual((await entry.api('glimmer/face.br')).status,200);
 });

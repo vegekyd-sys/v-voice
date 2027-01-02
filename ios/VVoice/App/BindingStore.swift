@@ -210,7 +210,7 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, URLSessionWebS
         }
     }
     func hasPublic(baseURL: URL) -> Bool { store.savedBindings().contains { $0.isPublic == true && $0.binding.baseURL == baseURL } }
-    private var bindingRevision = 0
+    private(set) var bindingRevision = 0
     private var preparingPublic = false
     func preparePublic(baseURL: URL) async throws {
         guard !preparingPublic, record?.pendingVoiceID == nil else { throw VoiceError.busy }
@@ -403,6 +403,27 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, URLSessionWebS
         guard data.count <= 8 * 1024 * 1024 else { throw VoiceError.protocolMismatch }
         return data
     }
+    func sceneFile(_ item: VoiceSceneCatalog.Item) async throws -> Data {
+        guard let saved=record else { throw VoiceError.unbound }
+        let revision=bindingRevision
+        var req=request("glimmer/"+item.name,binding:saved.binding,cookie:saved.cookie)
+        if let i=item.piece {
+            var parts=URLComponents(url:req.url!,resolvingAgainstBaseURL:false)!
+            parts.queryItems=(parts.queryItems ?? [])+[URLQueryItem(name:"piece",value:String(i))]
+            req.url=parts.url
+        }
+        req.timeoutInterval=25
+        let (bytes,response)=try await session.data(for:req)
+        guard let http=response as? HTTPURLResponse, http.statusCode==200, http.url==req.url,
+              http.mimeType==item.mime, bytes.count==item.bytes,
+              item.piece.map({http.value(forHTTPHeaderField:"X-Room-Offset")==String($0*VoiceSceneCatalog.stride)}) ?? true
+        else { throw VoiceError.protocolMismatch }
+        let hash=await Task.detached(priority:.userInitiated) {
+            SHA256.hash(data:bytes).map { String(format:"%02x",$0) }.joined()
+        }.value
+        guard hash==item.digest, !Task.isCancelled, bindingRevision==revision, record?.id==saved.id else { throw CancellationError() }
+        return bytes
+    }
     func rememberCall(_ id: String?) throws {
         guard var r = record else { throw VoiceError.unbound }
         r.pendingVoiceID = id; try store.save(r); record = r
@@ -430,12 +451,13 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, URLSessionWebS
         return req
     }
     /// `resumed`: what this App saw of the call it lost (numbers and the call's ID only), sent when it dials again by itself.
-    func fastDialRequest(model: String, voice: String?, resumed: [String: Any]? = nil) throws -> URLRequest {
+    func fastDialRequest(model: String, voice: String?, resumed: [String: Any]? = nil, scene: Bool = false) throws -> URLRequest {
         guard let r = record else { throw VoiceError.unbound }
         var req = request("dial", binding: r.binding, cookie: r.cookie)
         var c = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)!
         c.scheme = r.binding.baseURL.scheme == "https" ? "wss" : "ws"
         c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: "model", value: model), URLQueryItem(name: "dialVersion", value: "1"), URLQueryItem(name: "nativeRuntimeVersion", value: "1")]
+        if scene { c.queryItems?.append(URLQueryItem(name:"glimmerRoom",value:"1")) }
         let actions = try JSONSerialization.data(withJSONObject: DeviceLocation.declaration)
         c.queryItems?.append(URLQueryItem(name: "nativeDeviceActions", value: String(decoding: actions, as: UTF8.self)))
         if let voice { c.queryItems?.append(URLQueryItem(name: "voice", value: voice)) }

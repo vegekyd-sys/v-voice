@@ -39,8 +39,22 @@ import VVoiceCore
     private(set) var permission = AVAudioApplication.shared.recordPermission
     private(set) var route = "iPhone"
     private(set) var startedAt = Date()
+    private(set) var scene: VoiceSceneCatalog?
+    @ObservationIgnored private(set) var sceneVisit = UUID()
+    var sceneNeedsMicrophone = false
+    var immersivePage = false {
+        didSet {
+            if !immersivePage {
+                sceneVisit = UUID()
+                if sceneNeedsMicrophone { sceneNeedsMicrophone = false }
+            }
+        }
+    }
+    private(set) var sceneModelBeforeCall: VoiceModel?
+    private(set) var sceneAdmitted = false
+    @ObservationIgnored private var lastScene: (owner: String, id: String, until: TimeInterval)?
     var model: VoiceModel {
-        didSet { UserDefaults.standard.set(model.rawValue, forKey: "voiceModel") }
+        didSet { if sceneModelBeforeCall == nil { UserDefaults.standard.set(model.rawValue, forKey: "voiceModel") } }
     }
     private(set) var modelOptions: [VoiceModelOption] = []
     private var catalogVoiceSelections = UserDefaults.standard.dictionary(forKey: "catalogVoiceSelections") as? [String: String] ?? [:]
@@ -100,6 +114,7 @@ import VVoiceCore
             let preferred = status["defaultModel"] as? String
             if let id = available.first(where: { $0.id == preferred })?.id ?? available.first?.id, let supported = VoiceModel(rawValue: id) { model = supported }
         }
+        scene = VoiceSceneCatalog.read(status["nativeScene"], models:modelOptions)
         preferredPhoneInputPolicy = status["phoneInputPolicy"] as? String
         comparisonAvailable = status["comparisonAvailable"] as? Bool == true
     }
@@ -302,6 +317,9 @@ import VVoiceCore
     }
     func sceneChanged(_ scene: ScenePhase) {
         appScenePhase = scene
+        // A permission sheet briefly makes the app inactive. Leaving the
+        // app invalidates the pending tap, even if the user comes back.
+        if scene == .background { sceneVisit = UUID() }
         UIApplication.shared.isIdleTimerDisabled = appIsActive && active
         avatar.scene(appIsActive)
         refreshIslandAvatarSurface()
@@ -372,6 +390,7 @@ import VVoiceCore
         return existing
     }
     private func synchronizeBindings() {
+        scene=nil; lastScene=nil; immersivePage=false
         bound = api.isBound; boundConversation = api.record?.conversation; savedConversations = api.savedConversations
         conversation.reset(); documents.removeAll(); tasks.removeAll(); autoOpenDocumentID = nil
         lastCaption = ""; resultText = ""; resultID = nil; shownResults.removeAll()
@@ -412,7 +431,10 @@ import VVoiceCore
         #endif
         api.forget(); synchronizeBindings(); detail = "请从飞书或网页电话获取链接并绑定会话"
     }
-    func startOrContinue(fromIntent: Bool = false) async throws {
+    func startOrContinue(fromIntent: Bool = false, inScene: Bool = false) async throws {
+        if inScene {
+            guard !active, !fromIntent, bound, immersivePage, scene != nil else { throw VoiceError.unavailable }
+        }
         guard !bindingInProgress else { throw VoiceError.busy }
         permission = AVAudioApplication.shared.recordPermission
         if !bound { await preparePublicIfNeeded() }
@@ -426,7 +448,15 @@ import VVoiceCore
         guard permission == .granted else { throw VoiceError.microphone }
         if fromIntent, !activitiesEnabled { throw VoiceError.liveActivity }
         let retiring = reconcileActivities()
+        let selected = inScene ? scene.flatMap { VoiceModel(rawValue:$0.model) } : nil
+        guard !inScene || selected != nil else { throw VoiceError.unavailable }
         guard let owner = state.begin() else { return }
+        lastScene=nil; sceneAdmitted=false
+        if let selected {
+            sceneModelBeforeCall=model
+            model=selected
+            audio.observation=PlaybackObservation()
+        }
         #if PRIVATE_PHONE
         PhonePanel.callAudio(true)
         #endif
@@ -478,6 +508,10 @@ import VVoiceCore
         guard owned(owner) else { throw CancellationError() }
         guard let id = reservation["voiceSessionId"] as? String else { throw VoiceError.protocolMismatch }
         voiceID = id; try api.rememberCall(id)
+        if sceneModelBeforeCall != nil {
+            guard reservation["studioBody"] as? Int == 1 else { throw VoiceError.unavailable }
+            sceneAdmitted=true
+        }
         gptContextText = nil; gptDeviceContextText = nil
         if let context = reservation["callerContext"] as? [String: Any] {
             guard context["voiceSessionId"] as? String == id, let text = context["text"] as? String, !text.isEmpty, text.count <= 2048 else { throw VoiceError.protocolMismatch }
@@ -575,7 +609,7 @@ import VVoiceCore
             }
             CallDiagnostics.record("dial.fast")
             do {
-                try await relay.connect(session: api.session, request: api.fastDialRequest(model: model.rawValue, voice: model == .grok ? grokVoice : catalogVoice, resumed: resumed))
+                try await relay.connect(session: api.session, request: api.fastDialRequest(model: model.rawValue, voice: model == .grok ? grokVoice : catalogVoice, resumed: resumed, scene: sceneModelBeforeCall != nil))
             } catch {
                 // Only a definite rejection before a reservation may retry.
                 // An ambiguous disconnect is closed by the server, never double-dialed.
@@ -601,6 +635,10 @@ import VVoiceCore
             if let models = status["models"] as? [[String: Any]], !models.contains(where: { $0["id"] as? String == model.rawValue && $0["available"] as? Bool != false }) { throw VoiceError.unavailable }
             applyOptions(status)
             var request: [String: Any] = ["model": model.rawValue, "nativeRuntimeVersion": 1, "nativeDeviceActions": DeviceLocation.declaration]
+            if sceneModelBeforeCall != nil {
+                guard scene?.model == model.rawValue else { throw VoiceError.unavailable }
+                request["glimmerRoom"] = true
+            }
             if api.nativeMediaVersion == 1 { request["nativeMediaVersion"] = NativeMedia.declaration }
             if model == .grok, !grokVoices.isEmpty { request["voice"] = grokVoice }
             else if let catalogVoice { request["voice"] = catalogVoice }
@@ -1330,6 +1368,7 @@ import VVoiceCore
         lastFailure = normalized(error) as? VoiceError
         CallDiagnostics.record("call.failed", code: String(describing: lastFailure))
         avatar.end()
+        retireScene()
         state.finish(.failed); stopMedia(); detail = normalized(error).localizedDescription
         #if PRIVATE_PHONE
         PhonePanel.callAudio(false)
@@ -1340,6 +1379,21 @@ import VVoiceCore
             voiceID = nil
             closeCallInBackground(id)
         }
+    }
+    private func retireScene() {
+        if let before=sceneModelBeforeCall {
+            if sceneAdmitted, let id=voiceID {
+                lastScene=(presentationID,id,ProcessInfo.processInfo.systemUptime+300)
+            }
+            model=before; sceneModelBeforeCall=nil
+        }
+        sceneAdmitted=false
+        audio.observation=nil
+    }
+    func scenePlayback(owner:String) throws -> [String:Any] {
+        guard appIsActive, immersivePage, active, sceneAdmitted, owner==presentationID, voiceID != nil,
+              let frame=audio.observePlayback() else { throw CancellationError() }
+        return frame
     }
     private func closeCallInBackground(_ id: String) {
         guard let saved = api.record else { return }
@@ -1356,6 +1410,7 @@ import VVoiceCore
         guard active || voiceID != nil else { return }
         recovery?.cancel(); recovery = nil; recoveryDeadline?.cancel(); recoveryDeadline = nil
         avatar.end()
+        retireScene()
         state.finish(.ended); stopMedia(); filmSound.clear()
         #if PRIVATE_PHONE
         PhonePanel.callAudio(false)
@@ -1463,7 +1518,13 @@ import VVoiceCore
               JSONSerialization.isValidJSONObject(body), (try? JSONSerialization.data(withJSONObject: body).count) ?? .max <= 256 * 1024 else { throw VoiceError.protocolMismatch }
         var payload = body
         payload.removeValue(forKey: "voiceSessionId")
-        if active, let voiceID { payload["voiceSessionId"] = voiceID }
+        if route=="page/studio-events" || route=="page/studio-body" {
+            if active, sceneAdmitted, let voiceID { payload["voiceSessionId"]=voiceID }
+            else if !active, route=="page/studio-events", let lastScene, lastScene.owner==owner,
+                    ProcessInfo.processInfo.systemUptime<=lastScene.until {
+                payload["voiceSessionId"]=lastScene.id
+            } else { throw CancellationError() }
+        } else if active, let voiceID { payload["voiceSessionId"] = voiceID }
         let generation = state.generation
         let result = try await api.call(route, body: payload, refresh: false)
         // (A call that started or ended meanwhile is another page's business.)

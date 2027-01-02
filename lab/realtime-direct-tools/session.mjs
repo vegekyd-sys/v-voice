@@ -866,9 +866,11 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     s.delivery=createTaskDelivery({gateway:callGateway,sessionKey,ownerId:s.id,replyDelivery:s.replyDelivery,audit});
     s.backend=createBackendDelegation({gateway:callGateway,sessionKey,sessionBound,ownerId:s.id,publicVoice:s.publicVoice,audit,taskDelivery:s.delivery,pollMs:backendPollMs,onProgress:p=>{if(current(s)){s.progress=p;s.lastFactAt=Date.now();emit(s,{type:'tool.progress',callId:p.callId,name:'delegate_to_v'});}},
       onStage:stage=>{if(current(s)){audit({type:'backend.stage',voiceSessionId:s.id,callId:stage.callId,label:stage.latest,running:stage.latestRunning,completed:stage.completed,failed:stage.failed});emit(s,{type:'tool.progress',callId:stage.callId,name:'delegate_to_v',...(stage.latest?{stage:stage.latest}:{})});}}});
-    // This flag comes from the admitted web reservation only. Receiving
+    // Only a server-admitted Voice room can set this flag. Receiving
     // the character's rendered pose requires no personal media authority.
     s.studioRoom=studioRoom===true && traitsOf(s).portraitPlanner && !s.workspace;
+    // Native screen feedback is independent of the personal browser listening feature.
+    s.nativeScene=s.studioRoom && surface==='phone' && nativeRuntimeVersion===1 && !terminalAdapter && terminalKind==='ios';
     s.webListening=surface==='phone' && !nativeRuntimeVersion && !terminalAdapter && (!terminalKind||terminalKind==='web');
     prepareDeviceChannel(s,{deviceActions,backendDeviceURL,terminalAdapter,terminalKind,surface,nativeRuntimeVersion,unidentified,callerIdentity});
     sessions.set(s.id,s);
@@ -2754,7 +2756,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     // An unavailable endpoint or camera handover must not change the voice.
     studioBody(id,body){
       const s=sessions.get(id);
-      if(!current(s)||!s.webListening||s.workspace||
+      if(!current(s)||!(s.webListening||s.nativeScene)||s.workspace||
         !s.studioRoom||
         s.speakerRouting||s.teachLesson||s.lessonGuest||s.ending||s.seeing||!s.readyAnnounced||
         s.client?.readyState!==1||!traitsOf(s).portraitPlanner||
