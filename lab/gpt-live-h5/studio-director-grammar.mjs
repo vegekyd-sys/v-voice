@@ -1,6 +1,7 @@
 // Only bounded visual observations cross this boundary. Never send the call
 // identity, playback buffers, tools, raw model replies or arbitrary fields.
 import {joins,hands,variants,validReading} from './studio-repertoire.mjs';
+import {attentionInput,paintedAttention} from './studio-attention.mjs';
 
 const intents = ['listen','curiosity','joy','explain','yield','think','idea','shy','agree',
   'hold','wave','care','surprise'];
@@ -15,12 +16,19 @@ const reasons = [...types,'ready','cut','replacement','clear','revise','aside','
   'occupied','speaking','stale-revision','wrong-epoch','malformed','expired','late','no-memory',
   'no_memory','recent_repeat','context-lost','continuation','disabled','hidden','still','yield'];
 
-export function createStudioGrammar({readings:repertoire,frames}) {
-  // Choose a fixed server-owned frame. User text only enters the separate
-  // structured input below and can never modify this table.
-  function framing(input,opening,named=true) {
-    const group=frames[named ? 1 : 0];
-    return input.speaking==='user' ? group.user : opening ? group.opening : group.reply;
+export function createStudioGrammar({readings:allReadings,frames,expressive}) {
+  const repertoire=Object.fromEntries(Object.entries(allReadings).filter(([,item])=>!item.face));
+  // Only server-owned templates and a finite vocabulary can enter the system prompt.
+  function framing(input,opening,named=true,smile=false) {
+    let group=frames[named?1:0];
+    if(named&&smile&&expressive){
+      const gaze=input.pose?.attention;
+      const activity=input.attention?.activity??gaze?.activity;
+      const kind=['memory','web'].includes(activity)?activity:'other';
+      const key=kind+Number(!!input.attention?.waiting)+Number(gaze?.aimX!==undefined);
+      group=activity?expressive[key]:expressive.plain;
+    }
+    return input.speaking==='user'?group.user:opening?group.opening:group.reply;
   }
 
   const object = v => v && typeof v==='object' && !Array.isArray(v);
@@ -37,11 +45,12 @@ export function createStudioGrammar({readings:repertoire,frames}) {
   function performed(value) {
     const id=value.reading;
     return typeof id==='string' && (id===value.intent && intents.includes(id) ||
-      Object.hasOwn(repertoire,id) && repertoire[id].intent===value.intent) ? id : undefined;
+      Object.hasOwn(allReadings,id) && allReadings[id].intent===value.intent) ? id : undefined;
   }
   function validStamp(s) {
     return object(s) && s.v===1 && count(s.epoch) && count(s.generation) &&
-      (s.readings===undefined || s.readings===1);
+      (s.readings===undefined || s.readings===1) &&
+      (s.smile===undefined || s.smile===1 && s.readings===1);
   }
 
   function wrist(value) {
@@ -94,7 +103,7 @@ export function createStudioGrammar({readings:repertoire,frames}) {
     if(!Array.isArray(items))return;
     const motifs=[];
     for(const m of items.slice(-12)){
-      if(!object(m)||typeof m.reading!=='string'||!Object.hasOwn(repertoire,m.reading)||m.reading==='hold'||
+      if(!object(m)||typeof m.reading!=='string'||!Object.hasOwn(allReadings,m.reading)||m.reading==='hold'||
          !hands.includes(m.hand)||!count(m.count)||!m.count||m.count>10000||
          !count(m.completed)||!count(m.interrupted)||m.completed+m.interrupted>m.count||
          number(m.ago,0,180)===undefined)continue;
@@ -104,7 +113,7 @@ export function createStudioGrammar({readings:repertoire,frames}) {
     return motifs.length?motifs:undefined;
   }
 
-  function visualInput(c) {
+  function visualInput(c,allowAttention=true) {
     const s=c?.studio;
     if (!validStamp(s) || c.glimmer!==true || c.spatial!==true ||
       !count(c.revision) || !c.revision ||
@@ -117,6 +126,9 @@ export function createStudioGrammar({readings:repertoire,frames}) {
     const p=object(s.pose) && (s.pose.revision===undefined || s.pose.revision===0 ||
       prior(s.pose.revision,c.revision)) ? s.pose : {};
     const f=p.face, b=p.body;
+    const enabled=allowAttention===true&&s.readings===1&&s.smile===1&&!s.reduced;
+    const attention=enabled&&attentionInput(s.attention);
+    const painted=enabled&&paintedAttention(p.attention);
     const first=pick(p.memory?.first,sides), second=pick(p.memory?.second,sides);
     const memory=first && first===second ? {} : {first,second};
     const pose={
@@ -128,10 +140,12 @@ export function createStudioGrammar({readings:repertoire,frames}) {
       role:pick(p.role,['user','assistant']), partial:flag(p.partial),
       phase:pick(p.phase,phases), progress:number(p.progress), hand:pick(p.hand,hands),
       reason:pick(p.reason,reasons), left:wrist(p.left), right:wrist(p.right), memory,
+      ...(painted?{attention:painted}:{}),
       body:object(b)?{fore:number(b.fore,-1),side:number(b.side,-1),turn:number(b.turn,-1),
         drop:number(b.drop,-1)}:undefined,
       face:object(f)?{gazeX:number(f.gazeX,-2,2),gazeY:number(f.gazeY,-2,2),
-        brow:number(f.brow),nod:number(f.nod,-2,2)}:undefined
+        brow:number(f.brow),nod:number(f.nod,-2,2),
+        ...(s.smile===1&&number(f.smileEyes)!==undefined?{smileEyes:number(f.smileEyes)}:{})}:undefined
     };
     const recent=history(p.recent,c.revision,s.epoch);
     const turns=c.turns.slice(-4).map(({role,text})=>({role,text:text.trim().slice(-220)}));
@@ -139,6 +153,7 @@ export function createStudioGrammar({readings:repertoire,frames}) {
     const samePhrase=s.readings===1&&prior(from,c.revision)&&count(heard)&&heard>0&&heard<=turns.at(-1).text.length
       ?{from,added:turns.at(-1).text.length-heard}:undefined;
     return {turns,speaking:turns.at(-1).role,partial:c.partial===true,...(samePhrase?{samePhrase}:{}),
+      ...(attention?{attention}:{}),
       tone:pick(c.tone,tones)??'unknown',pace:pick(c.pace,paces)??'unknown',
       near:s.near,playing:s.playing,playhead:number(s.playhead,0,Number.MAX_SAFE_INTEGER),
       pose,recent,accents:strokes(p.accents,c.revision,s.epoch),
@@ -154,37 +169,39 @@ export function createStudioGrammar({readings:repertoire,frames}) {
     return JSON.stringify([turns,partial,tone,pace,near,playing,hands,input.samePhrase,pose.memory,
       pose.revision,pose.reading,pose.join,pose.intent,pose.subject,pose.hand,pose.phase,pose.reason,
       recent.map(e=>[e.revision,e.type,e.reading,e.intent,e.hand,e.reason]),
-      accents.map(e=>[e.revision,e.reading,e.hand,e.subject])]);
+      accents.map(e=>[e.revision,e.reading,e.hand,e.subject]),
+      ...(input.attention?[[input.attention.activity,input.attention.pending,!!input.attention.waiting]]:[])]);
   }
 
   // The director may choose an action without redundantly filling an unused
   // hand slot, or continue the current beat without inventing a percentage.
   // A lead is supplied only by the selected asset. Side-specific paths still
   // require an explicit choice. V1 and recorded five-field decisions survive.
-  function expand(a){
+  function expand(a,catalogue){
     if(!Array.isArray(a))return a;
     const [name,level,beat,join,side]=a;
     if(name==='hold' && (a.length===1||a.length===2&&joins.includes(level)))
       return [name,0,'none','sustain',level??'flow'];
     if(a.length!==4 && !(a.length===5&&variants.includes(beat)))return a;
-    if(typeof name!=='string'||!Object.hasOwn(repertoire,name))return a;
-    const {hands:mode,lead}=repertoire[name];
+    if(typeof name!=='string'||!Object.hasOwn(catalogue,name))return a;
+    const {hands:mode,lead}=catalogue[name];
     const hand=a.length===5?side:lead??(['optional','none'].includes(mode)?'none':undefined);
     return [name,level,hand,beat,join];
   }
-  function decode(text,{legacy=true}={}) {
+  function decode(text,{legacy=true,smile=false}={}) {
     if (typeof text!=='string' || text.length>128) return null;
     let data;
     try { data=JSON.parse(text); } catch { return null; }
-    if(!legacy)data=expand(data);
+    const catalogue=smile&&!legacy?allReadings:repertoire;
+    if(!legacy)data=expand(data,catalogue);
     if (!Array.isArray(data) || data.length!==5) return null;
     let [name,amount,hand,variant,last]=data;
     // A bilateral gesture may be specified without choosing a lead. Read the
     // authored lead from that asset only. No text, gesture substitution, or
     // recent-hand heuristic is used to decide what the speaker meant.
-    if(!legacy && hand==='both' && typeof name==='string' && Object.hasOwn(repertoire,name)){
-      const key=repertoire[name].bilateral??name;
-      const item=repertoire[key];
+    if(!legacy && hand==='both' && typeof name==='string' && Object.hasOwn(catalogue,name)){
+      const key=catalogue[name].bilateral??name;
+      const item=catalogue[key];
       if(item?.hands==='both' && item.lead){
         name=key;
         hand=item.lead;
@@ -194,10 +211,10 @@ export function createStudioGrammar({readings:repertoire,frames}) {
         !hands.includes(hand) || !variants.includes(variant)) return null;
     const strength=amount/100;
     if (joins.includes(last)) {
-      if (!Object.hasOwn(repertoire,name)) return null;
-      const {intent,subject}=repertoire[name];
+      if (!Object.hasOwn(catalogue,name)) return null;
+      const {intent,subject}=catalogue[name];
       const choice={intent,strength,hand,variant,subject,reading:name,join:last};
-      return validReading(repertoire,choice)?choice:null;
+      return validReading(catalogue,choice)?choice:null;
     }
     // A v1 replay used the final slot for a subject. It cannot author a
     // named movement. Never guess a new reading, join or hand on its behalf.
@@ -209,13 +226,14 @@ export function createStudioGrammar({readings:repertoire,frames}) {
 
   // Give the private caller a bounded reason when a response did not fit.
   // Never return or journal model text, including malformed array elements.
-  function decisionField(text) {
+  function decisionField(text,smile=false) {
     let a;
     try { a=JSON.parse(text); } catch { return 'format'; }
-    a=expand(a);
+    const catalogue=smile?allReadings:repertoire;
+    a=expand(a,catalogue);
     if (!Array.isArray(a)||a.length!==5) return 'format';
     const [name,level,hand,variant,join]=a;
-    if(typeof name!=='string'||!Object.hasOwn(repertoire,name))return 'reading';
+    if(typeof name!=='string'||!Object.hasOwn(catalogue,name))return 'reading';
     if(!Number.isInteger(level)||level<0||level>100||(name==='hold')!==(level===0))return 'strength';
     if(!joins.includes(join))return 'join';
     if(!variants.includes(variant)||name==='hold'&&variant!=='sustain')return 'variant';

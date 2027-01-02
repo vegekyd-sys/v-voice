@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {sceneLines,scenePlayback} from '../ios/H5/visual-scene.mjs';
+import {sceneLines,scenePlayback,sceneWork} from '../ios/H5/visual-scene.mjs';
 
 const row=(role,text,complete=true,key=role)=>({role,text,complete,key});
 const snapshot=(callerCaption='',rows=[],muted=false)=>({
@@ -59,4 +59,36 @@ test('native player cursor, never network arrival, advances the portrait and a c
     ['clear',8],['pcm',8,1200,new Uint8Array([1,2,3,4])],['cursor',8,303,17,true],
     ['cursor',8,303,17,false],['tail',8],['audio.clear'],['clear',9],['cursor',9,0,17,false],
   ]);
+});
+
+test('native room projects typed tasks, not progress text, and discards an obsolete lookup',async()=>{
+ const drawn=[],requests=[];
+ let stamp=1;
+ const work=sceneWork({workStamp:()=>stamp,work:(rows,turn)=>drawn.push({rows,turn})},
+   ids=>new Promise(resolve=>requests.push({ids,resolve})));
+ const direct={callId:'a',activity:'memory'};
+ const parent={callId:'b',activity:'background',stage:'web_search',step:0};
+ work.update([direct,parent]);
+ assert.deepEqual(drawn.at(-1).rows.map(r=>r.activity),['memory','background']);
+ const key=drawn.at(-1).rows[1].key;
+ assert.equal(requests.length,0);
+ work.update([{...parent,step:1}]);
+ stamp++;
+ work.update([{...parent,step:2}]);
+ assert.deepEqual(requests[1].ids,['b']);
+ requests[1].resolve({steps:[{activity:'web',sequence:2}]});await Promise.resolve();
+ const current=drawn.at(-1);
+ assert.equal(current.turn,2);
+ assert.equal(current.rows[0].activity,'web');
+ assert.equal(current.rows[0].parent,key);
+ assert.deepEqual(Object.keys(current.rows[0]).sort(),['activity','key','parent']);
+ requests[0].resolve({steps:[{activity:'memory',sequence:1}]});await Promise.resolve();
+ assert.equal(drawn.at(-1),current);
+ work.update([{...parent,step:3}]);
+ requests[2].resolve({steps:[null]});await Promise.resolve();
+ assert.deepEqual(drawn.at(-1).rows,[{activity:'background',key}]);
+ work.update([{...parent,step:4}]);work.update([]);
+ requests[3].resolve({steps:[{activity:'memory',sequence:3}]});await Promise.resolve();
+ assert.deepEqual(drawn.at(-1).rows,[]);
+ work.dispose();
 });

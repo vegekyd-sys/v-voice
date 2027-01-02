@@ -1,7 +1,7 @@
 import {PUBLIC_VOICE_INSTRUCTIONS} from '../gpt-live-h5/public-instructions.mjs';
 import {validateVoiceTaskControl} from '../../lib/voice-task-control.mjs';
 import {backendResultQuestion,readBackendResult,isSpokenBackendProgress} from '../gpt-live-h5/result-presentation.mjs';
-import {createTaskStages,spawnedChild,stepPhrase} from './task-progress.mjs';
+import {createLookupTrack,createTaskStages,spawnedChild,stepPhrase} from './task-progress.mjs';
 import {BACKEND_CALLER_STATE} from './call-handoff.mjs';
 /** How the backend writes its progress lines. They are V's own words on the call, said as they arrive
  * (verbatim on Doubao, in the model's own words on Gemini), and shown on the Feishu task card. Production
@@ -73,7 +73,7 @@ export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound
     if(active)throw Error('这通电话已有一个 V 后台任务，先等待它完成或明确取消');
     signal?.throwIfAborted();
     const ready=Promise.withResolvers(),cancelled=Promise.withResolvers();void cancelled.promise.catch(()=>{});
-    const row={callId,started:ready.promise,reject:cancelled.reject,retired:false,progress:new Set(),lines:[],runs:new Set(),children:new Set(),stages:createTaskStages()};active=row;
+    const row={callId,started:ready.promise,reject:cancelled.reject,retired:false,progress:new Set(),lines:[],runs:new Set(),children:new Set(),stages:createTaskStages(),lookups:createLookupTrack()};active=row;
     const abort=()=>{void cancelRow(row).catch(error=>row.reject(error));};signal?.addEventListener('abort',abort,{once:true});
     try{
       taskDelivery?.requested?.(callId,callerTurn?.text);
@@ -174,7 +174,9 @@ export function createBackendDelegation({gateway,sessionKey,ownerId,sessionBound
     const d=p.data??{};
     if(p.stream==='item'&&d.kind==='preamble'&&d.phase==='end'&&typeof d.progressText==='string'&&d.progressText.trim().length<=220)
       publicLine(row,{text:d.progressText.trim(),kind:'preamble',provenance:{runId:p.runId}});
-    if(row.stages.consume(p))onStage({callId:row.callId,runId:row.runId,...row.stages.snapshot()});
+    const changed=row.stages.consume(p),visual=row.lookups.consume(p);
+    if(changed||visual)onStage({callId:row.callId,runId:row.runId,...row.stages.snapshot(),
+      lookup:row.lookups.snapshot(),visualOnly:!changed});
   }
   return {run,handleEvent,control:async input=>{
     const row=active,params=validateVoiceTaskControl(input);

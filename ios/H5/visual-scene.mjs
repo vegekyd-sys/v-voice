@@ -43,6 +43,48 @@ export function sceneLines(emit, {set=setTimeout,cancel=clearTimeout}={}) {
   return {update,dispose:finish};
 }
 
+// Keep IDs inside the task adapter. The actor sees only anonymous, stable
+// keys and confirmed categories. A late reply belongs to its original turn.
+export function sceneWork(meaning,read) {
+  const keys=new Map();
+  let previous,revision=0;
+  function update(tasks=[]) {
+    const rows=tasks.filter(t=>['web','memory','background','calendar','phone'].includes(t.activity));
+    const key=JSON.stringify(rows.map(t=>[t.callId,t.activity,t.step]));
+    if(key===previous)return;
+    previous=key;
+    const generation=++revision;
+    const stamp=meaning.workStamp?.();
+    const parents=[];
+    for(const id of keys.keys())if(!rows.some(t=>t.callId===id))keys.delete(id);
+    for(const task of rows){
+      if(!keys.has(task.callId))keys.set(task.callId,{key:{}});
+      if(task.activity==='background'&&task.step>0)parents.push(task.callId);
+    }
+    function publish() {
+      meaning.work?.(rows.map(({callId,activity})=>{
+        const {key,child}=keys.get(callId);
+        return child?{key:child.key,activity:child.activity,parent:key}:{key,activity};
+      }),stamp);
+    }
+    publish();
+    if(!parents.length)return;
+    void read(parents).then(({steps})=>{
+      if(generation!==revision||!Array.isArray(steps)||steps.length!==parents.length)return;
+      parents.forEach((id,index)=>{
+        const parent=keys.get(id),item=steps[index];
+        if(!item)parent.child=undefined;
+        else if(['web','memory'].includes(item.activity)&&Number.isSafeInteger(item.sequence)&&item.sequence>(parent.sequence??0)){
+          parent.sequence=item.sequence;
+          parent.child={key:{},activity:item.activity};
+        }
+      });
+      publish();
+    }).catch(()=>{if(generation===revision){for(const id of parents)keys.get(id).child=undefined;publish();}});
+  }
+  return {update,dispose(){revision++;keys.clear();}};
+}
+
 // This clock never plays audio. Use the actual player cursor, including cuts,
 // rather than elapsed wall time or downloaded bytes. Only V's output is read.
 export function scenePlayback(sink, meaning, now) {
@@ -81,6 +123,7 @@ export function nativeScene({view,post,send,page}) {
       ready, send:body=>page('studio-body',{body},owner)
     });
     const meaning=director({sink,active,visible,request:ctx=>post('avatar',ctx,owner)});
+    const work=sceneWork(meaning,tasks=>page('studio-work',{tasks},owner));
     const consume=scenePlayback(sink,meaning,()=>clock.currentTime);
     const lines=sceneLines((event,muted)=>meaning.receive(event,muted));
     let timer,closed=false,reading=false,muted;
@@ -105,12 +148,13 @@ export function nativeScene({view,post,send,page}) {
           if(muted)meaning.mute();
         }
         lines.update(snapshot,visible());
+        work.update(snapshot.tasks);
         if(!timer || !snapshot.visible)void sample();
       },
       end() {
         closed=true;clearTimeout(timer);
         document.removeEventListener('visibilitychange',sample);
-        lines.dispose();meaning.dispose();sink.end();
+        lines.dispose();work.dispose();meaning.dispose();sink.end();
       }
     };
   }

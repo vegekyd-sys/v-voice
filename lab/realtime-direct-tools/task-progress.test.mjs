@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createTaskStages,stageLine,stageKey,stepDetail,toolStageLabel,spawnedChild,IDLE_LINES,NOT_DONE_LINE,TASK_FAILED_LINE,taskStatusResult} from './task-progress.mjs';
+import {createLookupTrack,createTaskStages,stageLine,stageKey,stepDetail,toolStageLabel,spawnedChild,IDLE_LINES,NOT_DONE_LINE,TASK_FAILED_LINE,taskStatusResult} from './task-progress.mjs';
 
 test('one tool call is one step, whether it arrives as a tool event, an item event or both',()=>{
  let t=0;const stages=createTaskStages({now:()=>t});
@@ -79,4 +79,25 @@ test('a status answer carries the backend lines and current step, never a durati
   assert.equal(value.status,'running');assert.match(value.instruction,/还没做完/);assert.doesNotMatch(JSON.stringify(value),/95|runningFor|stepsDone/);
   const fresh=taskStatusResult({runningForSec:2,stepsDone:0,recent:[]});
   assert.deepEqual(fresh.recent,[]);assert.match(fresh.instruction,/刚开始做/);assert.equal('currentStep' in fresh,false);
+});
+
+test('confirmed lookups have a separate clock and leave spoken tool details intact',()=>{
+ const eye=createLookupTrack(),spoken=createTaskStages();
+ const item={stream:'item',data:{kind:'search',phase:'start',name:'web_search',itemId:'a'}};
+ const tool=(name,id,phase='start')=>({stream:'tool',data:{phase,name,toolCallId:id,args:{query:'fixture'}}});
+ for(const name of ['read','unknown','unknown_web_search'])assert.equal(eye.consume(tool(name,name)),false);
+ assert.equal(eye.consume(item),true);
+ assert.equal(spoken.consume(item),false);
+ assert.equal(eye.consume(tool('web_search','a')),false);
+ assert.equal(spoken.consume(tool('web_search','a')),true);
+ assert.deepEqual(eye.snapshot(),{activity:'web',sequence:1});
+ assert.equal(spoken.snapshot().detail,'fixture');
+ assert.equal(spoken.snapshot().steps,1);
+ assert(eye.consume(tool('mcp__openclaw__memory_get','b')));
+ assert.deepEqual(eye.snapshot(),{activity:'memory',sequence:2});
+ assert(eye.consume(tool('memory_get','b','result')));
+ assert.equal(eye.snapshot(),null);
+ assert(!eye.consume(item));
+ assert(eye.consume(tool('mcp__openclaw__web_search','c')));
+ assert.deepEqual(eye.snapshot(),{activity:'web',sequence:3});
 });

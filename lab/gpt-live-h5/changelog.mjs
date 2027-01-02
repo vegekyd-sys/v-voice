@@ -287,6 +287,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-glimmer-quiet2.20270102.1',date:'2027-01-02',
+    title:'微光有了六种带笑的回应',status:'released',
+    items:[
+      '微光会笑着点头、挥手，也会只用眼神回应你。开口说话时，笑意还能留在眼睛里。',
+      '回想往事或查阅网页时，她会短暂移开视线。你插话时，她会把注意力转回你。',
+      '点「文静 2」能看实时导演和动作记录。眼神记录单独显示，不保存查询内容。',
+    ],
+  },
+  {
     version:'voice-ios-glimmer.20270102.1',date:'2027-01-02',
     title:'在 iPhone 上和微光面对面',status:'released',
     items:[

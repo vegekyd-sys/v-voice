@@ -134,3 +134,33 @@ export function taskStatusResult(status) {
       ? '这是这件事此刻的真实进度，还没做完。用你自己的话一两句告诉来电者做到哪了：先说已经查到的，再说正在做的。不照念原句，不说已经做完，不报用了多久或第几步。'
       : '这件事刚开始做，还没有可以说的发现。简短告诉来电者正在做，有发现会说，不编造进展。'};
 }
+
+// The caller of this tracker has already matched a run to one delegation.
+// Keep the visual ledger independent of narration. A search item can precede
+// a full tool record and must not take its place or consume its arguments.
+export function createLookupTrack() {
+  const known=new Set();
+  let sequence=0, current;
+  return {
+    consume({stream,data}={}) {
+      const search=stream==='item'&&data?.kind==='search';
+      if(!data||!(search||stream==='tool'||stream==='item'&&data.kind==='tool'))return false;
+      const id=data.toolCallId||(search&&data.itemId);
+      if(typeof id!=='string'||!id)return false;
+      if(['end','result'].includes(data.phase)){
+        if(!known.has(id)||current?.id!==id)return false;
+        current=undefined;
+        return true;
+      }
+      if(data.phase!=='start'||known.has(id)||typeof data.name!=='string')return false;
+      const name=data.name.split(/[.:/]/u).at(-1).replace(/^mcp__openclaw__/u,'');
+      const activity=['memory_search','memory_get'].includes(name)?'memory':
+        ['web_search','web_fetch','x_search'].includes(name)?'web':null;
+      if(!activity||(search&&activity!=='web'))return false;
+      known.add(id);
+      current={id,activity,sequence:++sequence};
+      return true;
+    },
+    snapshot(){return current?{activity:current.activity,sequence:current.sequence}:null;}
+  };
+}

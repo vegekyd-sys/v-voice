@@ -95,6 +95,7 @@ const opusAssets = dirname(fileURLToPath(import.meta.resolve('opusscript/build/o
 // The served App page's build and the date of its latest update (ios-shell-release.json), read once.
 let servedPageBuild;
 const PAGE_FEATURES = Object.freeze({
+  'studio-work': params => ({pathname:'/api/studio-work',params}),
   'studio-body': params => ({pathname:'/api/studio-body',params}),
   'studio-events': params => ({pathname:'/api/studio-events',params}),
   board: params => ({pathname: '/api/board', params: {...params, collect: true}}),
@@ -1528,6 +1529,23 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
         return json(res,200,{ok:true});
       }
       if (!context.active || params.voiceSessionId !== context.active.reservation.voiceSessionId) return json(res, 409, { error: "通话已结束，请重新开始" });
+      if(pathname==='/api/studio-work'){
+        // A native snapshot already owns the parent task IDs. Reply in the same
+        // order, projecting only this admitted room's latest typed child.
+        if(!context.active.studioBody||!glimmer(binding,req)||!ownsRoom(context.active,binding,req)||
+           !iosBindings?.read(req,binding))return json(res,404,{error:'Not found'});
+        const ids=params.tasks;
+        if(!Array.isArray(ids)||ids.length>16||!ids.every(id=>typeof id==='string'&&id.length<=160))
+          return json(res,400,{error:'Invalid tasks'});
+        const {pending=[]}=directVoice.presentation(params.voiceSessionId)??{};
+        const steps=ids.map(id=>{
+          const task=pending.find(t=>t.callId===id&&t.name==='delegate_to_v');
+          const step=task?.lookup;
+          if(!step||!['memory','web'].includes(step.activity)||!Number.isSafeInteger(step.sequence)||step.sequence<1)return null;
+          return {activity:step.activity,sequence:step.sequence};
+        });
+        return json(res,200,{steps});
+      }
       if(pathname==='/api/studio-body'){
         // No recording dependency or grace period. Only the current signed-in
         // call can update its own ephemeral screen facts, never its tools.

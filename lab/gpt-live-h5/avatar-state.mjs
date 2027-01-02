@@ -25,6 +25,30 @@ export function taskActivity(name, args = {}) {
   if (name === 'exec' && typeof args?.command === 'string' && !/[;&|`\n$]/u.test(args.command) && /^\s*['"]?lark-cli['"]?\s+['"]?calendar['"]?\s+['"]?\+agenda(?:['"]?\s|['"]?$)/u.test(args.command)) return 'calendar';
   return 'background';
 }
+// A purely local identity, with no task ID, user data or payload. The same
+// object survives replay of the presentation snapshot. A new root or an
+// explicitly identified subquery gets a fresh one, even for the same activity.
+const visualKey = () => Object.freeze({});
+function lookupStep(detail, event) {
+  if (!detail?.delegate || (event.name !== undefined && event.name !== 'delegate_to_v')) return;
+  if (event.revision !== undefined) {
+    if (!Number.isSafeInteger(event.revision) || event.revision < (detail.revision ?? 0)) return;
+    detail.revision = event.revision;
+  }
+  if (!Object.hasOwn(event,'lookup')) return;
+  const step = event.lookup;
+  if (step === null) {
+    // Keep the high-water mark so that a delayed progress packet cannot
+    // reopen an already finished step, even on the same parent.
+    detail.lookup = undefined;
+    return;
+  }
+  if (!step || typeof step !== 'object' || Array.isArray(step) ||
+      !['memory','web'].includes(step.activity) || !Number.isSafeInteger(step.sequence) ||
+      step.sequence <= (detail.sequence ?? 0)) return;
+  detail.sequence = step.sequence;
+  detail.lookup = {activity:step.activity, key:visualKey()};
+}
 export function createAvatarTasks() {
   const pending = new Map();
   // Display-only runs. Never count them as another job, enable Cancel or
@@ -47,9 +71,14 @@ export function createAvatarTasks() {
         const activity = Object.hasOwn(ACTIVITY_LABELS, event.activity) || event.activity === 'control'
           ? event.activity : taskActivity(event.name);
         if (activity !== 'control' && !pending.has(event.callId)) pending.set(event.callId, activity);
-        if (activity !== 'control' && !details.has(event.callId)) details.set(event.callId, {startedAt: now, stage: (activity==='phone'||event.execution==='foreground')&&typeof event.stage==='string'?event.stage.slice(0,80):null, step: 0,...(event.afterCall===true?{afterCall:true}:{}),...(['group','direct'].includes(event.resultsIn)?{resultsIn:event.resultsIn}:{}),...(event.execution==='foreground'?{execution:'foreground'}:{})});
-      } else if (event.type === 'tool.progress' && pending.has(event.callId) && typeof event.stage === 'string' && event.stage) {
+        if (activity !== 'control' && !details.has(event.callId)) details.set(event.callId, {
+          key:visualKey(), delegate:event.name==='delegate_to_v'&&activity==='background',
+          startedAt: now, stage: (activity==='phone'||event.execution==='foreground')&&typeof event.stage==='string'?event.stage.slice(0,80):null, step: 0,...(event.afterCall===true?{afterCall:true}:{}),...(['group','direct'].includes(event.resultsIn)?{resultsIn:event.resultsIn}:{}),...(event.execution==='foreground'?{execution:'foreground'}:{})});
+        if (pending.has(event.callId)) lookupStep(details.get(event.callId),event);
+      } else if (event.type === 'tool.progress' && pending.has(event.callId)) {
         const detail = details.get(event.callId);
+        lookupStep(detail,event);
+        if (typeof event.stage !== 'string' || !event.stage) return;
         if (detail && pending.get(event.callId) === 'phone') {
           detail.stage = event.stage.slice(0, 80);
           if (Number.isSafeInteger(event.step) && event.step <= 1_000_000) detail.step = Math.max(detail.step, event.step);
@@ -62,6 +91,14 @@ export function createAvatarTasks() {
     clear() { pending.clear(); work.clear(); completion = null; },
     reset() { pending.clear(); work.clear(); details.clear(); completion = null; },
     get work() { return [...work.values()]; },
+    // This stays inside H5. The task UI and stickers keep the real parent
+    // activity. Only attention sees a confirmed child in the parent's place.
+    attention() {
+      return [...pending].map(([id,activity]) => {
+        const {key,lookup} = details.get(id);
+        return lookup ? {activity:lookup.activity,key:lookup.key,parent:key} : {activity,key};
+      });
+    },
     list(now = Date.now()) {
       return [...pending].map(([callId, activity]) => ({callId, activity, startedAt: details.get(callId)?.startedAt ?? now,
         stage: details.get(callId)?.stage ?? null, step: details.get(callId)?.step ?? 0,...(details.get(callId)?.afterCall?{afterCall:true}:{}),...(details.get(callId)?.resultsIn?{resultsIn:details.get(callId).resultsIn}:{}),...(details.get(callId)?.execution?{execution:details.get(callId).execution}:{})}));

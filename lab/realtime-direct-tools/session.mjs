@@ -396,7 +396,11 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         if(value.stage==='end')s.presentation.pending.delete(value.callId);
         else s.presentation.pending.set(value.callId,message);
       }else if(value.type==='tool.call')s.presentation.pending.set(value.callId,message);
-      else if(['tool.result','tool.error'].includes(value.type))s.presentation.pending.delete(value.callId);
+      else if(value.type==='tool.progress'&&Object.hasOwn(value,'lookup')){
+        const original=s.presentation.pending.get(value.callId);
+        if(original?.name==='delegate_to_v')s.presentation.pending.set(value.callId,
+          {...original,revision:message.revision,lookup:message.lookup,...(message.step?{step:message.step}:{})});
+      }else if(['tool.result','tool.error'].includes(value.type))s.presentation.pending.delete(value.callId);
     }
     if(s.client?.readyState===1)s.client.send(JSON.stringify(s.nativeRuntime&&!['ready','error'].includes(value.type)?s.nativeRuntime.project(message):message));
     // The release goes first, ahead of any retained speech. A decision
@@ -865,7 +869,18 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     s.replyDelivery=createConversationReplyDelivery({gateway:callGateway,target:replyTarget,ownerId:s.id,audit,callReport:callReportFactory?.(s.id),onStatus:value=>emit(s,{type:'reply.sync',...value})});
     s.delivery=createTaskDelivery({gateway:callGateway,sessionKey,ownerId:s.id,replyDelivery:s.replyDelivery,audit});
     s.backend=createBackendDelegation({gateway:callGateway,sessionKey,sessionBound,ownerId:s.id,publicVoice:s.publicVoice,audit,taskDelivery:s.delivery,pollMs:backendPollMs,onProgress:p=>{if(current(s)){s.progress=p;s.lastFactAt=Date.now();emit(s,{type:'tool.progress',callId:p.callId,name:'delegate_to_v'});}},
-      onStage:stage=>{if(current(s)){audit({type:'backend.stage',voiceSessionId:s.id,callId:stage.callId,label:stage.latest,running:stage.latestRunning,completed:stage.completed,failed:stage.failed});emit(s,{type:'tool.progress',callId:stage.callId,name:'delegate_to_v',...(stage.latest?{stage:stage.latest}:{})});}}});
+      onStage:stage=>{
+        if(!current(s))return;
+        if(!stage.visualOnly)audit({type:'backend.stage',voiceSessionId:s.id,callId:stage.callId,label:stage.latest,running:stage.latestRunning,completed:stage.completed,failed:stage.failed});
+        const visual=s.studioRoom&&(s.webListening||s.nativeScene)&&
+          !s.unidentified&&!s.speakerRouting&&!s.teachLesson&&!s.lessonGuest;
+        if(stage.visualOnly&&!visual)return;
+        // Swift already sends the ordinal of a task update in its snapshot.
+        // It is only a freshness signal. No activity is inferred from its value.
+        const step=(s.presentation.pending.get(stage.callId)?.step??0)+1;
+        emit(s,{type:'tool.progress',callId:stage.callId,name:'delegate_to_v',
+          ...(!stage.visualOnly&&stage.latest?{stage:stage.latest}:{}),...(visual?{lookup:stage.lookup,...(s.nativeScene?{step}:{})}:{})});
+      }});
     // Only a server-admitted Voice room can set this flag. Receiving
     // the character's rendered pose requires no personal media authority.
     s.studioRoom=studioRoom===true && traitsOf(s).portraitPlanner && !s.workspace;

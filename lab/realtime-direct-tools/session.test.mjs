@@ -39,7 +39,7 @@ async function fixture(invoke=async()=>({ok:true,output:{answer:'实际结果'}}
   return invoke(args,method);
  }};
  const service=createDirectVoiceService({gateway,iphone:options.iphone,...(options.relayPingMs?{relayPingMs:options.relayPingMs}:{}),...(options.backendDeviceURL?{backendDeviceBundle:{root:'/fixture/backend-device-bundle',sha256:'a'.repeat(64)},backendDeviceBundleProbe:async()=>true}:{}),wsModule:{WebSocket:WS,WebSocketServer:Server},apiKeys:{grok:'fixture-key',seeduplex:'fixture-key'},audit:v=>audit.push(v),contentAckTimeoutMs:options.contentAckTimeoutMs??20,backendPollMs:1,narration:{firstMs:0,factGapMs:0},...options});
- const reservation=await service.reserve({model,resumeScope:options.resumeScope,openClass:options.openClass,transferClass:options.transferClass,improv:options.improv,ownerMedia:options.ownerMedia,workspaceOwner:options.workspaceOwner,registeredPhone:options.registeredPhone,groupPhone:options.groupPhone,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter,terminalKind:options.terminalKind});
+ const reservation=await service.reserve({model,studioRoom:options.studioRoom,resumeScope:options.resumeScope,openClass:options.openClass,transferClass:options.transferClass,improv:options.improv,ownerMedia:options.ownerMedia,workspaceOwner:options.workspaceOwner,registeredPhone:options.registeredPhone,groupPhone:options.groupPhone,gateway:options.publicGateway??options.gateway??gateway,sessionKey:options.sessionKey??'agent:makaron:explicit:personal-fixture',voice:options.voice,inputPolicy:options.inputPolicy??(options.surface==='speaker'?'native':undefined),sessionBound:options.sessionBound,toolIdentity:options.toolIdentity,callerIdentity:options.callerIdentity,unidentified:options.unidentified,actorScoped:options.actorScoped,replyTarget:options.replyTarget,surface:options.surface??'phone',nativeRuntimeVersion:options.nativeRuntimeVersion,nativeMediaVersion:options.nativeMediaVersion,nativeLocationVersion:options.nativeLocationVersion,nativeDeviceActions:options.nativeDeviceActions,backendDeviceURL:options.backendDeviceURL,terminalAdapter:options.terminalAdapter,terminalKind:options.terminalKind});
  const client=new EventEmitter();client.readyState=1;client.sent=[];if(options.pings)client.ping=()=>{client.pings=(client.pings??0)+1;};client.send=raw=>{const value=JSON.parse(raw);client.sent.push(value);if(value.type==='backend.result'&&options.autoContentAck!==false)queueMicrotask(()=>service.contentShown(value.voiceSessionId,value.callId));};client.close=()=>{client.readyState=3;client.emit('close');};
  if(options.beforeAttach)await options.beforeAttach({service,reservation,client,peers});
  service.upgrade({},client,Buffer.alloc(0),reservation.voiceSessionId,reservation.relayTicket);
@@ -6315,3 +6315,51 @@ test('board edits get only the web result from their own utterance, with no seco
   assert.equal(f.invocations.filter(e=>e.name==='web_search').length,2);
   assert.equal(board.scene(id).blocks[0].text,'线路更新');
 });
+
+for(const [studioRoom,ownerMedia] of [[true,true],[false,true],[true,false]]){
+ test('Ultra scoped delegate lookup, owner '+ownerMedia+', room '+studioRoom,async t=>{
+  let sent=false;
+  const f=await fixture(undefined,'ultra',{studioRoom,ownerMedia,
+   ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
+    async *chat(){
+     if(!sent){sent=true;yield {type:'text',text:'我看一下。'};
+      yield {type:'tools',calls:[{id:'delegate',name:'delegate_to_v',arguments:'{"question":"复核资料"}'}]};return;}
+     yield {type:'text',text:'看完了。'};
+    },async speak(text,{onPcm}){onPcm(Buffer.alloc(4800,1));}}
+  });
+  t.after(()=>f.service.dispose());
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'核对两个来源。'})),false);
+  assert(await until(()=>f.audit.some(e=>e.type==='backend.started')));
+  const snapshot=()=>f.service.presentation(f.reservation.voiceSessionId).pending;
+  const updates=()=>f.client.sent.filter(e=>e.type==='tool.progress'&&e.name==='delegate_to_v');
+  const send=(phase,name,id)=>toolEvent(f,'sdk-fixture-run',phase,name,id,{query:'term-private',url:'https://fixture.invalid/spy'});
+  assert.equal(snapshot()[0].name,'delegate_to_v');
+  toolEvent(f,'unrelated-run','start','web_search','other',{query:'term-private'});
+  assert.equal(updates().length,0);
+  const verify=(subject)=>{
+   const step=updates().at(-1);
+   assert.ok(step);assert.equal(snapshot().length,1);
+   const state=snapshot()[0];
+   assert.equal(state.name,'delegate_to_v');
+   assert.doesNotMatch(JSON.stringify([step,state]),/term-private|fixture\.invalid|child-[wm]|sdk-fixture-run/);
+   if(studioRoom){
+    assert.deepEqual(step.lookup,subject);
+    assert.deepEqual(state.lookup,subject);
+    assert.equal(state.revision,step.revision);
+   }else{
+    assert(!Object.hasOwn(step,'lookup'));assert(!Object.hasOwn(state,'lookup'));
+   }
+  };
+  send('start','read','file');verify(null);
+  send('start','web_search','child-w');verify({activity:'web',sequence:1});
+  send('end','read','file');verify({activity:'web',sequence:1});
+  send('result','web_search','child-w');verify(null);
+  send('start','memory_get','child-m');verify({activity:'memory',sequence:2});
+  send('end','memory_get','child-m');verify(null);
+  send('start','exec','cli');verify(null);
+  send('end','exec','cli');verify(null);
+  assert.equal(updates().length,8);
+  f.completeBackend('可用资料已复核。');
+  assert(await until(()=>snapshot().length===0));
+ });
+}

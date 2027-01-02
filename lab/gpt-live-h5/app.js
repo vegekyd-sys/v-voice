@@ -650,7 +650,8 @@ function avatarContext(snapshot = presentation.snapshot()) {
   call?.avatarReactions?.update({snapshot,activity:tasks.pose,
     taskOutcome:tasks.size ? 'pending' : tasks.completion ? tasks.completion.ok ? 'success' : 'error' : 'none'});
 }
-function taskState() {
+function taskState(workStamp) {
+  call?.portraitMeaning?.work?.(tasks.attention(),workStamp);
   view.set({ tasks: tasks.list(), work: tasks.work, cancelEnabled: tasks.size > 0 });
   void avatar?.show(tasks.pose, tasks.completion);
   document.body.dataset.avatarState = tasks.size > 1 ? "very-busy" : tasks.size ? "busy" : "idle";
@@ -771,6 +772,7 @@ function startPresentationRecovery(active,applyNativeControl=()=>{}){
     const refreshPresentation = async () => {
       if (call !== active || active.presentationFetching) return;
       active.presentationFetching = true;
+      const workStamp=active.portraitMeaning?.workStamp?.();
       active.presentationAbort ??= new AbortController();
       try {
         const response = await fetch(apiUrl('presentation') + `&after=${active.documentRevision ?? 0}&controlsAfter=${active.controlRevision ?? 0}`, { signal: active.presentationAbort.signal });
@@ -787,7 +789,7 @@ function startPresentationRecovery(active,applyNativeControl=()=>{}){
         for (const item of value.documents ?? []) receiveDocument(active,item);
         active.presentationRevision = value.revision;
         active.documentRevision = value.revision;
-        taskState();
+        taskState(workStamp);
       } catch { /* A transient presentation failure never closes the audio call. */ }
       finally { active.presentationFetching = false; }
     };
@@ -1367,6 +1369,7 @@ async function startCall(options = {}) {
               else delete diagnostic.glimmerDecisionReason;
             },
           });
+          active.portraitMeaning.work?.(tasks.attention());
         }
       }
       active.relay=createRelayAudio({portrait:active.portraitSink,recordOnConnect,context:active.context,stream:active.stream,reservation,connection:active.dialConnection,dialStartedAt:active.dialStartedAt,onTiming:name=>{if(call===active)markVoiceTiming(name);},greeting:!active.fixture,inputGated:Boolean(reservation.speakerRouting),
@@ -1460,7 +1463,16 @@ async function startCall(options = {}) {
           }
           if(speakerCandidate()&&(value.type.startsWith('speaker.')||value.type.startsWith('end.')||value.type==='transcript'&&value.final||['audio.done','audio.clear','error','upload.backpressure'].includes(value.type)))speakerEvent(value);
           if (value.type === 'avatar.expression') { avatar?.expression(value.expression); return; }
-      tasks.consume(value);
+          let newTaskState=true;
+          if(value.type.startsWith('tool.')&&active.portraitSink?.studioAttention===1){
+            // Do not let an older presentation recovery restore a closed lookup.
+            if(value.voiceSessionId!==undefined&&value.voiceSessionId!==active.voiceSessionId)return;
+            if(Number.isSafeInteger(value.revision)){
+              newTaskState=value.revision>=(active.presentationRevision??0);
+              if(newTaskState)active.presentationRevision=value.revision;
+            }
+          }
+          if(newTaskState)tasks.consume(value);
           if(value.type==='backend.result'){
             receiveDocument(active,value);
             if(value.boardDocument && value.voiceSessionId===active.voiceSessionId){
@@ -1469,7 +1481,7 @@ async function startCall(options = {}) {
               },performance.now(),renderMarkdown);
             }
           }
-          if(value.type.startsWith('tool.'))taskState();
+          if(newTaskState&&value.type.startsWith('tool.'))taskState();
           if(value.type==='tool.result')active.board?.evidence();
           if(value.type.startsWith('tool.')||value.type==='backend.result')active.boardAssets?.poke();
           if(value.type==='tool.call'&&/^(生成图片|生成视频|等待视频)$/u.test(value.stage??''))mediaWarmer.warm();

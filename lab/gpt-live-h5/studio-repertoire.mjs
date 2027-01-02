@@ -16,3 +16,6 @@ export function validReading(repertoire,choice) {
   if (!Number.isFinite(choice.strength) || choice.strength<=0 || choice.strength>1) return false;
   return entry.hands==='optional' || (entry.hands==='none')===(choice.hand==='none');
 }
+
+export const bothWaving = name=>name==='bothWave'||name==='bothWaveSmile';
+export const smileLevel = n=>Number.isFinite(n)&&n>=0&&n<=1 ? n : undefined;
