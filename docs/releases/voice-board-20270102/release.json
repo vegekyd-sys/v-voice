@@ -2,12 +2,44 @@
   "version": "voice-board.20270102.1",
   "date": "2027-01-02",
   "title": "讲解页可以接着改了",
-  "status": "pending",
+  "status": "released",
   "previousRunningCommit": "950dc3b88759b10b5267f441995f2ccc796e84fe",
   "validationGuide": "docs/acceptance/voice-board-20270102.md",
   "gatewayRestartRequired": false,
-  "scope": ["web", "devices"],
+  "scope": [
+    "web",
+    "devices"
+  ],
   "enablement": "All existing board-enabled calls with a display, including guests. Dedicated lesson and goal sessions keep their own controls. Account permissions and model defaults stay unchanged.",
   "nativeInstall": false,
-  "physicalDevice": "No fresh physical device call in the release check"
+  "physicalDevice": "Existing website and iOS shell distribution verified. No new physical device call during release.",
+  "candidate": "456a043e1008e04a0087e3e624c7e47d1e8a356d",
+  "sourceCommit": "13cef1a84478dcbead22ae8b343bafe2422ef95f",
+  "mergePRs": [
+    521
+  ],
+  "filesSha256": "8d3d239cf6d67e5b0c1d8839d6fa8569f3a459be5c51df7aaf1f6c55028d0709",
+  "iosShellRevision": "191ad79b261c644adf4ea78d1fb4f279607204caf3b62b3504838e188f8f6af8",
+  "verifiedAt": "2027-01-02T15:51:02+08:00",
+  "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/53266326260",
+  "gatewayIdentityPreserved": true,
+  "nodes": {
+    "web": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2027-01-02 15:49:50 CST"
+    },
+    "devices": {
+      "ready": true,
+      "admissionHeld": false,
+      "startedAt": "Sat 2027-01-02 15:38:34 CST"
+    }
+  },
+  "validation": [
+    "主线服务端与 Android TV 检查通过。425 个文件经产物校验。双节点运行同一提交、文件清单和 iOS 页面版本。原服务身份、私有配置及 Gateway 保持不变。",
+    "用户已验收私人网页电话的 Ultra 通话。相同首绘输入下，原有 19 个流式区块全部保留，并显示原来遗漏的一张表。浏览器对比 16 个场景与 4 个宽度，另测 28 组编辑后页面。",
+    "讲解作者和 Ultra 复用已有输出回放。验证指圈、重排、改图、保留原图、撤销及分次补表。用模拟适配验证语音接口、回执、来电隔离与无屏边界。两轮共 2,160 次离线对照中普通回答未增加模型调用次数。",
+    "正式 HTTPS 核对首页、公共电话、页面资源及 iOS 页面包中 115 个文件。浏览器打开公共入口和新版更新日志，确认默认 Ultra、原模型目录和讲解开关。iPhone 页面包模拟桥接验证翻转屏幕和滚动后的定位。",
+    "发布验收未重新拨打生产电话。模拟回放不代表所有模型的实网回答、终端收音和实体设备体验。"
+  ]
 }
