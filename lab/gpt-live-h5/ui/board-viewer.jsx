@@ -26,6 +26,9 @@ export function Viewer({items, start, onClose, works = null}) {
   const item = items[index], many = items.length > 1;
   // (The id it goes by on the call's shelf: a made thing's own, a found photograph's by what was searched for.)
   const id = item.asset || works?.photos?.get?.(item.query)?.id || '';
+  const photo=item.kind!=='video' && <img key={item.src} src={item.src} alt={item.name} data-shaped={shape ? 'true' : undefined} onClick={onClose}
+    style={shape ? {'--ratio': shape.ratio, '--most': shape.most + 'px'} : undefined}
+    onLoad={event => { const {naturalWidth: width, naturalHeight: height} = event.currentTarget; if (width && height) setShape({ratio: width / height, most: width * 2}); }} />;
   const go = step => { setShape(null); setSaved(''); setIndex(at => (at + step + items.length) % items.length); };
   useEffect(() => {
     const back = document.activeElement;
@@ -79,9 +82,7 @@ export function Viewer({items, start, onClose, works = null}) {
           ? <video key={item.src} ref={film} src={item.src} data-asset={item.asset || undefined} controls={!silent} muted={silent} autoPlay loop playsInline
               onClick={silent ? event => { event.stopPropagation(); const video = event.currentTarget; if (video.paused) video.play().catch(() => {}); else video.pause(); } : undefined} onLoadedMetadata={event => { const {videoWidth: width, videoHeight: height} = event.currentTarget; if (width && height) setShape({ratio: width / height, most: width * 2}); }}
               data-shaped={shape ? 'true' : undefined} style={shape ? {'--ratio': shape.ratio, '--most': shape.most + 'px'} : undefined} />
-          : <img key={item.src} src={item.src} alt={item.name} data-shaped={shape ? 'true' : undefined} onClick={onClose}
-              style={shape ? {'--ratio': shape.ratio, '--most': shape.most + 'px'} : undefined}
-              onLoad={event => { const {naturalWidth: width, naturalHeight: height} = event.currentTarget; if (width && height) setShape({ratio: width / height, most: width * 2}); }} />}
+          : item.artwork ? <span className="board-viewer-annotated">{photo}<span className="paper-ink-plane">{item.artwork}</span></span> : photo}
         {item.kind === 'video' && sound && <FilmBar key={'bar ' + item.src} film={film} sound={sound} />}
         <figcaption>
           {item.name && <span>{item.name}</span>}
@@ -90,7 +91,7 @@ export function Viewer({items, start, onClose, works = null}) {
         </figcaption>
         {(works?.save || acts.length > 0) && (
           <div className="board-viewer-bar" role="group" aria-label="对这张图">
-            {works?.save && <button type="button" className="board-viewer-save" aria-busy={saved === '保存中…' || undefined} onClick={save}>{saved || (item.kind === 'video' ? '保存视频' : '保存图片')}</button>}
+            {works?.save && <button type="button" className="board-viewer-save" aria-busy={saved === '保存中…' || undefined} onClick={save}>{saved || (item.kind === 'video' ? '保存视频' : item.artwork ? '保存原图' : '保存图片')}</button>}
             {acts.map(act => <button key={act.label} type="button" onClick={event => { event.stopPropagation(); works.act(act.say); onClose(); }}>{act.label}</button>)}
           </div>
         )}

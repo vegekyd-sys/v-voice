@@ -240,3 +240,15 @@ test('a cold still is not acknowledged or replayed after cancellation, timeout o
     h.bridge.close();
   }
 });
+
+test('a verified board quote reaches its originating voice with camera handover available', () => {
+  const t = setup();
+  const seen = [];
+  t.primary.submitToolResult = (...args) => seen.push(args);
+  const receipt = {changed:false, result:'原文“早餐”'};
+  const options = {boardRead:'早餐'};
+  t.h.owns('q', t.primary);
+  t.h.bridge.submitToolResult('q', receipt, options);
+  assert.deepEqual(seen, [['q', receipt, options]]);
+  t.h.bridge.close();
+});

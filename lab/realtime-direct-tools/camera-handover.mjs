@@ -161,7 +161,7 @@ export function createCameraHandover({primary, openVision, quiet = () => true, c
     // The same picture again, or a frame held back for the caller's audio: the seeing voice's, whether or not it has the call yet.
     repeatImage(...args) { return vision?.repeatImage?.(...args); },
     holdFrame(...args) { return vision?.holdFrame?.(...args); },
-    submitToolResult(id, result) { return ownerOf(id).submitToolResult(id, result); },
+    submitToolResult(id, ...rest) { return ownerOf(id).submitToolResult(id, ...rest); },
     beginBackgroundTool(id, ...rest) { return ownerOf(id).beginBackgroundTool?.(id, ...rest); },
     adoptBackgroundTool(id, ...rest) { owners.set(id, active); return active.adoptBackgroundTool?.(id, ...rest); },
     // A long task's result is said by the voice that has the call now, whichever started it.

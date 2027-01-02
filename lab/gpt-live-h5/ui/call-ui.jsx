@@ -1130,7 +1130,7 @@ function CallPage({view, actions, options}) {
         </div>}
         {(app || board && !cameraVisible) && <Board app={app} hidden={Boolean(app && (!board || cameraVisible || state.reading))} tv={state.tvHost} scene={currentScene} recordings={state.recordings} liveId={state.improv?.id} liveFocus={state.improv?.focus} liveMedia={state.improv && <ImprovStage key={state.improv.id} show={state.improv} actions={actions}/>} canvas={state.boardCanvas} spoken={state.boardSpoken} caption={caption} loadPhoto={options.loadBoardPhoto} onClose={() => setBoardHidden(true)}
           works={state.boardAssets ? {...state.boardAssets, viewPhoto, visible:options.boardWorks?.visible, pick: options.boardWorks?.pick, shown: options.boardWorks?.shown, save: options.boardWorks?.save, viewing: options.boardWorks?.viewing, autoSound: options.boardWorks?.autoSound, film: options.boardWorks?.film, inline: options.boardWorks?.inline, act: state.composer.enabled ? text => void actions.steer(text) : null}
-            : options.boardWorks?.save ? {viewPhoto,save: options.boardWorks.save, viewing: options.boardWorks.viewing, autoSound: options.boardWorks.autoSound, film: options.boardWorks.film} : null}
+            : options.boardWorks?.save || options.boardWorks?.visible ? {viewPhoto,visible:options.boardWorks.visible,save: options.boardWorks.save, viewing: options.boardWorks.viewing, autoSound: options.boardWorks.autoSound, film: options.boardWorks.film} : null}
           onReport={[...state.transcript.history, ...state.transcript.current].some(row => row.document) ? openReport : null} />}
         {inCall && (
           <aside className="chat-panel" aria-label="聊天内容">

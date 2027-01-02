@@ -850,3 +850,174 @@ test('a slow authorized source can use the full caption once, under the same dea
   assert.deepEqual(terms,[subject,key]);
   assert.deepEqual(requests,[first,second,'https://birds.example/lark.png']);
 });
+
+test('alternate photos have independent references, distinct bytes and no negative verdict against the original',async()=>{
+  const events=[],key='红玫瑰 花园';
+  const answers={[key]:['first','second','third'].map(id=>({id,site:'garden.example',title:'红玫瑰 花园'}))};
+  const finder=createPhotoFinder({lookup,braveKey:'fixture',braveGapMs:0,languages:[],wait:async()=>{},observe:e=>events.push(e),fetchImpl:search(answers)});
+  const original=await finder.find(key);
+  assert(original);
+  const next=await finder.alternative(key,{exclude:[key]});
+  assert(next);
+  assert(!next.picture.bytes.equals(original.bytes));
+  assert(!await finder.cached(next.query));
+  next.commit();
+  assert.deepEqual(await finder.find(next.query),next.picture);
+  assert.deepEqual(await finder.find(key),original);
+  const other=await finder.alternative(next.query,{exclude:[key,next.query]});
+  assert(other && !other.picture.bytes.equals(next.picture.bytes) && !other.picture.bytes.equals(original.bytes));
+  other.commit();
+  assert.equal(await finder.alternative(key,{exclude:[other.query,next.query]}),null);
+  assert.equal(await finder.alternative(key,{signal:AbortSignal.abort()}),null);
+  assert(!events.some(e=>e.type==='board.photo-judged'));
+  assert.deepEqual(await finder.find(key),original);
+});
+
+test('a photo request can span ASR finals, refresh a whole group, retain captions, be undone and leave other callers alone',async()=>{
+  const {createBoardDirector}=await import('./board-director.mjs');
+  const {createAssetShelf}=await import('./board-assets.mjs');
+  const {normalizeOp,scenePictures}=await import('./board-scene.mjs');
+  const labels=['春天','夏天','秋天','冬天'];
+  const queries=labels.map(s=>s+' 公园');
+  const answers=Object.fromEntries(queries.map((key,i)=>[key,['one','two','three'].map(n=>({id:'season'+i+n,title:key,site:'seasons.example'}))]));
+  const finder=createPhotoFinder({lookup,braveKey:'fixture',braveGapMs:0,languages:[],wait:async()=>{},fetchImpl:search(answers)});
+  const records=[];
+  const d=createBoardDirector({stream:{canvas:true},followUps:true,complete:async function*({messages}){assert.equal(JSON.parse(messages[1].content).ask,'撤销');yield '{"ops":[{"op":"undo"}]}';}});
+  const shelf=d.shelf=createAssetShelf({director:d,audit:e=>records.push(e)});
+  shelf.alternative=(q,o)=>finder.alternative(q,o);
+  const gallery=normalizeOp({op:'put',block:{id:'photos',t:'list',look:'gallery',items:labels.map((h,i)=>({h,img:queries[i]}))}});
+  for(const id of ['a','b']){
+    d.page(id,[{op:'scene',title:'公园四季'},structuredClone(gallery),
+      normalizeOp({op:'pin',img:queries[2],items:[{h:'银杏',box:[11,11,90,90],q:'一片金黄'}]})]);
+    for(const [i,query] of queries.entries()){
+      assert(await finder.find(query));
+      shelf.found(id,{query,name:labels[i]});
+    }
+  }
+  const original=d.scene('a');
+  const images=(id='a')=>[...scenePictures(d.scene(id))];
+  const ask=text=>{d.dialogue.turn('a',text);return d.dialogue.ask('a',text,{ask:text});};
+  d.dialogue.turn('a','把秋天的那张。');
+  const end='图换一换，可以吗？';
+  d.dialogue.turn('a',end);
+  const direct=d.dialogue.action('a',end);
+  assert.match(direct.request,/秋天/u);
+  const r=await d.dialogue.ask('a',direct.request,{ask:end});
+  assert.equal(r.ack,'换好了。');
+  assert.equal(r.changed,true);
+  const one=images();
+  assert.deepEqual(one.filter((s,i)=>s!==queries[i]),[one[2]]);
+  assert.equal(d.scene('a').pins.length,0);
+  assert.deepEqual(images('b'),queries);
+  assert.equal(d.scene('b').pins.length,1);
+  assert(!(await finder.find(one[2])).bytes.equals((await finder.find(queries[2])).bytes));
+  const all=await ask('那几张图都换换');
+  assert.equal(all.ack,'换好了。');
+  assert(images().every((q,i)=>q!==one[i]));
+  assert(!(await finder.find(images()[2])).bytes.equals((await finder.find(queries[2])).bytes));
+  const repeat=await d.dialogue.ask('a','再试',{ask:'那几张图都换换'});
+  assert(repeat.changed && !repeat.ack);
+  assert.deepEqual(d.scene('a').blocks[0].items.map(i=>i.h),labels);
+  assert.equal(records.filter(e=>e.type==='board.photo-swap' && e.outcome==='replaced').length,5);
+  assert.deepEqual(images('b'),queries);
+  assert((await ask('撤销')).changed);
+  assert.deepEqual(images(),one);
+  assert((await ask('撤销')).changed);
+  assert.deepEqual(images(),queries);
+  assert.equal(d.scene('a').pins.length,1);
+  assert.deepEqual([...scenePictures(original)],queries);
+});
+
+test('a photo edit keeps valid alternatives, names misses, and never commits after interruption or navigation',async()=>{
+  const {createBoardDirector}=await import('./board-director.mjs');
+  const {normalizeOp}=await import('./board-scene.mjs');
+  for(const mode of ['partial','none','stale','next','cancel','duplicate']){
+    const labels=['河口','山峰','雪线'], staged=[],committed=[];
+    const d=createBoardDirector({stream:{canvas:true},followUps:true,complete:async function*(){assert.fail('direct change');}});
+    const block=normalizeOp({op:'put',block:{id:'gallery',t:'list',look:'gallery',items:labels.map(h=>({h,img:h}))}});
+    const gate=Promise.withResolvers(),controller=new AbortController();
+    d.shelf={prepareSwap:async(id,{query})=>{
+      staged.push(query);
+      await gate.promise;
+      if(mode==='none' || mode==='partial' && query===labels[1]) return null;
+      return {query:query+' 新',fingerprint:mode==='duplicate'?'same':query,commit:()=>committed.push(query)};
+    }};
+    const text='所有图片都换一下';
+    d.page('a',[{op:'scene',title:'地理'},block]);
+    d.dialogue.turn('a',text);
+    const action=d.dialogue.ask('a',text,{ask:text,signal:controller.signal});
+    assert.equal(staged.length,3);
+    if(mode==='next')d.dialogue.turn('a','停下');
+    if(mode==='stale')d.page('a',[{op:'scene',title:'别的页面'},{op:'put',block:{id:'other',t:'note',text:'其他内容'}}]);
+    if(mode==='cancel')controller.abort();
+    gate.resolve();
+    const r=await action;
+    if(mode==='partial' || mode==='duplicate'){
+      assert.equal(r.changed,true);
+      assert(!r.visualOnly && !r.ack);
+      assert.match(r.reply,/山峰/u);
+      assert.deepEqual(committed,mode==='partial'?['河口','雪线']:['河口']);
+      assert.equal(d.scene('a').blocks[0].items[1].img,'山峰');
+    }else{
+      assert(!r.changed);
+      assert.deepEqual(committed,[]);
+      if(mode==='none')assert.match(r.error,/原画面保留/u);
+    }
+  }
+});
+
+test('photo choices belong to the caller, not an unrelated request, a diagram or a proposed URL',async()=>{
+  const {createBoardDirector}=await import('./board-director.mjs');
+  const {normalizeOp}=await import('./board-scene.mjs');
+  const {asksForPhotoChange,simplePhotoChange}=await import('./board-dialogue.mjs');
+  for(const text of ['不要把这张图换掉','图换了没有？','把图里的标题换掉','我让你换图，也没换成','把这张图换成步骤清单','切换到第二张图','图片里的字换成蓝色','不要换照片，改个标题','换个图例','地图换成列表']){
+    assert.equal(asksForPhotoChange(text),false,text);
+  }
+  assert(!simplePhotoChange('把图换一下再讲讲原理'));
+  assert(simplePhotoChange('不喜欢这张照片给我换一张'));
+  assert(simplePhotoChange('不要出声，帮我换张配图'));
+  const d=createBoardDirector({stream:{canvas:true},followUps:true,complete:async function*({messages}){
+    const {photos,ask}=JSON.parse(messages[1].content);
+    const n=photos.find(([,h])=>h==='日出')[0];
+    yield JSON.stringify({ops:[{op:'swap',n,value:ask.includes('链接')?'https://untrusted.invalid':'日出 手绘'}]});
+  }});
+  const images=[];
+  d.shelf={prepareSwap:async(id,{query,words})=>{
+    images.push([query,words]);
+    return {query:words+' 新',fingerprint:words,commit(){}};
+  }};
+  d.page('a',[{op:'scene',title:'天空'},normalizeOp({op:'put',block:{id:'view',t:'versus',
+    sides:[{h:'日落',img:'晚霞'},{h:'日出',img:'朝阳'}],items:[{h:'时间',cells:['晚上','早晨']}]}})]);
+  const ask=text=>{d.dialogue.turn('a',text);return d.dialogue.ask('a',text,{ask:text});};
+  for(const text of ['图片上是什么','不要换照片','把日出图片换成这个链接']){
+    assert((await ask(text)).error);
+    assert.equal(images.length,0);
+  }
+  assert((await ask('右边那张配图换成手绘的图片')).changed);
+  assert.deepEqual(images,[['朝阳','日出 手绘']]);
+  assert.deepEqual(d.scene('a').blocks[0].sides.map(s=>s.img),['晚霞','日出 手绘 新']);
+});
+
+test('another one reuses only a single just-edited image in the unchanged view',async()=>{
+  const {createBoardDirector}=await import('./board-director.mjs');
+  const {normalizeOp}=await import('./board-scene.mjs');
+  const changes=[];
+  const d=createBoardDirector({stream:{canvas:true},followUps:true,complete:async function*(){yield '{"ops":[]}';}});
+  d.shelf={prepareSwap:async(id,{name,query})=>({query:query+' 新',fingerprint:query,commit:()=>changes.push(name)})};
+  const page=()=>d.page('test',[{op:'scene',title:'海边'},normalizeOp({op:'put',block:{id:'sea',t:'list',look:'gallery',items:[{h:'灯塔',img:'灯塔'},{h:'港口',img:'码头'}]}})]);
+  const call=async text=>{
+    d.dialogue.turn('test',text);
+    const action=d.dialogue.action('test',text);
+    if(action)return d.dialogue.ask('test',action.request,{ask:text});
+  };
+  page();
+  assert.equal(await call('再换一张。'),undefined);
+  assert((await call('把港口的照片换一换。')).changed);
+  assert((await call('再换一张。')).changed);
+  assert.deepEqual(changes,['港口','港口']);
+  assert.deepEqual(d.scene('test').blocks[0].items.map(i=>i.img),['灯塔','码头 新 新']);
+  page();
+  assert.equal(await call('再换一张。'),undefined);
+  assert((await call('把所有图片都换一换。')).changed);
+  assert.equal(await call('再换一张。'),undefined);
+});

@@ -1084,7 +1084,7 @@ export class SeeduplexRealtimeVoiceBridge {
   }
 
   updateTerminalContext(text, previous, {notice='设备状态通知', reply='后续设备请求以这份当前状态为准；不自动重试此前被拒绝的操作。'} = {}) {
-    this.request.instructions=this.request.instructions.replace(previous,text);
+    this.request.instructions=this.request.instructions.replace(previous,()=>text);
     // This provider's existing paired-history event does not trigger speech.
     // (`notice`/`reply`: the same silent update for other standing facts, such as what is on the caller's screen.)
     this.#send({type:'conversation.item.create',items:[

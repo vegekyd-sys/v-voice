@@ -37,7 +37,7 @@ mountCallUi(document,view,{
   // being read, and takes its settings button off the corner the view's own close button is in.
   // `film`: the sound of a video, which the App plays in time with the silent picture here; `autoSound: false`
   // and `inline: false` are for an App that cannot yet, or lets no video start by itself: build 48 and before.)
-  boardWorks:{pick:(id,hold)=>boardAssets?.pick(id,hold),shown:id=>boardAssets?.shown(id),get film(){return films()?film:null;},get autoSound(){return films();},get inline(){return films();},viewing:open=>{try{Promise.resolve(post('reading',{reading:Boolean(open)})).catch(()=>{});}catch{}},save:async item=>{
+  boardWorks:{visible:(ids,page,layout)=>boardAssets?.visible(ids,page,layout),pick:(id,hold)=>boardAssets?.pick(id,hold),shown:id=>boardAssets?.shown(id),get film(){return films()?film:null;},get autoSound(){return films();},get inline(){return films();},viewing:open=>{try{Promise.resolve(post('reading',{reading:Boolean(open)})).catch(()=>{});}catch{}},save:async item=>{
     const url=/^https:/u.test(item.src)?item.src:item.id?await boardAssets?.address(item.id):'';
     if(!url)return '这张暂时存不了';
     if(current?.capabilities?.mediaSave){await post('saveMedia',{url,kind:item.kind});return '已存到相册';}

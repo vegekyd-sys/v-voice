@@ -3033,3 +3033,156 @@ test('a delayed floor review passes its wait to the same joined caller, includin
   assert.equal(b.history[0].content,'慢点。好了。');
   assert.equal(h.audio.length,0);
 });
+
+test('a single silent board lookup may read a trusted page line without a second model request', async t => {
+  for (const mode of ['exact', 'question', 'parallel', 'wrongTool', 'error']) {
+    const call = {id:'b', name:mode === 'wrongTool' ? 'web_search' : 'ask_board', arguments:'{}'};
+    const h = harness({tools:[SEARCH, {type:'function', name:'ask_board', parameters:{type:'object'}}],
+      replies:[[{type:'tools',calls:mode === 'parallel' ? [call,{id:'b2',name:'web_search',arguments:'{}'}] : [call]}],
+        [{type:'text', text:'我再说明一下。'}], [{type:'text', text:'下一题。'}]]});
+    const b = h.bridge;
+    t.after(() => b.close());
+    await b.connect();
+    h.say('照着读一下，别加解释。');
+    await settle();
+    assert.equal(h.calls.length, mode === 'parallel' ? 2 : 1);
+    if (mode === 'parallel') b.submitToolResult('b2', {result:'其他结果'});
+    b.submitToolResult('b', mode === 'error' ? {error:'过期'} : {result:'原文“喝牛奶”',changed:false},
+      mode === 'question' ? undefined : {boardRead:'喝牛奶'});
+    await settle();
+    assert.deepEqual(wordsOf(h), mode === 'exact' ? ['喝牛奶'] : ['我再说明一下。'], mode);
+    assert.equal(b.toolsOut(), false);
+    assert.equal(h.requests.length, mode === 'exact' ? 1 : 2);
+    assert.equal(b.history.filter(m => m.tool_call_id === 'b').length, 1);
+    if (mode === 'exact') {
+      h.say('下面说说别的。');
+      await settle();
+      assert.equal(h.requests.length, 2);
+      assert.deepEqual(wordsOf(h), ['喝牛奶','我再说明一下。']);
+    }
+  }
+});
+
+test('a new question cancels a literal board reading even while its audio is being prepared', async t => {
+  const call = {id:'title',name:'ask_board',arguments:'{}'};
+  let resume, reading;
+  const pending = new Promise(resolve => {resume = resolve;});
+  const h = harness({tools:[{type:'function',name:'ask_board',parameters:{type:'object'}}],
+    options:{speak:async (text, {signal,onPcm}) => {
+      if (text.includes('旧页面')) {
+        reading = signal;
+        await pending;
+      }
+      if (!signal.aborted) onPcm(Buffer.alloc(480));
+    }},
+    replies:[[{type:'tools',calls:[call]}], [{type:'text',text:'十二。'}]]});
+  t.after(() => {resume(); h.bridge.close();});
+  await h.bridge.connect();
+  h.say('照着读一下。');
+  await settle();
+  h.bridge.submitToolResult('title',{result:'原文“旧页面”',changed:false},{boardRead:'旧页面'});
+  await settle();
+  assert.equal(reading?.aborted,false);
+  h.say('先停一下，七加五是多少？');
+  await settle();
+  assert.equal(reading.aborted,true);
+  resume();
+  await settle();
+  assert.deepEqual(wordsOf(h),['十二。']);
+  assert.equal(h.requests.length,2);
+  assert.equal(h.audio.length,1);
+  assert.equal(h.bridge.toolsOut(), false);
+});
+
+test('a visible board edit finishes without a spoken preface or a second turn and still informs the next answer', async t => {
+  const tools=[{type:'function',name:'ask_board',parameters:{type:'object'}}];
+  const call={id:'edit',name:'ask_board',arguments:JSON.stringify({voice:'好，我来改。',request:'把图改成清单'})};
+  const h=harness({tools,replies:[[{type:'tools',calls:[call]}],[{type:'text',text:'第三步是烘干。'}]]});
+  const b=h.bridge;
+  t.after(()=>b.close());
+  await b.connect();
+  h.say('把图改成清单');
+  await settle();
+  assert.deepEqual(h.calls[0].args,{request:'把图改成清单'});
+  assert.deepEqual(wordsOf(h),[]);
+  b.submitToolResult('edit',{result:'清单：浸泡、清洗、烘干',changed:true,visualOnly:true});
+  await settle();
+  assert.equal(b.toolsOut(),false);
+  assert.equal(h.requests.length,1);
+  assert.deepEqual(wordsOf(h),[]);
+  assert.equal(h.audio.length,0);
+  assert.equal(b.history.filter(m=>m.tool_call_id==='edit').length,1);
+  h.say('第三步是什么？');
+  await settle();
+  assert.equal(h.requests.length,2);
+  assert.match(h.requests[1].messages.find(m=>m.tool_call_id==='edit').content,/烘干/u);
+  assert.deepEqual(wordsOf(h),['第三步是烘干。']);
+});
+
+test('a board edit cannot silence an explanation, failure, waiting question, other tool or batch', async t => {
+  for(const mode of ['question','failed','uncommitted','mixed','other','waiting']){
+    const call={id:'edit',name:mode==='other'?'web_search':'ask_board',arguments:'{"visualOnly":true}'};
+    const h=harness({tools:[SEARCH,{type:'function',name:'ask_board',parameters:{type:'object'}}],
+      replies:[[{type:'tools',calls:mode==='mixed'?[{id:'a',name:'web_search',arguments:'{}'},call]:[call]}],
+        [{type:'text',text:'这是回答。'}]]});
+    const b=h.bridge;
+    t.after(()=>b.close());
+    await b.connect();
+    h.say(mode==='question'?'圈出来，再讲讲为什么。':'帮我改一下。');
+    await settle();
+    if(mode==='mixed')b.submitToolResult('a',{result:'另外的查询'});
+    if(mode==='waiting'){h.say('再告诉我第三项的意思。');await settle();}
+    b.submitToolResult('edit',{changed:mode!=='uncommitted',result:'第三项',...mode!=='question'&&{visualOnly:true},
+      ...mode==='failed'&&{error:'画面未改'}});
+    await settle();
+    assert.equal(h.requests.length,2,mode);
+    assert.equal(b.toolsOut(),false,mode);
+    assert.deepEqual(wordsOf(h),['这是回答。'],mode);
+    if(mode==='waiting')assert(h.requests[1].messages.some(m=>m.role==='user' && m.content.includes('第三项的意思')));
+    b.close();
+  }
+});
+
+test('one short board receipt uses the speech queue without a second completion or repeating a preface',async t=>{
+  for(const said of [false,true]){
+    const call={id:'edit',name:'ask_board',arguments:'{"request":"换图","voice":"我去找图。"}'};
+    const h=harness({tools:[{type:'function',name:'ask_board',parameters:{type:'object'}}],
+      replies:[[...(said?[{type:'text',text:'我换一张。'}]:[]),{type:'tools',calls:[call]}],[{type:'text',text:'下一句。'}]]});
+    t.after(()=>h.bridge.close());
+    await h.bridge.connect();h.say('换张配图');
+    await settle();
+    h.bridge.submitToolResult('edit',{changed:true,visualOnly:true,result:'图已替换',ack:'换好了。'});
+    await settle();
+    assert.equal(h.requests.length,1);
+    assert.deepEqual(wordsOf(h),[said?'我换一张。':'换好了。']);
+    assert.equal(h.audio.length,1);
+    h.say('接下来呢？');await settle();
+    assert.equal(h.requests.length,2);
+    assert.match(h.requests[1].messages.find(m=>m.tool_call_id==='edit').content,/已替换/u);
+    h.bridge.close();
+  }
+});
+
+test('a board call selected on the floor acknowledges a slow swap once and leaves explanations to the speaker',async t=>{
+  for(const answer of ['ack','explain','silent']){
+    const args=JSON.stringify({voice:'',answer,request:'换照片'});
+    const h=harness({tools:[{type:'function',name:'ask_board',parameters:{type:'object'}}],replies:[
+      [{type:'tools',calls:[{id:'a',name:'ask_board',arguments:args}]}],
+      [{type:'text',text:'主光来自右边。'}],
+    ]});
+    const b=h.bridge;
+    t.after(()=>b.close());await b.connect();
+    b.request.boardAction=()=>({request:'不应直接调用',opening:'好，我换一下。'});
+    b.history.push({role:'user',content:'把图片换一下。'});
+    await b.runTurn({floor:true});await settle();
+    assert.equal(h.calls.length,1);
+    assert.equal(h.requests.length,1);
+    assert.equal(h.calls[0].args.request,'换照片');
+    assert.deepEqual(wordsOf(h),answer==='ack'?['好，我换一下。']:[]);
+    b.submitToolResult('a',{changed:true,result:'图已替换',...answer!=='explain'&&{visualOnly:true},...answer==='ack'&&{ack:'换好了。'}});
+    await settle();
+    assert.deepEqual(wordsOf(h),answer==='ack'?['好，我换一下。']:answer==='explain'?['主光来自右边。']:[]);
+    assert.equal(h.requests.length,answer==='explain'?2:1);
+    b.close();
+  }
+});

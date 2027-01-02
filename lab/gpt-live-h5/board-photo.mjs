@@ -7,6 +7,7 @@
 //      (og:image), which for a page about the thing is a picture of the thing.
 // Lookups carry only the query. Pages and images are fetched without cookies,
 // from public https hosts only, with size and time limits.
+import {photoName} from './board-scene.mjs';
 import {asksOnlyToFind} from './board-assets.mjs';
 import {lookup as dnsLookup} from 'node:dns/promises';
 import {isIP} from 'node:net';
@@ -335,7 +336,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   // server holding them failed). The second must not be kept as an answer: on a call of 11/25 a
   // picture of 珠江夜景 came back "none" after 5 s, the page took that as final and left the item
   // without its picture, and the same search found it in a second afterwards.
-  async function brave(query, signal, begin = () => {}) {
+  async function brave(query, signal, begin = () => {}, avoid) {
     if (!braveKey) return {value: null, why: 'no-search'};
     let why = 'no-results', transient = false;
     // A search that finds nothing worth fetching is tried plainer, twice at most.
@@ -356,6 +357,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
           if (thumbnail.protocol !== 'https:' || thumbnail.hostname !== 'imgs.search.brave.com') return null;
           // The search's own thumbnail and the picture where it lives are asked
           // together: from this server one of the two is often seconds faster.
+          if (avoid?.urls.has(thumbnail.href) || avoid?.urls.has(item.properties?.url)) return null;
           const original = typeof item.properties?.url === 'string' ? await publicHttps(item.properties.url, {lookup}) : null;
           // (A file that did not arrive, or whose server failed, says nothing about the thing: one that
           // arrived and is no picture (an icon, a page) or that its site refuses (403, 404) does.)
@@ -372,8 +374,8 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
           if (found === UNREACHABLE) { transient = true; continue; }
           if (!found) continue;
           // (The same picture under another address: found wrong for this name before.)
-          if (refused(query, found)) { why = 'refused'; continue; }
-          if (own(found, query)) return {value: found};
+          if (refused(query, found) || avoid?.(found)) { why = 'refused'; continue; }
+          if (avoid || own(found, query)) return {value: found};
           // A picture another thing already has (a site's logo for two Pokemon, or one view of 广州塔
           // and 珠江 for both): not this thing's. The next results are other files, and each of them
           // passes the same test, so they are tried rather than the thing going without a picture.
@@ -396,7 +398,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
   }
   // The article with exactly this name (or a redirect from it), never a search
   // guess: a search for 小火龙 once returned a person and 喷火龙 a dragon fruit.
-  async function wikipedia(query, signal) {
+  async function wikipedia(query, signal, avoid) {
     let failed = false;
     for (const language of languages) {
       const url = `https://${language}.wikipedia.org/w/api.php?action=query&format=json&titles=${encodeURIComponent(query)}&redirects=1&converttitles=1&prop=pageimages&piprop=thumbnail&pithumbsize=480`;
@@ -410,7 +412,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       let source;
       try { source = new URL(page.thumbnail.source); } catch { continue; }
       if (source.protocol !== 'https:' || !WIKIMEDIA.test(source.hostname)) continue;
-      try { const found = await picture(source.href, signal, '维基百科', page.title); if (found && !refused(query, found)) return {...found, host: `${language}.wikipedia.org`}; } catch { failed = true; }
+      try { const found = await picture(source.href, signal, '维基百科', page.title); if (found && !refused(query, found) && !avoid?.(found)) return {...found, host: `${language}.wikipedia.org`}; } catch { failed = true; }
     }
     if (failed) throw Error('photo source unavailable');
     return null;
@@ -457,7 +459,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     const first=attribute(/<img\b[^>]*>/iu.exec(html)?.[0]??'','src');
     return share && first && pathOf(new URL(first,address).href)===pathOf(share) ? share : '';
   }
-  async function web(query, signal, searchNow, subject, begin) {
+  async function web(query, signal, searchNow, subject, begin, avoid) {
     if (!searchNow) return null;
     // A web page labels the subject. Keep the full identifying context
     // for search. Drop only stand-alone picture-type words after a verified
@@ -495,7 +497,7 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       const image = await publicHttps(found || alternate, {lookup});
       const result = image ? await picture(image.href, downloading, address.hostname, query) : null;
       const owner = article || alternate ? subject : query;
-      return result && !downloading.aborted && !refused(query, result) && own(result,owner) ? {...result, host: address.hostname} : null;
+      return result && !downloading.aborted && !refused(query, result) && (avoid ? !avoid(result) : own(result,owner)) ? {...result, host: address.hostname} : null;
     })().catch(() => null);
     const tried = pages.map(load);
     let timer;
@@ -520,19 +522,19 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
       return await firstPicture([primary,extra()],0);
     } finally { clearTimeout(timer); stop.abort(); }
   }
-  async function find(key, signal, searchNow, begin, prefetched, subject) {
+  async function find(key, signal, searchNow, begin, prefetched, subject, avoid) {
     const started = now();
     await loadJudged();
-    let value = await kept(key), failed = false, why = '';
+    let value = avoid ? null : await kept(key), failed = false, why = '';
     if (value) { cache.set(key, {at: now(), value}); observe({type: 'board.photo', query: key, found: true, source: value.source, kept: true, bytes: value.bytes.length, durationMs: now() - started}); return value; }
     // A page of a dozen pictures would queue for the image search one a
     // second (the last ones used to time out waiting). With a queue ahead,
     // the encyclopedia, which needs no turn, is asked first.
-    const encyclopedia = async () => { try { value = await wikipedia(key, signal); } catch { failed = true; } };
+    const encyclopedia = async () => { try { value = await wikipedia(key, signal, avoid); } catch { failed = true; } };
     const crowded = Boolean(braveKey) && bravePerSecond < 5 && braveQueue.length + (bravePumping ? 1 : 0) >= 2;
     if (crowded) { begin(); await encyclopedia(); }
     if (!value && !prefetched) {
-      try { const got = await brave(key, signal, begin); value = got.value; if (!value) { why = got.why; if (got.transient) failed = true; } }
+      try { const got = await brave(key, signal, begin, avoid); value = got.value; if (!value) { why = got.why; if (got.transient) failed = true; } }
       catch (error) { failed = true; why = String(error?.message ?? error).slice(0, 80); }
     }
     begin();
@@ -542,19 +544,22 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     // subject. Never substitute a guess or a previously rejected picture.
     if (!value && namedIn(key,subject)) {
       try {
-        const named = await wikipedia(subject, signal);
+        const named = await wikipedia(subject, signal, avoid);
         if (named && !refused(key, named)) value = named;
       } catch { failed = true; }
     }
     // Scraping the pages V's search finds is the last resort of a service without an image search:
     // it is slow, and it is where site logos and unrelated pictures came from.
-    if (!value && !braveKey) { try { value = await web(key, signal, searchNow, subject, begin); } catch { failed = true; } }
+    if (!value && !braveKey) { try { value = await web(key, signal, searchNow, subject, begin, avoid); } catch { failed = true; } }
     // (`why` and `settled`: why there is none, and whether that is the answer or only "not just now".)
     // Page attempts settle to null even on cancellation. A timeout cannot
     // answer whether a picture exists or populate the negative cache.
     if (!value && signal.aborted) { failed = true; why = 'timeout'; }
     if (!value && failed && !why) why = 'unavailable';
     observe({type: 'board.photo', query: key, found: Boolean(value), ...(!value ? {why: why || 'none', settled: !failed} : {}), source: value?.source ?? null, bytes: value?.bytes.length ?? 0, durationMs: now() - started});
+    // A discretionary alternative is staged separately. Never evict a
+    // valid original, record a negative search or penalize its source.
+    if (avoid) return signal.aborted ? null : value;
     // "No such picture" is worth remembering; "could not ask" is not. On disk only what was looked at (`confirm`).
     if (value && keepUnchecked) { sweep(); keep(key, value); }
     if (value || !failed) {
@@ -572,6 +577,35 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     return hit && now() - hit.at < ttlMs ? hit.value : await kept(key);
   };
   const api = {
+    // A different rendition of the same subject is not a complaint about
+    // the source. Filter both URLs and bytes (original and thumbnail can
+    // differ). The new reference is bounded like any other board image.
+    async alternative(query,{signal,search:searchNow=search,subject,words,exclude=[],rejected=[]}={}) {
+      const source=clean(query), key=clean(words || photoName(source));
+      if (!source || !key || signal?.aborted || pinned.has(source)) return null;
+      const old=await Promise.all([...new Set([source,...exclude])].map(held));
+      if (signal?.aborted) return null;
+      const prints=new Set(),urls=new Set();
+      for(const photo of [...old,...rejected]) if(photo?.bytes?.length){
+        prints.add(printOf(photo.bytes));
+        for(const url of photo.from??[])urls.add(url);
+      }
+      const avoid=photo=>prints.has(printOf(photo.bytes)) || photo.from?.some(url=>urls.has(url)) || refused(source,photo);
+      avoid.urls=urls;
+      const limit=AbortSignal.timeout(timeoutMs);
+      const stop=signal?AbortSignal.any([signal,limit]):limit;
+      const picture=await find(key,stop,searchNow,()=>{},false,subject,avoid).catch(()=>null);
+      if(!picture || stop.aborted || avoid(picture))return null;
+      const fingerprint=printOf(picture.bytes);
+      const label=Array.from(key).slice(0,24).join('').trim();
+      const name=label+' · 图'+fingerprint.slice(0,10);
+      if(name===source || exclude.includes(name) || pinned.has(name))return null;
+      return {picture,query:name,fingerprint,commit(){
+        cache.delete(name);cache.set(name,{at:now(),value:picture});
+        if(keepUnchecked){sweep();keep(name,picture);}
+        while(cache.size>maxEntries)cache.delete(cache.keys().next().value);
+      }};
+    },
     /**
      * The picture held for this query was looked at and is the thing: it is kept on disk (for `keepMs`),
      * and its site counts one picture right.
@@ -631,6 +665,9 @@ export function createPhotoFinder({fetchImpl = fetch, search = null, braveKey = 
     async find(query, {signal, search: searchNow = search, completePrefetch = false, subject} = {}) {
       const key = clean(query);
       if (!key) return null;
+      // A variant names specific bytes. If it aged out, search must not
+      // silently return an unrelated picture in its place.
+      if (photoName(key)!==key) return held(key);
       // A speculative encyclopedia miss does not answer a later, authorized
       // page request with web search. Never give prefetch an account callback.
       const complete = completePrefetch && searchNow && !braveKey && !pinned.has(key);

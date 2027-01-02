@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createZoomHold, fitZoom, galleryBudget, wideBoardScale} from './board-fit.mjs';
+import {comparisonBands, createZoomHold, fitZoom, galleryBudget, gridSpace, wideBoardScale} from './board-fit.mjs';
 import {flowArrangement, galleryLayout} from './board-scene.mjs';
 
 // A page as ui/board.jsx useFit sees it: blocks of fixed height and a three-node flow whose shape
@@ -108,4 +108,27 @@ test('wide call boards expand to the available space, limited by both axes', () 
   const room = 740;
   const zoom = fitZoom({room, least:.62, start:wideBoardScale(1840,room), passes:7, measure:z=>620*z});
   assert.ok(zoom > 1 && zoom * 620 <= room + 1);
+});
+
+test('comparison room follows the actual values and labels, including ordinary tables', () => {
+  const brief = {t:'versus', sides:['甲','乙','丙','丁'].map(h=>({h})), items:[{h:'用时',cells:['10','20','30','40']}]};
+  const longer = structuredClone(brief);
+  longer.items.push({h:'开放时间', cells:['下午三点前到达','提前联系预约入场','周日全天开放','九点以前免票']});
+  const a = gridSpace(brief), b = gridSpace(longer);
+  assert(b.preferred > a.preferred);
+  assert(b.minimum > a.minimum);
+  assert(b.label > a.label);
+  const table = gridSpace({t:'table',cols:['项目',...brief.sides.map(s=>s.h)],rows:[['用时',...brief.items[0].cells]]});
+  assert.deepEqual(table,a);
+  assert.deepEqual(comparisonBands(4,b,720),[[0,1,2,3]]);
+  assert.deepEqual(comparisonBands(4,b,318),[[0,1],[2,3]]);
+  assert.deepEqual(comparisonBands(4,a,318),[[0,1,2,3]]);
+});
+
+test('comparison bands preserve pointer indices and never strand a single option', () => {
+  for (let n=2; n<=8; n++) for (const width of [0,170,280,316,500,1180]) {
+    const bands = comparisonBands(n,{label:90,minimum:84},width);
+    assert.deepEqual(bands.flat(),Array.from({length:n},(_,i)=>i));
+    assert(bands.every(b=>b.length>=2 && b.length>=bands[0].length-1));
+  }
 });

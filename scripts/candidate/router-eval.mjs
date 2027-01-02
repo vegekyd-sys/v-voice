@@ -23,7 +23,7 @@ const WHILE_WORKING=new Set(['openclaw_agent_control','cancel_task','process']);
 async function load(root){
   const from=path=>import(pathToFileURL(join(resolve(root),path)).href);
   const router=await from('lab/realtime-direct-tools/gpt-live-router.mjs');
-  const {TOOLS}=await from('lab/realtime-direct-tools/tools.mjs');
+  const {TOOLS,BOARD_REQUEST,withBoardRoute}=await from('lab/realtime-direct-tools/tools.mjs');
   const session=await from('lab/realtime-direct-tools/session.mjs');
   const complete=router.routerCompletionFromEnv(process.env);
   if(!complete)throw Error('No routing model key in the environment');
@@ -32,15 +32,17 @@ async function load(root){
   if(process.env.ROUTER_EVAL_CHOOSER==='1'&&!choose)throw Error('ROUTER_EVAL_CHOOSER=1 but no Decisions key in the environment');
   const route=router.createDelegationRouter({complete,choose});
   // A version without shared notes told its router nothing besides its prompt (media notes are left out on both sides).
-  const notes=typeof session.routerNotes==='function'?session.routerNotes({}):'';
-  return {route,notes,tools:working=>[...TOOLS.filter(tool=>CALL_TOOLS.includes(tool.name)&&(working||!WHILE_WORKING.has(tool.name))),router.GPT_LIVE_SELF_TOOL]};
+  const board=process.env.VOICE_BOARD_DIALOGUE==='1'&&BOARD_REQUEST;
+  const assets=process.env.VOICE_BOARD_DIALOGUE==='1'?await from('lab/gpt-live-h5/board-assets.mjs'):{};
+  const notes=typeof session.routerNotes==='function'?session.routerNotes({screen:assets.ASSET_POLICY??''}):'';
+  return {route:board?input=>route(withBoardRoute(input,Boolean(input.screen))):route,notes,tools:working=>[...TOOLS.filter(tool=>CALL_TOOLS.includes(tool.name)&&(working||!WHILE_WORKING.has(tool.name))),...board?[board]:[],router.GPT_LIVE_SELF_TOOL]};
 }
 const versions={baseline:await load(baseRoot),candidate:await load(candRoot)};
 const rows=[];
 for(let round=0;round<Number(repeats);round++)for(const [index,item] of cases.entries())for(const [name,version] of Object.entries(versions)){
   const startedAt=performance.now();
   let choice=null;
-  try{choice=await version.route({text:item.said,userText:item.said,tools:version.tools(Boolean(item.running)),notes:version.notes,history:item.history??[],running:Boolean(item.running)});}catch{}
+  try{choice=await version.route({text:item.said,userText:item.said,tools:version.tools(Boolean(item.running)),notes:version.notes,screen:item.screen??'',history:item.history??[],running:Boolean(item.running)});}catch{}
   rows.push({version:name,case:index,round,chose:choice?.name??null,via:choice?.via??null,right:item.expect.includes(choice?.name),ms:Math.round(performance.now()-startedAt)});
 }
 const median=list=>{const sorted=[...list].sort((a,b)=>a-b);return sorted[Math.floor(sorted.length/2)]??null;};

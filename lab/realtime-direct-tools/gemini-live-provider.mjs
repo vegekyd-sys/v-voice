@@ -31,8 +31,45 @@ let captionConverter;
 const instruction = text => ({parts:[{text}]});
 const blob = (mimeType, bytes) => ({mimeType,data:bytes.toString('base64')});
 
+// Some output transcriptions carry a stray control tag after the audio's
+// actual words, then unrelated text. Stop at that boundary, including when
+// it straddles two frames. Never stream the extra text to the board or save
+// it in the conversation. Audio delivery and ordinary fragments stay live.
+function spokenCaption(caption, text, final) {
+  if (caption.ended) return '';
+  const value = (caption.prefix ?? '') + text;
+  caption.prefix = '';
+  const at = value.indexOf('<');
+  if (at < 0) return value;
+  const marker = /<\/?thought>/iu.exec(value);
+  if (marker) {
+    caption.ended = true;
+    return value.slice(0,marker.index);
+  }
+  const tail = value.slice(value.lastIndexOf('<'));
+  if (!final && ['<thought>','</thought>'].some(tag=>tag.startsWith(tail.toLowerCase()))) {
+    caption.prefix = tail;
+    return value.slice(0,-tail.length);
+  }
+  return value;
+}
+
+// A short, complete spoken answer can also be followed by an untagged
+// numbered Markdown block in one transcription frame. Keep that out of
+// captions, board prompts and history unless enough PCM actually follows.
+// 60 characters per second plus a frame of slack is deliberately generous.
+// Ordinary incremental captions and the PCM itself are never held.
+function backedByAudio(caption, text, final) {
+  if (!caption.unmatched && !(caption.text && !caption.pending.trim() && text.length >= 96 &&
+      (text.match(/(?:^|\n)[ \t]*\d{1,2}[.)][ \t]+\*\*[^*\n]{1,80}\*\*/gu)?.length ?? 0) >= 2)) return text;
+  const block = (caption.unmatched ?? '') + text;
+  const enough = block.length <= 32 + (caption.seconds ?? 0) * 60;
+  caption.unmatched = enough || final ? '' : block;
+  return enough ? block : '';
+}
+
 function appendCaption(caption, text, final = false) {
-  caption.pending += text;
+  caption.pending += backedByAudio(caption,spokenCaption(caption,text,final),final);
   let delta = '';
   for (let end; (end = SENTENCE.exec(caption.pending));) {
     const length = end.index + end[0].length;
@@ -45,6 +82,13 @@ function appendCaption(caption, text, final = false) {
     }
     caption.pending = caption.pending.slice(length);
     caption.emitted = 0;
+  }
+  // An isolated "__" after a complete sentence can otherwise replace the
+  // real answer on screen. Hold only that possible suffix. More words (e.g.
+  // __init__) release it verbatim, as does a preceding Markdown opener.
+  if (caption.previous && !caption.emitted && /^\s*_{1,2}\s*$/u.test(caption.pending) && !caption.text.includes('__')) {
+    if (!final) return delta;
+    if (caption.pending.trim() === '__') caption.pending = '';
   }
   // A prefix matching the previous sentence may be a replay. Hold only that
   // prefix until it diverges, completes, or the provider closes the turn.
@@ -264,6 +308,13 @@ export class GeminiLiveBridge {
     this.adoptBackgroundTool(id);
     // (A task the host handed on for the model has no call of the model's to answer.)
     if (host) return;
+    if (this.calls.get(id) === 'explain_on_board' && this.request.tools?.some(t=>t.name==='ask_board')) {
+      const instruction = this.response
+        ? '已经回应过了。结束本轮，不再说话，等讲稿返回后再讲正文。'
+        : '正在准备讲稿。尚未回应时只简短应一声。等讲稿返回后再讲正文，不要先讲一遍。';
+      this.submitToolResult(id,{accepted:true,status:'working',instruction});
+      return;
+    }
     this.submitToolResult(id,{accepted:true,status:'working',instruction:'如果本轮还没说过垫话，用当前对话语言简短确认正在处理'+(facts?'，同时照 afterCall 告诉来电者要告诉的':'')+'。等真实结果回来再说结果。',...(facts?{afterCall:facts}:{})});
   }
 
@@ -409,10 +460,15 @@ export class GeminiLiveBridge {
       const response = this.beginResponse();
       const metadata = {responseId:response.id};
       if (response.id !== this.clearedResponseId) {
-        for (const part of audio) this.request.onAudio?.(Buffer.from(part.inlineData.data,'base64'),response.notice?.script ? {...metadata,source:'injected-speech'} : metadata);
-        if (output) {
+        for (const part of audio) {
+          const pcm = Buffer.from(part.inlineData.data,'base64');
+          this.request.onAudio?.(pcm,response.notice?.script ? {...metadata,source:'injected-speech'} : metadata);
+          const rate = Number(/rate=(\d+)/u.exec(part.inlineData.mimeType)?.[1]) || 24000;
+          response.caption.seconds = (response.caption.seconds ?? 0) + pcm.length / (2 * rate);
+        }
+        if (output || response.caption.unmatched && audio.length) {
           if (languageCode) response.caption.language = languageCode;
-          const delta = appendCaption(response.caption,output);
+          const delta = appendCaption(response.caption,output ?? '');
           if (delta) this.request.onTranscript?.('assistant',this.simplifyCaption(delta,response.caption.language),false,response.notice?.source,metadata);
         }
       }

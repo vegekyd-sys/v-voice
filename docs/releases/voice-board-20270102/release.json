@@ -1,0 +1,13 @@
+{
+  "version": "voice-board.20270102.1",
+  "date": "2027-01-02",
+  "title": "讲解页可以接着改了",
+  "status": "pending",
+  "previousRunningCommit": "950dc3b88759b10b5267f441995f2ccc796e84fe",
+  "validationGuide": "docs/acceptance/voice-board-20270102.md",
+  "gatewayRestartRequired": false,
+  "scope": ["web", "devices"],
+  "enablement": "All existing board-enabled calls with a display, including guests. Dedicated lesson and goal sessions keep their own controls. Account permissions and model defaults stay unchanged.",
+  "nativeInstall": false,
+  "physicalDevice": "No fresh physical device call in the release check"
+}

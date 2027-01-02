@@ -26,6 +26,7 @@ import {createSpeechEvidence} from './speech-evidence.mjs';
 import {correctionDelay} from './conversation-floor.mjs';
 import {createPhoneHarness} from './voice-harness.mjs';
 import {ConversationTools} from './conversation-tools.mjs';
+import {isVisualBoardReceipt} from './tools.mjs';
 import {randomUUID} from 'node:crypto';
 import {VolcAsrStream} from '../volc-speaker/volc-asr.mjs';
 import {Pcm24To16Resampler,SEEDUPLEX_VOICES} from '../seeduplex-realtime-provider.mjs';
@@ -322,13 +323,16 @@ export function chatTools(tools = []) {
 // Only the model sees this transport field. A native argument named voice
 // belongs to the tool and must survive both dispatch and history.
 const VOICE_FIELD = Object.freeze({type: 'string', description: '来电者此刻应听见的半句话，或空字符串。'});
+// Use a separate field identity so neither a streaming tool-opening nor
+// the final arguments can narrate an on-screen action before its receipt.
+const BOARD_VOICE_FIELD = Object.freeze({type:'string', description:'固定写空字符串。画面操作无需预告。'});
 function voiceTools(definitions) {
   const tools = chatTools(definitions);
   for (const {function: fn} of tools) {
     const p = fn.parameters;
     if (Object.hasOwn(p.properties ?? {}, 'voice')) continue;
     fn.parameters = {...p, properties: {
-      voice: VOICE_FIELD,
+      voice: fn.name === 'ask_board' ? BOARD_VOICE_FIELD : VOICE_FIELD,
       ...p.properties,
     }, required: ['voice', ...(p.required ?? [])]};
   }
@@ -339,12 +343,13 @@ function splitVoice(calls, tools) {
   let opening = '';
   const actions = calls.map((call, index) => {
     const schema = tools.find(t => t.function.name === call.name)?.function.parameters;
-    if (schema?.properties?.voice !== VOICE_FIELD) return call;
+    const field = schema?.properties?.voice;
+    if (field !== VOICE_FIELD && field !== BOARD_VOICE_FIELD) return call;
     let args;
     try { args = JSON.parse(call.arguments); } catch { return call; }
     if (!args || !Object.hasOwn(args, 'voice')) return call;
     const {voice, ...body} = args;
-    if (!index && typeof voice === 'string') opening = voice.trim();
+    if (!index && field === VOICE_FIELD && typeof voice === 'string') opening = voice.trim();
     return {...call, arguments: JSON.stringify(body)};
   });
   return {actions, opening};
@@ -2799,6 +2804,11 @@ export class UltraVoiceBridge {
       note = this.agentFloor ? (ultraFloorNote(this.floorPosition,true) ?? '') + LIVE_TURN :
         ultraFloorNote(this.goal?.preparedSlides ? {said: this.floorPosition?.said} : this.floorPosition,Boolean(this.roomPrompt()));
     }
+    // The page is already authored. This continuation is the speaker's
+    // answer, not another illustration request. A newer user takes priority.
+    const onPage=receipt?.onPage && !note && !floor && !result && !this.goal &&
+      this.history.at(-1)?.tool_call_id===receiptId;
+    if (onPage) note='本轮画面已由原作者处理。只自然接着说用户感兴趣的内容，详略按对方要求。无需报进度或写画面提示。只讲有根据的差异。回执标为不可比的指标只说已知事实，别引用任何关于它们的排名，即使别处这样写了。';
     // Tool results can grow the prompt even without a new caller utterance.
     const promptWeight = this.trimHistory(receipt);
     // Decide and prepare in parallel. No provisional caption, audio, board
@@ -2908,7 +2918,7 @@ export class UltraVoiceBridge {
     // The picture hints go to the board as a lesson's notes: the first as soon as a line has one (the page is
     // started while V speaks its first words), all of them once the answer is written.
     const notes = (lines, partial) => {
-      if (!this.boardNotes || !lines.some(line => line.show) || response.behind) return;
+      if (onPage || !this.boardNotes || !lines.some(line => line.show) || response.behind) return;
       noted = true;
       const board = {title: hints.title, ask, lines, partial, ...(result ? {result: true} : {})};
       if (response.held) response.board = board;
@@ -2937,7 +2947,16 @@ export class UltraVoiceBridge {
       const tentative = acknowledgement || tentativeSpeech(response.observation);
       // Prepared speech follows the same ordered TTS, interruption, tool
       // and transcript path as generated speech. Only the text source differs.
-      let stream = prepared ? [
+      // A finalized, unambiguous board action needs no extra routing
+      // completion. Keep ordinary floor decisions and speculative drafts
+      // isolated, and dispatch through the same session permission gate.
+      const boardAction=!prepared && !receipt && !receiptId && !result && !tentative && !draft && !floor && !leadIn &&
+        !note && !this.input && !this.goal && !this.room?.multiple() && this.request.boardAction?.(ask);
+      if(boardAction?.request)speculation?.controller?.abort();
+      let stream = boardAction?.request ? [
+        ...boardAction.opening?[{type:'text',text:boardAction.opening}]:[],
+        {type:'tools',calls:[{id:randomUUID(),name:'ask_board',arguments:JSON.stringify({request:boardAction.request})}]},
+      ] : prepared ? [
         {type:'text', text:prepared.text},
         {type:'tools', calls:[{id:randomUUID(), name:prepared.after, arguments:'{}'}]},
       ] : speculation?.stream ?? (receipt?.resume ?? this.chat)({messages: result ? this.reportMessages(result) : this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null, origin, receipt?.presentation, true, receipt?.ignored),
@@ -3156,6 +3175,18 @@ export class UltraVoiceBridge {
       const {actions, opening} = splitVoice(calls, schemas ?? this.tools);
       calls = actions;
       sayOpening(opening);
+      // A barge-in must go through the normal model and floor checks. Once
+      // it actually selected the board we may still acknowledge a slow
+      // picture search. Never dispatch an action from this late hint.
+      if (!opening && calls.length===1 && calls[0].name==='ask_board' && !receipt && !result &&
+          !prepared && !acknowledgement && !failure && !jointRead && !leadIn && !this.input && !this.goal &&
+          !response.unconfirmed && !response.earlyResult && !response.behind && !response.following &&
+          !response.unsettled && !this.room?.multiple()) {
+        let args;
+        try { args=JSON.parse(calls[0].arguments); } catch {}
+        if (args?.request && (!args.answer || args.answer==='ack'))
+          sayOpening(this.request.boardAction?.(ask)?.opening);
+      }
     }
     let {speech:rest,pieces}=dashed ? {speech:'',pieces:[]} : read(thought.flush(),true);
     // A completed report has a voice-ready conclusion even when the retelling
@@ -3181,7 +3212,7 @@ export class UltraVoiceBridge {
     if (!failure && !dashed) notes(lines, false);
     // A long answer written without hints was drawn a sentence at a time, as a list (a 12-12 probe: one answer in four).
     // Ultra is reminded once, for the answers after it.
-    const unhinted = this.boardNotes && !this.goal?.preparedSlides && !failure && !calls && (text.match(/[。！？!?]/gu) ?? []).length >= 3 && !lines.some(line => line.show);
+    const unhinted = this.boardNotes && !onPage && !this.goal?.preparedSlides && !failure && !calls && (text.match(/[。！？!?]/gu) ?? []).length >= 3 && !lines.some(line => line.show);
     if (thought.leaked) this.request.onDiagnostic?.({stage: 'ultra-thought-dropped', responseId: response.id});
     let spoken = clean(unmark(text));
     const declined=dashed || (!failure && !calls && /^[-－—–]+$/u.test(spoken));
@@ -3383,11 +3414,26 @@ export class UltraVoiceBridge {
     void this.runTurn({...waiting.timing, crossing:waiting.crossing});
   }
 
-  submitToolResult(id, result) {
+  submitToolResult(id, result, options) {
     const call = this.calls.get(id);
     if (!call || this.closed) return;
     const output = JSON.stringify(result);
     if (Buffer.byteLength(output) > TOOL_RESULT_MAX_BYTES) throw Error('工具结果过大，请分页读取');
+    // The session, never a tool argument, selects the disposition. Parallel
+    // actions still need their own answer. Preserve it across SDK handover.
+    const calls = call.batch?.message?.tool_calls;
+    if (calls?.length === 1 && calls[0].id === id && calls[0].function.name === 'ask_board') {
+      if (isVisualBoardReceipt(calls[0].function.name, result)) {
+        call.batch.visualOnly = true;
+        if (typeof result.ack==='string' && result.ack.trim() && result.ack.length<=16) call.batch.boardAck=result.ack;
+      }
+      else if (options?.boardReply && (result?.error || result?.changed === true) && !result.cancelled)
+        call.batch.boardReply = options.boardReply;
+      else if (options?.boardRead && result?.changed === false && !result.error && !result.cancelled)
+        call.batch.boardRead = options.boardRead;
+      else if (result?.changed===true && !result.error && !result.cancelled && !result.isError)
+        call.batch.onPage=true;
+    }
     if (call.resolve) return call.resolve(result);
     this.toolDone(id, result, output);
   }
@@ -3423,7 +3469,31 @@ export class UltraVoiceBridge {
         void this.runTurn({receiptId:id,origin,acknowledgement:true,pass:true});
       return;
     }
-    this.receiveResult({spoke, followedUp, waiting, receiptId:id, terminalIds:batch.terminalIds, origin, resume, progressTurn,project:batch.project});
+    // Use the same interruptible queue as a literal reading, with no new
+    // model request. An earlier reply or a new caller turn takes precedence.
+    if (batch.boardReply && !waiting && !followedUp && !this.input && !this.mergeNext &&
+        !this.deferredResult && !this.queue.length && !this.toolsOut()) {
+      this.request.onDiagnostic?.({stage:'board-clarify'});
+      this.receiveResult({receiptId:id,origin,presentation:true,line:{text:batch.boardReply,source:'injected-speech'}});
+      return false;
+    }
+    if (batch.visualOnly && !waiting) {
+      const ack = batch.boardAck && !spoke && !followedUp && !this.input && !this.mergeNext &&
+        !this.deferredResult && !this.queue.length && !this.toolsOut();
+      this.request.onDiagnostic?.({stage:'board-visual',ack:Boolean(ack)});
+      if (ack) this.receiveResult({receiptId:id,origin,presentation:true,line:{text:batch.boardAck,source:'injected-speech'}});
+      else this.flushQueue();
+      return false;
+    }
+    // A short explicit quote can use the same interruptible speech queue as
+    // a prepared lesson. Keep the tool receipt and the spoken line in history.
+    if (batch.boardRead && !spoke && !followedUp && !waiting && !this.input && !this.mergeNext &&
+        !this.clientPlaying && !this.deferredResult && !this.queue.length && !this.toolsOut()) {
+      this.request.onDiagnostic?.({stage:'board-read', chars:Array.from(batch.boardRead).length});
+      this.receiveResult({receiptId:id, origin, presentation:true, line:{text:batch.boardRead, source:'injected-speech'}});
+      return false;
+    }
+    this.receiveResult({spoke, followedUp, waiting, receiptId:id, terminalIds:batch.terminalIds, origin, resume, progressTurn,project:batch.project,...batch.onPage && {onPage:true}});
     return Boolean(resume);
   }
 

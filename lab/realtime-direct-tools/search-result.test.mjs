@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compactSearchResult,searchMetrics,shanghaiNow,searchDateNote} from './search-result.mjs';
+import {boardResearch,compactSearchResult,searchMetrics,shanghaiNow,searchDateNote} from './search-result.mjs';
 const wrap=details=>({content:[{type:'text',text:JSON.stringify(details,null,2)}],details});
 test('search payload dedup preserves every citation, rank, warning and timing value',()=>{
  const details={results:[{url:'https://example.com',title:'赛程',snippet:'九点',path:'memory/a.md',startLine:1,endLine:2,score:.7}],degraded:true,warning:'partial',debug:{searchMs:23}};
@@ -40,4 +40,24 @@ test('"now" is the Shanghai date, weekday and time, and is said beside a web res
  assert.equal(shanghaiNow(now),'2026-12-12 星期六 10:46');
  assert.equal(shanghaiNow(new Date('2026-12-31T20:00:00Z')),'2027-01-01 星期五 04:00','Shanghai\'s day, not the server\'s');
  assert.match(searchDateNote(now),/^现在是北京时间 2026-12-12 星期六 10:46。/u);
+});
+
+test('board evidence remains turn-local and bounded across out-of-order and duplicate tool completions',()=>{
+ const research=boardResearch(),turn={},other={};
+ const item=i=>wrap({query:'station-'+i+'/',results:Array.from({length:6},()=>({title:'value'+i,snippet:'🌿'.repeat(600)}))});
+ for(const i of [4,6,1,2,5,3,0])research.add(turn,'s'+i,item(i));
+ research.add(turn,'dup',item(5));
+ research.add(turn,'error',{error:'temporarily unavailable'});
+ const first=research.excerpt(turn);
+ assert(first.length<=11200 && first.isWellFormed());
+ for(let i=0;i<7;i++)assert.equal(first.split('station-'+i+'/').length,2);
+ assert.equal(research.excerpt(other),undefined);
+ research.add(other,'s4',item('other'));
+ assert(!research.excerpt(turn).includes('other'));
+ assert(!research.excerpt(other).includes('station-4/'));
+ for(let i=0;i<28;i++)research.add(turn,'a'+i,item('new'+i));
+ const last=research.excerpt(turn);
+ assert(last.length<=11200 && last.isWellFormed());
+ assert(!last.includes('station-new3/'));
+ for(let i=4;i<28;i++)assert(last.includes('station-new'+i+'/'));
 });

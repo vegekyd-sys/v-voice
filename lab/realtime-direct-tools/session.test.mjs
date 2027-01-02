@@ -2189,6 +2189,139 @@ for(const [name,options,playing,expectEcho] of [
  assert.equal(f.audit.some(e=>e.type==='input.playback-echo-reply'&&e.responseId==='echo-answer'),expectEcho);
 });
 
+test('a precise edit wins over a simultaneous duplicate explanation, without cancelling the next lesson',async t=>{
+ const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+ const board=createBoardDirector({complete:async function*(){yield '{"ops":[{"op":"set","n":2,"value":"150元"}]}';},stream:{canvas:true},followUps:true});
+ const assets=createAssetShelf({director:board});
+ const pending=Promise.withResolvers(),prepares=[];
+ const lesson={available:true,prepare:async({signal})=>{prepares.push(signal);return prepares.length===1?pending.promise:{say:'水受热会蒸发。'};}};
+ const f=await fixture(undefined,'grok',{assets,boardDialogue:board.dialogue,lesson});t.after(()=>f.service.dispose());
+ const id=f.reservation.voiceSessionId;
+ board.page(id,[{op:'scene',title:'价格'},{op:'put',block:{id:'price',t:'note',text:'199元'}}]);
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'把价格改成150元'});
+ f.call('explain_on_board',{topic:'改价格'},'early');
+ assert(await until(()=>prepares.length===1));
+ f.call('ask_board',{request:'改价格'},'edit');
+ assert(await until(()=>prepares[0].aborted));
+ pending.resolve({say:'旧价格199元。'});
+ assert(await until(()=>f.audit.some(e=>e.type==='lesson.superseded-by-edit'&&e.callId==='early')));
+ f.call('explain_on_board',{topic:'改价格'},'late');
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='late'&&e.result?.cancelled)));
+ assert.equal(prepares.length,1);
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'讲讲水循环'});
+ f.call('explain_on_board',{topic:'水循环'},'next');
+ assert(await until(()=>prepares.length===2));
+ assert.equal(prepares[1].aborted,false);
+});
+
+test('an invalid edit cannot be retried or redrawn by the model until the next human turn',async t=>{
+ const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+ let attempts=0,lessons=0;
+ const board=createBoardDirector({stream:{canvas:true},followUps:true,complete:async function*(){
+   attempts++;
+   yield JSON.stringify({ops:[{op:'set',n:attempts===1?20:2,value:'新价格'}]});
+ }});
+ const assets=createAssetShelf({director:board});
+ const lesson={available:true,prepare:async()=>{lessons++;return {say:'不应重画'};}};
+ const f=await fixture(undefined,'grok',{assets,boardDialogue:board.dialogue,lesson});t.after(()=>f.service.dispose());
+ const id=f.reservation.voiceSessionId;
+ board.page(id,[{op:'scene',title:'价格'},{op:'put',block:{id:'price',t:'note',text:'旧价格'}}]);
+ const original=board.scene(id);
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'请修改价格'});
+ for (const [name,callId,args] of [['ask_board','first',{request:'改价格'}],['ask_board','retry',{request:'再试一次'}],
+   ['explain_on_board','redraw',{topic:'再画一遍'}]]) {
+   f.call(name,args,callId);
+   assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===callId&&e.result?.error)));
+ }
+ assert.equal(attempts,1);assert.equal(lessons,0);assert.equal(board.scene(id),original);
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'就是左侧那条，改为新价格'});
+ f.call('ask_board',{request:'改第一条'},'clarify');
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='clarify'&&e.result?.changed)));
+ assert.equal(attempts,2);assert.equal(board.scene(id).blocks[0].text,'新价格');
+});
+
+test('board requests stay local to a display call and the current page reaches the voice without asking it to speak',async t=>{
+ const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+ const board=createBoardDirector({complete:async function*(){yield '{"ops":[{"op":"set","n":2,"value":"新价格150元"},{"op":"ring","n":2}]}';},stream:{canvas:true},followUps:true});
+ const assets=createAssetShelf({director:board});
+ const f=await fixture(undefined,'grok',{assets,boardDialogue:board.dialogue});t.after(()=>f.service.dispose());
+ const id=f.reservation.voiceSessionId, initial=f.upstream.sent.find(e=>e.type==='session.update').session;
+ assert.equal(initial.tools.filter(tool=>tool.name==='ask_board').length,1);
+ board.page(id,[{op:'scene',title:'价格'},{op:'put',block:{id:'price',t:'note',text:'月费199元'}}]);
+ assert(await until(()=>f.upstream.sent.some(e=>e.type==='session.update'&&e.session.instructions?.includes('月费199元')),1500));
+ assert(!f.upstream.sent.some(e=>e.type==='response.create'));
+ f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'价格改为150元并圈出来'});
+ f.call('ask_board',{request:'价格改为150元并圈出来'},'request');
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.name==='ask_board')));
+ const receipt=f.audit.find(e=>e.type==='tool.delivered'&&e.name==='ask_board').result;
+ assert.match(receipt.result,/150元/u);
+ assert.equal(receipt.visualOnly,true);
+ assert.equal(receipt.ack,'圈好了。');
+ assert(f.upstream.sent.some(e=>e.item?.call_id==='request'&&JSON.parse(e.item.output).visualOnly));
+ assert.equal(f.upstream.sent.filter(e=>e.type==='response.create').length,1);
+ assert.equal(board.state(id).scene.guide.ring,true);
+ assert(!f.invocations.some(e=>e.name==='ask_board'||e.name==='delegate_to_v'));
+ const off=await fixture(undefined,'grok',{assets,boardDialogue:board.dialogue,unidentified:true});t.after(()=>off.service.dispose());
+ assert(!off.upstream.sent.find(e=>e.type==='session.update').session.tools.some(tool=>tool.name==='ask_board'));
+ off.event({type:'conversation.item.input_audio_transcription.completed',transcript:'更改价格'});
+ off.call('ask_board',{request:'改价格'},'invalid');
+ assert(await until(()=>off.audit.some(e=>e.type==='tool.delivered'&&e.name==='ask_board'&&e.result?.error)));
+ assert(!off.invocations.some(e=>e.name==='ask_board'));
+});
+
+test('an all-audience board gives each caller only their own page, without enlarging the gateway catalog',async t=>{
+ const {boardDirectorFromEnv}=await import('../gpt-live-h5/board-director.mjs');
+ const {createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+ const drafts=[],calls=[];
+ const board=boardDirectorFromEnv({VOICE_BOARD:'1',VOICE_BOARD_API_KEY:'fixture',VOICE_BOARD_LESSON:'1'},{
+  stream:{canvas:true},fetchImpl:async (_,{body})=>{
+   const {messages}=JSON.parse(body);
+   drafts.push(JSON.parse(messages[1].content).source);
+   const content=JSON.stringify({edit:[{id:'notice',html:'<p>第二轮</p>'}]});
+   return new Response('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\ndata: [DONE]\n\n');
+  },
+ });
+ const assets=board.shelf=createAssetShelf({director:board});
+ assets.audience='all';
+ const publicGateway={publicVoice:true,async request(method,params){
+  if(method==='tools.catalog')return {groups:[{tools:[{id:'web_search'}]}]};
+  if(method==='tools.invoke')calls.push(params.name);
+  throw Error('unexpected gateway request');
+ }};
+ const callers=[{unidentified:true},{unidentified:true,publicGateway,sessionKey:'voice:guest:'+'d'.repeat(64)},
+  {actorScoped:true,catalog:[]},{nativeRuntimeVersion:1},{}];
+ const audio=await fixture(undefined,'grok',{surface:'speaker',assets,boardDialogue:board.dialogue});
+ t.after(()=>audio.service.dispose());
+ assert(!audio.upstream.sent.find(e=>e.type==='session.update').session.tools.some(tool=>tool.name==='ask_board'));
+ const tests=[];
+ for(const [i,caller] of callers.entries()){
+  const f=await fixture(undefined,'grok',{...caller,assets,boardDialogue:board.dialogue});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  const names=f.upstream.sent.find(e=>e.type==='session.update').session.tools.map(t=>t.name);
+  assert.equal(names.filter(name=>name==='ask_board').length,1);
+  if(caller.unidentified){
+   for(const name of ['exec','process','feishu_calendar','lark_read','memory_search'])assert(!names.includes(name),name);
+   assert.equal(names.includes('web_search'),Boolean(caller.publicGateway));
+  }
+  board.page(id,[{op:'scene',title:'我的清单'},{op:'put',block:{id:'notice',t:'note',text:'本页资料'+i}}]);
+  tests.push({f,id});
+ }
+ for(const [i,{f,id}] of tests.entries()){
+  f.event({type:'conversation.item.input_audio_transcription.completed',transcript:'把便签改成第二轮'});
+  f.call('ask_board',{request:'把便签改成第二轮'},'own');
+  assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId==='own')));
+  const receipt=f.audit.find(e=>e.type==='tool.delivered'&&e.callId==='own').result;
+  assert.equal(receipt.changed,true,JSON.stringify(receipt));
+  assert.match(JSON.stringify(board.scene(id)),/第二轮/u);
+  assert.deepEqual(drafts.at(-1).match(/本页资料\d/gu),['本页资料'+i]);
+  assert(!f.invocations.some(e=>e.name==='ask_board'));
+  if(i===0)assert.equal(board.scene(tests[1].id).blocks[0].text,'本页资料1');
+ }
+ assert.equal(drafts.length,callers.length);
+ assert.deepEqual(calls,[]);
+});
+
 test('on a model without callHandoff, a hang-up still stops what the call was making',async t=>{
  const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
  const board=createBoardDirector({complete:async function*(){yield '{"op":"none"}\n';},stream:{instructions:'',refine:op=>op,cue:true}}),assets=createAssetShelf({director:board});
@@ -5737,4 +5870,448 @@ for (const state of ['image','video','revoked','foreign']) test('X canvas keeps 
   }
   assert.match(answer,/example\.test/);
  }
+});
+
+test('Seed merges changing board notes until the current spoken reply has finished playing',async t=>{
+ const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+ for(const model of ['seeduplex','seedrealtime']){
+  const log=[];
+  const board=createBoardDirector({record:e=>log.push(e),complete:async function*(){},stream:{canvas:true},followUps:true});
+  const f=await fixture(undefined,model,{assets:createAssetShelf({director:board}),boardDialogue:board.dialogue,traitsFor:currentTraits,apiKeys:{[model]:'test'}});t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  const playing=speaking=>f.client.emit('message',Buffer.from(JSON.stringify({type:'playback.state',speaking})),false);
+  const push=(text,title)=>board.page(id,[{op:'scene',title},{op:'put',block:{id:'price',t:'note',text}}]);
+  const notes=()=>f.upstream.sent.filter(e=>e.type==='conversation.item.create'&&JSON.stringify(e).includes('屏幕素材及讲解页'));
+  playing(true);push('月费199元','旧套餐');await delay(500);
+  push('月费150元','新套餐');await delay(500);
+  assert.equal(notes().length,0);
+  playing(false);
+  assert(await until(()=>notes().length===1,1500));
+  assert.match(JSON.stringify(notes()[0]),/月费150元/u);
+  assert.doesNotMatch(JSON.stringify(notes()[0]),/月费199元|旧套餐/u);
+  assert.match(JSON.stringify(notes()[0]),/新套餐/u);
+  assert.match(JSON.stringify(notes()[0]),/ask_board/u);
+  board.dialogue.visible(id,1,board.state(id).scene.rev);
+  assert(await until(()=>notes().length===2,1500));
+  assert.match(JSON.stringify(notes()[1]),/旧套餐/u);
+  assert.doesNotMatch(JSON.stringify(notes()[1]),/新套餐|月费150元/u);
+  assert.deepEqual(log.filter(e=>e.type==='board.context-sent').map(e=>e.page),[2,1]);
+ }
+});
+
+test('X edits and points on the same board through its voice harness, without writing to the workspace',async t=>{
+ const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+ const requests=[],other=[];
+ const gateway={openProject:()=>({attach(){},list:async()=>[],close(){},focus(){}}),
+  async request(method){
+   if(method==='tools.catalog')return {groups:[]};
+   if(method==='chat.history')return {messages:[]};
+   other.push(method);throw Error('unexpected gateway request');
+  }};
+ const board=createBoardDirector({complete:async function*(){yield '{"ops":[{"op":"set","n":2,"value":"月费150元"},{"op":"ring","n":2}]}';},stream:{canvas:true},followUps:true});
+ const f=await fixture(undefined,'x',{gateway,workspaceOwner:true,ownerMedia:true,assets:createAssetShelf({director:board}),boardDialogue:board.dialogue,
+  ultra:{workspaceSocket:'/tmp/no-voice-workspace-here.sock',asrKey:'fixture',speculateMs:0,
+   createAsr(){return {connect:async()=>{},append(){},close(){}};},
+   chat:scriptedUltra(createUltraChat,async function*(r){
+    requests.push(r);
+    if(requests.length===1)yield {type:'tools',calls:[{id:'cell',name:'ask_board',args:{voice:'好，我改一下。',request:'月费改成150元并圈出'}}]};
+    else yield {type:'text',text:'现在月费150元。'};
+   }),async speak(_,{onPcm}){onPcm(Buffer.alloc(4800,1));}}
+ });
+ t.after(()=>f.service.dispose());
+ const id=f.reservation.voiceSessionId;
+ board.page(id,[{op:'scene',title:'价格'},{op:'put',block:{id:'price',t:'note',text:'月费199元'}}]);
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'月费改成150元并圈出'})),false);
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.name==='ask_board'),3000));
+ await delay(30);
+ assert.equal(requests.length,1);
+ assert.equal(board.state(id).scene.guide.ring,true);
+ f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'现在月费多少？'})),false);
+ assert(await until(()=>requests.length>=2,3000));
+ assert.match(requests[0].messages[0].content,/月费199元/u);
+ assert.match(requests[1].messages.find(m=>m.tool_call_id==='cell').content,/150元/u);
+ assert.match(requests[1].messages[0].content,/月费150元/u);
+ assert(requests[1].messages.some(m=>m.role==='user'&&m.content.includes('现在月费多少')));
+ assert.deepEqual(other,[]);
+});
+
+for(const [model,scriptAsResult] of [['seedrealtime',true],['seedrealtime',false],['seeduplex',false]])
+test(`${model} (scriptAsResult=${scriptAsResult}) recovers a new board lesson only after an acknowledgement closes and discards a superseded script`,async t=>{
+ const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+ const board=createBoardDirector({complete:async function*(){},stream:{canvas:true},followUps:true});
+ const prepared=[],checks=[],held=Promise.withResolvers();
+ const lesson={available:true,think:{opening:0},prepare:async({topic})=>{
+  prepared.push(topic);
+  if(topic.includes('洗手'))await held.promise;
+  return {say:topic.includes('洗手')?'过期的洗手说明':'先穿鞋，再系鞋带。',kind:'lesson'};
+ }};
+ const discussionJudge=async({acknowledgement})=>{checks.push(acknowledgement);return {discussion:false,newLesson:Boolean(acknowledgement)};};
+ const traitsFor=traitsWith(JSON.stringify({[model]:{scriptAsResult}}),currentTraits);
+ const f=await fixture(undefined,model,{assets:createAssetShelf({director:board}),boardDialogue:board.dialogue,traitsFor,apiKeys:{[model]:'test'},lesson,discussionJudge});
+ t.after(()=>{held.resolve();f.service.dispose();});
+ const ask=(id,transcript)=>f.event({type:'conversation.item.input_audio_transcription.completed',item_id:id,transcript});
+ const begin=id=>f.event({type:'response.created',response:{id}});
+ const done=id=>f.event({type:'response.done',response:{id,status:'completed'}});
+ const promise=id=>f.event({type:'response.output_text.done',response_id:id,text:'好，我来讲。'});
+ ask('shoes','讲讲穿鞋');begin('r1');
+ f.event({type:'response.function_call_arguments.done',response_id:'r1',items:[{call_id:'lesson',name:'explain_on_board',arguments:JSON.stringify({topic:'穿鞋'})}]});
+ done('r1');
+ assert(await until(()=>f.audit.some(e=>e.type==='discussion.on')));
+ const request='给小朋友讲讲洗手的步骤，在讲解页上列出来。';
+ ask('wash',request);begin('r2');promise('r2');
+ await delay(300);assert.deepEqual(prepared,['穿鞋']);
+ done('r2');
+ assert(await until(()=>prepared.length===2,3000),JSON.stringify(f.audit.filter(e=>e.type==='discussion.turn'||e.type==='discussion.started')));
+ assert.deepEqual(checks,[undefined,'好，我来讲。']);assert.deepEqual(prepared,['穿鞋',request]);
+ const calls=()=>f.audit.filter(e=>e.type==='discussion.started'&&e.newLesson);
+ assert.equal(calls().length,1);
+ ask('cancel','不用讲了，先停。');held.resolve();
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===calls()[0].callId),3500));
+ assert(!JSON.stringify(f.upstream.sent).includes('过期的洗手说明'));
+ assert.equal(calls().length,1);assert.equal(f.invocations.filter(e=>e.name==='delegate_to_v').length,0);
+});
+
+test('a host-spoken first lesson is recovered after a short promise, without judging ordinary replies',async t=>{
+ const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs'),{createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+ const board=createBoardDirector({complete:async function*(){},stream:{canvas:true},followUps:true});
+ const checks=[],topics=[];
+ const lesson={available:true,think:{opening:0},prepare:async({topic})=>{
+  topics.push(topic);
+  return {say:'第一步刷牙，第二步吃早餐，第三步背书包。',kind:'lesson'};
+ }};
+ const traitsFor=traitsWith(JSON.stringify({seedrealtime:{scriptAsResult:false}}),currentTraits);
+ const f=await fixture(undefined,'seedrealtime',{assets:createAssetShelf({director:board}),boardDialogue:board.dialogue,traitsFor,
+  apiKeys:{seedrealtime:'test'},lesson,discussionJudge:async({turn,acknowledgement})=>{
+   checks.push([turn,acknowledgement]);return {newLesson:true};
+  }});
+ t.after(()=>f.service.dispose());
+ const exchange=(id,transcript,text)=>{
+  f.event({type:'conversation.item.input_audio_transcription.completed',item_id:id,transcript});
+  f.event({type:'response.created',response:{id}});
+  f.event({type:'response.output_text.done',response_id:id,text});
+  f.event({type:'response.done',response:{id,status:'completed'}});
+ };
+ exchange('week','一周有几天？','七天。');
+ exchange('plan','你愿意讲故事吗？','好，我来讲。');
+ const ask='给小朋友讲讲早晨出门的三个步骤，在讲解页列出清单。';
+ exchange('steps',ask,'好，我来讲。');
+ assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&String(e.callId).startsWith('host-lesson-')),3500));
+ assert.deepEqual(checks,[[ask,'好，我来讲。']]);
+ assert.deepEqual(topics,[ask]);
+ assert.equal(f.audit.filter(e=>e.type==='discussion.started'&&e.newLesson).length,1);
+ assert.equal(f.invocations.filter(e=>e.name==='delegate_to_v').length,0);
+});
+
+for (const model of ['ultra','x']) for (const camera of [false,true]) test(model + (camera ? ' with camera handover' : '') + ' reads a single original field, keeps its tool history and hears the next question', async t => {
+  const {createBoardDirector} = await import('../gpt-live-h5/board-director.mjs');
+  const {createAssetShelf} = await import('../gpt-live-h5/board-assets.mjs');
+  const requests = [], spoken = [];
+  const gateway = {
+    openProject: () => ({attach(){}, list:async()=>[], close(){}, focus(){}}),
+    async request(method) {
+      if (method === 'tools.catalog') return {groups:[]};
+      if (method === 'chat.history') return {messages:[]};
+      throw Error('unexpected gateway request');
+    },
+  };
+  const board = createBoardDirector({complete: async function* () {
+    yield '{"ops":[{"op":"read","n":1}]}';
+  }, stream:{canvas:true}, followUps:true});
+  const f = await fixture(undefined, model, {gateway, workspaceOwner:model==='x', ownerMedia:true,
+    ...(camera && {apiKeys:{seedrealtime:'fixture'}, lendFrame:async()=>null}),
+    assets:createAssetShelf({director:board}), boardDialogue:board.dialogue, ultra:{
+      ...(model==='x' && {workspaceSocket:'/tmp/no-voice-workspace-here.sock'}),
+      asrKey:'fixture', speculateMs:0,
+      createAsr(){return {connect:async()=>{}, append(){}, close(){}};},
+      chat:scriptedUltra(createUltraChat, async function* (r) {
+        requests.push(r);
+        if (requests.length===1) yield {type:'tools', calls:[{id:'title',name:'ask_board',args:{voice:'',request:'查当前页的标题'}}]};
+        else yield {type:'text',text:'五。'};
+      }),
+      async speak(text,{onPcm}) {spoken.push(text);onPcm(Buffer.alloc(4800,1));},
+    }});
+  t.after(()=>f.service.dispose());
+  const id = f.reservation.voiceSessionId;
+  board.page(id,[{op:'scene',title:'水循环三步'},{op:'put',block:{id:'note',t:'note',text:'蒸发'}}]);
+  const say = text => f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text})),false);
+  say('当前讲解页最上面的大标题原文是什么？照着读一下，别加解释。');
+  assert(await until(()=>spoken.length>0));
+  assert.equal(spoken.join(''),'水循环三步');
+  assert.equal(requests.length,1);
+  say('二加三等于几？');
+  assert(await until(()=>requests.length===2));
+  assert.match(requests[1].messages.find(m=>m.tool_call_id==='title').content,/水循环三步/u);
+  assert(requests[1].messages.some(m=>m.role==='assistant' && m.content==='水循环三步'));
+});
+
+test('Ultra sees an illustrator’s own edit on the next turn without an extra voice response or a second board request',async t=>{
+  const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs');
+  const {createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+  const requests=[],spoken=[],draws=[];
+  const board=createBoardDirector({stream:{canvas:true,refine:op=>op},followUps:true,complete:async function*({messages}){
+    const data=JSON.parse(messages[1].content);
+    draws.push(data.trigger);
+    yield data.trigger==='user'?'{"op":"none"}\n':'{"op":"title","title":"早场统计"}\n';
+  }});
+  const f=await fixture(undefined,'ultra',{ownerMedia:true,assets:createAssetShelf({director:board}),boardDialogue:board.dialogue,
+    ultra:{asrKey:'fixture',speculateMs:0,
+      createAsr(){return {connect:async()=>{},append(){},close(){}};},
+      chat:scriptedUltra(createUltraChat,async function*(r){requests.push(r);yield {type:'text',text:'早场统计。'};}),
+      async speak(text,{onPcm}){spoken.push(text);onPcm(Buffer.alloc(4800,1));}}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  board.page(id,[{op:'scene',title:'门店客流'},{op:'put',block:{id:'count',t:'note',text:'三家门店'}}]);
+  const turn={role:'user',text:'把讲解页最上面的大标题改成早场统计，其他内容别动。'};
+  await board.run({owner:id,trigger:'user',turns:[turn]});
+  await board.run({owner:id,trigger:'assistant_progress',turns:[turn,{role:'assistant',text:'标题就写早场统计，其他内容保持原样。'}]});
+  assert.equal(requests.length,0);
+  assert.equal(spoken.length,0);
+  f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text:'讲解页上的大标题叫什么？'})),false);
+  assert(await until(()=>spoken.length>0,3000));
+  assert.equal(requests.length,1);
+  assert.match(requests[0].messages[0].content,/本页修改结果.*早场统计/u);
+  assert.deepEqual(draws,['user','assistant_progress']);
+});
+
+async function boardVoice(t, {block, decide, answer, alternative}) {
+  const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs');
+  const {createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+  const {normalizeOp}=await import('../gpt-live-h5/board-scene.mjs');
+  const requests=[],plans=[],spoken=[],events=[];
+  const board=createBoardDirector({stream:{canvas:true},followUps:true,record:e=>events.push(e),complete:async function*({messages}){
+    const data=JSON.parse(messages[1].content);
+    plans.push(data);
+    yield JSON.stringify(decide?.(data)??{ops:[]});
+  }});
+  const assets=board.shelf=createAssetShelf({director:board});
+  assets.alternative=alternative;
+  const f=await fixture(undefined,'ultra',{ownerMedia:true,assets,boardDialogue:board.dialogue,
+    ultra:{asrKey:'fixture',speculateMs:0,createAsr(){return {connect:async()=>{},append(){},close(){}};},
+      chat:scriptedUltra(createUltraChat,async function*(r){
+        requests.push(r);
+        if(answer)yield* answer(requests.length);
+        else yield {type:'text',text:'请接着说。'};
+      }),
+      async speak(text,{onPcm}){spoken.push(text);onPcm(Buffer.alloc(4800,1));}}});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  board.page(id,[{op:'scene',title:'练习'},normalizeOp({op:'put',block})]);
+  const say=text=>f.client.emit('message',Buffer.from(JSON.stringify({type:'text',text})),false);
+  return {requests,plans,spoken,events,say,assets,id,scene:()=>board.scene(id),
+    receipts:()=>f.audit.filter(e=>e.type==='tool.delivered'&&e.name==='ask_board').map(e=>e.result)};
+}
+
+test('Ultra board changes real photo references on a split request and acknowledges just once',async t=>{
+  const changed=[];
+  const items=['河流','山谷','平原'].map(h=>({h,img:h+' 风景'}));
+  const b=await boardVoice(t,{block:{id:'land',t:'list',look:'gallery',items},
+    alternative:async query=>({picture:{bytes:Buffer.from(query)},query:query+' 新图',fingerprint:query,commit:()=>changed.push(query)})});
+  b.say('请把山谷的那张。');
+  assert(await until(()=>b.spoken.length>0));
+  b.say('图换一换，可以吗？');
+  assert(await until(()=>b.receipts().length>0,1200),JSON.stringify({voice:b.spoken,requests:b.requests.length}));
+  assert(await until(()=>b.spoken.length>=2));
+  assert.deepEqual(changed,[items[1].img]);
+  assert.equal(b.scene().blocks[0].items[1].img,items[1].img+' 新图');
+  assert.equal(b.receipts()[0].changed,true);
+  assert.equal(b.plans.length,0);
+  assert.equal(b.requests.length,1);
+  assert.equal(b.spoken.slice(1).join(''),'好，我换一下。');
+  b.say('这几张图都换换。');
+  assert(await until(()=>b.receipts().length===2 && b.spoken.length>2));
+  assert.equal(changed.length,4);
+  assert.equal(b.requests.length,1);
+  assert.equal(b.spoken.slice(1).join(''),'好，我换一下。好，我换一下。');
+  b.say('接着说。');
+  assert(await until(()=>b.requests.length===2));
+  assert.match(JSON.stringify(b.requests.at(-1).messages),/已换配图/u);
+});
+
+test('Ultra board choice asks once then applies the confirmed cell without another guess',async t=>{
+  const b=await boardVoice(t,{block:{id:'time',t:'versus',sides:['小组甲','小组乙'],items:[{h:'用时',cells:['13分钟','21分钟']}]},
+    decide:data=>({ops:[{op:'set',n:data.pages[0].find(v=>v[2]==='21分钟')[0],value:'48'}]}),
+    answer:async function*(i){
+      if (i===1) yield {type:'tools',calls:[{id:'edit',name:'ask_board',args:{voice:'',request:'把时间改成48'}}]};
+      else yield {type:'text',text:'不应重试。'};
+    }});
+  b.say('把那个用时改成48。');
+  assert(await until(()=>b.spoken.join('').includes('对吗'),1600),b.spoken.join(''));
+  assert.equal(b.requests.length,1);
+  assert.equal(b.scene().blocks[0].items[0].cells[1],'21分钟');
+  assert.match(b.spoken.join(''),/小组乙的用时从21分钟改为48分钟/u);
+  assert(await until(()=>b.receipts().length===1));
+  b.say('没错。');
+  assert(await until(()=>b.spoken.join('').includes('改好了'),1600),b.spoken.join(''));
+  assert.equal(b.requests.length,1);
+  assert.equal(b.plans.length,1);
+  assert.equal(b.receipts().length,2);
+  assert.deepEqual(b.scene().blocks[0].items[0].cells,['13分钟','48分钟']);
+});
+
+test('Ultra board reports that unavailable pictures were retained, instead of claiming a swap or retrying',async t=>{
+  const b=await boardVoice(t,{block:{id:'lake',t:'photo',query:'山上湖泊实拍',caption:'湖畔'},alternative:async()=>null});
+  b.say('帮我换张照片。');
+  assert(await until(()=>b.spoken.join('').includes('保留'),1600),b.spoken.join(''));
+  assert.equal(b.requests.length,0);
+  assert.equal(b.plans.length,0);
+  assert.equal(b.receipts().length,1);
+  assert.match(b.receipts()[0].error,/没有找到/u);
+  assert.doesNotMatch(b.spoken.join(''),/换好了|新的图/u);
+  assert.equal(b.scene().blocks[0].query,'山上湖泊实拍');
+});
+
+test('Ultra routes two newly illustrated elements through the existing tool, with one reply and no duplicate planner',async t=>{
+  const b=await boardVoice(t,{block:{id:'f',t:'flow',nodes:[{id:'a',label:'幼苗',icon:'🌱'},{id:'b',label:'大树',icon:'🌳'}],
+    edges:[['a','b','生长']]},decide:data=>({ops:data.paper[0].nodes.map(node=>({
+      op:'patch',n:data.paper[0].n,part:node.id,value:{icon:null,img:node.label+' 实拍'}
+    }))}),
+    answer:async function*(i){
+      if(i===1)yield {type:'tools',calls:[{id:'add',name:'ask_board',args:{voice:'',request:'保留连线，两个阶段换成照片。'}}]};
+      else yield {type:'text',text:'后续回答。'};
+    }});
+  b.say('把这两个阶段的表情都换成照片，连线留着。');
+  assert(await until(()=>b.receipts().length===1 && b.spoken.length,3000));
+  assert.deepEqual(b.scene().blocks[0].nodes.map(n=>n.img),['幼苗 实拍','大树 实拍']);
+  assert.deepEqual(b.scene().blocks[0].edges,[['a','b','生长']]);
+  assert(b.receipts()[0].changed);
+  assert.equal(b.plans.length,1);
+  assert.equal(b.requests.length,1);
+  assert.equal(b.spoken.length,1);
+  b.say('接下来呢？');
+  assert(await until(()=>b.requests.length===2,3000));
+  assert.match(JSON.stringify(b.requests[1].messages),/幼苗.*配图.*大树.*配图/u);
+});
+
+test('Ultra ends an unrenderable transaction with a single truthful response instead of a retry loop',async t=>{
+  const b=await boardVoice(t,{block:{id:'s',t:'sticky',text:'原始记录'},decide:()=>({
+    op:'redraw',n:2,blocks:[{t:'draw',items:[{k:'circle',p:[2,2,-8]}]}]}),
+    answer:async function*(i){
+      yield {type:'tools',calls:[{id:'change'+i,name:'ask_board',args:{voice:'',request:'换一种画法'}}]};
+    }});
+  b.say('换一种画法。');
+  assert(await until(()=>b.spoken.length,3000));
+  assert.equal(b.plans.length,2,'one internal repair');
+  assert.equal(b.requests.length,1,'no further voice model runs');
+  assert.equal(b.receipts().length,1);
+  assert.equal(b.scene().blocks[0].text,'原始记录');
+  assert.match(b.spoken.join(''),/没改成/u);
+});
+
+test('Ultra acknowledges a grouped image edit while search is still pending, without speaking again after commit',async t=>{
+  const gate=Promise.withResolvers(), commits=[];
+  t.after(()=>gate.resolve());
+  const sides=['月季','海棠','梅花'].map(h=>({h,img:h+' 花园'}));
+  const b=await boardVoice(t,{block:{id:'garden',t:'versus',sides,items:[{h:'花期',cells:['春','夏','冬']}]},
+    answer:async function*(){
+      yield {type:'tools',calls:[{id:'group',name:'ask_board',args:{voice:'',request:'换一组适合这个表的配图'}}]};
+    },
+    decide:({paper})=>({ops:sides.map(({h})=>({op:'swap',n:paper[0].n,value:h+' 特写'}))}),
+    alternative:async query=>{
+      await gate.promise;
+      return {picture:{bytes:Buffer.from(query)},query:query+' 新',fingerprint:query,commit:()=>commits.push(query)};
+    }});
+  b.say('表格里面的配图换得更漂亮一点。');
+  assert(await until(()=>b.plans.length && b.spoken.length));
+  assert.equal(b.requests.length,1);
+  assert.equal(b.spoken.join(''),'好，我换一下。');
+  assert.equal(b.receipts().length,0);
+  assert.equal(commits.length,0);
+  gate.resolve();
+  assert(await until(()=>b.receipts().length===1));
+  assert.equal(commits.length,3);
+  assert.equal(b.receipts()[0].changed,true);
+  assert.equal(b.receipts()[0].ack,undefined);
+  assert.deepEqual(b.scene().blocks[0].sides.map(s=>s.img),sides.map(s=>s.img+' 新'));
+  assert.equal(b.spoken.join(''),'好，我换一下。');
+  assert.equal(b.requests.length,1);
+});
+
+test('Ultra never turns a possible photo opening into a tool call, or prefaces another answer',async t=>{
+  const b=await boardVoice(t,{block:{id:'view',t:'photo',query:'落日'},
+    answer:async function*(){yield {type:'text',text:'你想要哪种风格？'};}});
+  b.say('把配图换个风格。');
+  assert(await until(()=>b.spoken.length));
+  assert.equal(b.spoken.join(''),'你想要哪种风格？');
+  assert.equal(b.requests.length,1);
+  assert.equal(b.receipts().length,0);
+  assert.equal(b.plans.length,0);
+});
+
+test('Ultra lets the speaker explain an implicit comparison only after the committed drawing is available',async t=>{
+  const b=await boardVoice(t,{
+    block:{id:'g',t:'versus',sides:[{h:'步行'},{h:'骑车'}],items:[{h:'时间',cells:['30 分钟','15 分钟']}]},
+    decide:({paper:[base]})=>({paper:[{...base,sides:[...base.sides,{h:'公交'}],
+      items:base.items.map(v=>({...v,cells:[...v.cells,'18 分钟']}))}]}),
+    answer:async function*(i){
+      if(i===1)yield {type:'tools',calls:[{id:'new',name:'ask_board',args:{
+        voice:'',request:'在通勤表加入公交 18 分钟',scope:'part',answer:'explain'}}]};
+      else yield {type:'text',text:'公交通勤约十八分钟，比骑车多三分钟，下雨天更方便。'};
+    },
+  });
+  b.say('公交也加进去吧。');
+  assert(await until(()=>b.spoken.join('').includes('更方便'),3000));
+  assert.equal(b.receipts().length,1);
+  assert.equal(b.plans.length,1);
+  assert.equal(b.plans[0].scope,'part');
+  assert.equal(b.plans[0].answer,'explain');
+  assert(b.receipts()[0].changed && !b.receipts()[0].visualOnly && !b.receipts()[0].ack);
+  assert.equal(b.requests.length,2);
+  assert.match(JSON.stringify(b.requests[1].messages.find(m=>m.role==='tool')),/公交.*18 分钟/u);
+  assert(b.requests[1].messages.some(m=>m.role==='system' && m.content.includes('无需报进度或写画面提示')));
+  assert.equal(b.spoken.join(''),'公交通勤约十八分钟，比骑车多三分钟，下雨天更方便。');
+  assert.equal(b.scene().blocks[0].sides.length,3);
+});
+
+test('Ultra can finish the same visual change quietly or with one acknowledgement without another model turn',async t=>{
+  for (const answer of ['silent','ack']) {
+    const b=await boardVoice(t,{
+      block:{id:'g',t:'note',text:'粉色'},decide:({paper})=>({paper:[{...paper[0],text:'红色'}],speak:true}),
+      answer:async function*(i){
+        if(i===1)yield {type:'tools',calls:[{id:'c',name:'ask_board',args:{voice:'',request:'把粉色改成红色',answer,scope:'part'}}]};
+        else yield {type:'text',text:'不该触发的复述。'};
+      },
+    });
+    b.say('那就改成红色吧。');
+    assert(await until(()=>b.receipts().length===1 && (answer==='silent' || b.spoken.length),3000));
+    await delay(70);
+    assert.equal(b.scene().blocks[0].text,'红色');
+    assert.equal(b.requests.length,1);
+    assert.equal(b.plans.length,1);
+    assert.deepEqual(b.spoken,answer==='silent'?[]:['改好了。']);
+  }
+});
+
+test('board edits get only the web result from their own utterance, with no second search or private history',async t=>{
+  const {createBoardDirector}=await import('../gpt-live-h5/board-director.mjs');
+  const {createAssetShelf}=await import('../gpt-live-h5/board-assets.mjs');
+  const plans=[];
+  const board=createBoardDirector({complete:async function*({messages}){
+    const data=JSON.parse(messages[1].content);plans.push(data);
+    yield JSON.stringify({paper:[{...data.paper[0],text:plans.length===1?'蓝线周五运行':'线路更新'}]});
+  },stream:{canvas:true},followUps:true});
+  const assets=createAssetShelf({director:board});
+  const f=await fixture(async({name,args})=>({ok:true,output:{results:[
+    {title:name==='web_search'?(args.query.includes('蓝线')?'蓝线周五运行':'黄线周六运行'):'私人资料',url:'https://example.org/rail',description:'周五开行'},
+  ]}}),'grok',{assets,boardDialogue:board.dialogue});
+  t.after(()=>f.service.dispose());
+  const id=f.reservation.voiceSessionId;
+  board.page(id,[{op:'scene',title:'线路'},{op:'put',block:{id:'m',t:'note',text:'未定'}}]);
+  const say=transcript=>f.event({type:'conversation.item.input_audio_transcription.completed',transcript});
+  const call=async(name,args,callId)=>{
+    f.call(name,args,callId);
+    assert(await until(()=>f.audit.some(e=>e.type==='tool.delivered'&&e.callId===callId)),callId);
+  };
+  say('查一下蓝线哪天开并加入画面');
+  await call('web_search',{query:'蓝线'},'lookup');
+  await call('web_search',{query:'黄线'},'lookup2');
+  await call('memory_search',{query:'日程'},'personal');
+  await call('ask_board',{request:'更新开放时间',scope:'part',answer:'explain'},'write');
+  assert.match(plans[0].evidence,/蓝线周五运行/u);
+  assert.match(plans[0].evidence,/黄线周六运行/u);
+  assert.doesNotMatch(JSON.stringify(plans[0]),/私人资料/u);
+  say('改成线路更新');
+  await call('ask_board',{request:'修改便签',scope:'part',answer:'ack'},'next');
+  assert(!plans[1].evidence);
+  assert.equal(f.invocations.filter(e=>e.name==='web_search').length,2);
+  assert.equal(board.scene(id).blocks[0].text,'线路更新');
 });

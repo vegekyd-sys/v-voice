@@ -209,6 +209,9 @@ export function createBoardClient({request, onScene = () => {}, isCurrent = () =
     if (value?.op === 'done') { observe({type: 'done', reason: value.reason, durationMs: value.durationMs, firstOpMs: value.firstOpMs}); return; }
     // (A photograph said to be wrong is being replaced on the call's shelf: nothing on the page changes until it is in.)
     if (value?.op === 'swap') { observe({type: 'swap'}); return; }
+    // A shelf refresh and the streaming illustrator arrive independently.
+    // A late snapshot cannot roll back a more recent edit on this call.
+    if (value?.op === 'sync' && value.scene?.rev < scene.rev) return;
     let next = scene;
     let pages = canvas;
     if (value?.op === 'sync') { next = normalizeScene(value.scene) ?? scene; pages = value.canvas ? normalizeCanvas(value.canvas) ?? canvas : null; }

@@ -2,14 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {MODEL_TRAITS,TOOL_BRIEFS,UNBRIEFED,modelTraits,toolBriefs,traitsWith} from './capabilities.mjs';
-import {TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL} from './tools.mjs';
+import {TOOLS,BOARD_REQUEST,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL} from './tools.mjs';
 import {IPHONE_TOOLS} from '../../lib/iphone/tools.mjs';
 import {LOCATION_TOOL} from './device-location.mjs';
 import {PLACES_TOOL, ROUTE_TOOL} from './places.mjs';
 import {DIRECT_MODELS} from './session.mjs';
 import {gptLiveDelegationPolicy} from './gpt-live-provider.mjs';
 
-const offerable=[...TOOLS,...IPHONE_TOOLS,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,PLACES_TOOL,ROUTE_TOOL].map(tool=>tool.name);
+const offerable=[...TOOLS,...IPHONE_TOOLS,BOARD_REQUEST,LESSON_TOOL,SPEAKER_VOLUME_TOOL,LOOK_TOOL,LOCATION_TOOL,PLACES_TOOL,ROUTE_TOOL].map(tool=>tool.name);
 const briefed=TOOL_BRIEFS.flatMap(brief=>brief.tools);
 
 test('every model a call can choose has its traits, and every trait has a known value',()=>{
@@ -130,4 +130,17 @@ test('Ultra and X own their tool turns, including when another voice takes the c
   assert.equal(camera.visualSubjects,'judged');
   assert.ok(!camera.ownsToolTurns);
   for(const id of ['seeduplex','grok','seedrealtime'])assert.equal(modelTraits(id).explains,'lesson',id);
+});
+
+test('delegation receives the original definitions before the first board and the board tool afterwards',async()=>{
+  const {withBoardRoute}=await import('./tools.mjs');
+  const input={tools:[BOARD_REQUEST,...TOOLS],notes:'常规任务',screen:'已有照片'};
+  const normal=withBoardRoute(input,false);
+  assert.deepEqual(normal,{...input,tools:TOOLS});
+  assert.equal(withBoardRoute(normal,true),normal);
+  const active=withBoardRoute(input,true);
+  assert(active.notes.includes('ask_board'));
+  assert(active.tools.find(t=>t.name==='show_content').description.includes('ask_board'));
+  assert.equal(active.tools.filter(t=>t.name==='ask_board').length,1);
+  assert(!normal.tools.find(t=>t.name==='show_content').description.includes('ask_board'));
 });

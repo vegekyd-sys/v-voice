@@ -58,24 +58,38 @@ const QUESTION = Object.freeze({
   instructions: 'V 是通话里的语音助手。topic 是 V 刚才想好并说出来的那段看法所讲的事，turn 是来电者刚说的话（语音识别，可能有错字），dialogue 是最近几轮对话。只判断来电者这一句，不评价 V 怎么答的。',
 });
 
+// In longer SeedRealtime calls the model sometimes said it would start a
+// new lesson, then closed its reply without doing so. Only check a short
+// acknowledgement on an explicit board request once that reply has closed.
+// One Decisions predicate is one request. No call on ordinary answers.
+const NEW_LESSON = Object.freeze({
+  type: 'noul',
+  predicate: '来电者明确要求在讲解画面上讲一个新内容，而 V 只答应要讲、还没讲吗？',
+  instructions: 'turn 是用户最新一句话，said 是 V 对这句话的全部回答。仅在用户明确要求现在讲一个新主题并在画面上展示流程、清单、对比等，而且 V 只简短承诺接下来讲时答是。回答里已有实际内容、提出澄清、表示不能做、查询或读已有内容、指点、翻页、改动、接着上文解释、讨论功能、让别人讲、叫停、否定、要制作或发送文件均答否。',
+});
+const asksForDisplay = text => /讲解页|讲解板|白板|画面上|屏幕上/u.test(text);
+const onlyPromised = text => text.length <= 24 && /讲|整理|列|说清楚/u.test(text) && !/[?？]|[。！!].+|不能|不了|不用|不讲|没法|已经|好了/u.test(text);
+
 /** `evaluate(state, {discussion: question}, signal)`: a Decisions evaluator (floor-judge.mjs createOpenAIDecisionEvaluator). */
 // (Threshold 0.4: on the 12-12 calls and probes, discussion turns scored 0.43-0.99 and "哎。" 0.05; two plain follow-ups,
 // "有没有更厉害的" and "还有什么人群可以去试", scored 0.44 and 0.43.)
 export function createDiscussionJudge({evaluate, threshold = 0.4, timeoutMs = 2500, now = () => performance.now()} = {}) {
   if (typeof evaluate !== 'function') throw Error('a decision evaluator is required');
-  return async function judge({topic = '', turn = '', dialogue = ''} = {}) {
+  return async function judge({topic = '', turn = '', dialogue = '', acknowledgement = ''} = {}) {
     const started = now(), controller = new AbortController();
     let timer;
     try {
+      const name = acknowledgement ? 'newLesson' : 'discussion';
+      const state = acknowledgement ? {turn: String(turn).slice(0, 400), said: acknowledgement} :
+        {purpose: '判断来电者这一句是不是在接着刚才的讨论往下谈、需要 V 再想一想。只做判断，不生成回复，不执行任何操作。',
+          topic: String(topic).slice(0, 200), turn: String(turn).slice(0, 400), dialogue: String(dialogue).slice(-900)};
       const raw = await Promise.race([
-        evaluate({purpose: '判断来电者这一句是不是在接着刚才的讨论往下谈、需要 V 再想一想。只做判断，不生成回复，不执行任何操作。',
-          topic: String(topic).slice(0, 200), turn: String(turn).slice(0, 400), dialogue: String(dialogue).slice(-900)},
-        {discussion: {type: 'noul', ...QUESTION}}, controller.signal),
+        evaluate(state, {[name]: acknowledgement ? NEW_LESSON : {type: 'noul', ...QUESTION}}, controller.signal),
         new Promise(resolve => { timer = setTimeout(() => { controller.abort(); resolve(null); }, timeoutMs); }),
       ]);
-      const answer = raw?.answers?.discussion, value = answer?.type === 'noul' ? answer.noul : null;
+      const answer = raw?.answers?.[name], value = answer?.type === 'noul' ? answer.noul : null;
       const probability = Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
-      return {discussion: probability == null ? null : probability >= threshold, probability, ms: Math.round(now() - started)};
+      return {[name]: probability == null ? null : probability >= (acknowledgement ? 0.85 : threshold), probability, ms: Math.round(now() - started)};
     } catch { return {discussion: null, probability: null, ms: Math.round(now() - started)}; } finally { clearTimeout(timer); }
   };
 }
@@ -88,7 +102,7 @@ export function createDiscussionJudge({evaluate, threshold = 0.4, timeoutMs = 25
  * it said no more than a short line and nothing called the writer. Each turn is logged once its verdict and its outcome
  * are known: `discussion.turn` {discussion, probability, ms, toWriter, started}.
  */
-export function createDiscussionWatch({judge = null, audit = () => {}, dialogue = () => '', start = null, state = () => ({}), shortChars = SHORT_REPLY_CHARS} = {}) {
+export function createDiscussionWatch({judge = null, audit = () => {}, dialogue = () => '', start = null, state = () => ({}), shortChars = SHORT_REPLY_CHARS, recoverBoard = false} = {}) {
   let topic = null, open = null, turns = 0;
   const report = entry => {
     if (entry.reported || !entry.done || entry.verdict === undefined) return;
@@ -102,9 +116,11 @@ export function createDiscussionWatch({judge = null, audit = () => {}, dialogue 
     user(text) {
       finish();
       const value = String(text ?? '').trim();
-      if (!topic || !value) return;
-      const entry = open = {n: ++turns, text: value, said: '', toWriter: false, started: false, done: false, verdict: judge ? undefined : null};
-      if (!judge) return;
+      if (!value) return;
+      const checkBoard = recoverBoard && judge && asksForDisplay(value);
+      if (!topic && !checkBoard) return;
+      const entry = open = {n: ++turns, checkBoard, text: value, said: '', toWriter: false, started: false, done: false, verdict: judge && topic ? undefined : null};
+      if (!judge || !topic) return;
       Promise.resolve().then(() => judge({topic, turn: value, dialogue: String(dialogue() ?? '')})).catch(() => null)
         .then(verdict => { entry.verdict = verdict ?? null; report(entry); });
     },
@@ -112,16 +128,32 @@ export function createDiscussionWatch({judge = null, audit = () => {}, dialogue 
     /** V used another tool this turn (a lookup, a hand-on): its reply is its own, and is left alone. */
     acted() { if (open) open.acted = true; },
     said(text) { if (open && !open.toWriter) open.said += String(text ?? '').trim(); },
+    // Never turn silence, a cancelled reply or a mid-sentence transcript into a new lesson.
+    replyDone(status) { if (open?.checkBoard) { open.completed = status === 'completed'; if (!open.completed) open.interrupted = true; } },
+    interrupt() { if (open?.checkBoard) open.interrupted = true; },
     /** Whether this turn may still be taken by the writer: another check (task-promise.mjs) waits for it. */
-    holds() { return Boolean(start && open && !open.toWriter && !open.started && !open.acted && open.verdict === undefined); },
+    holds() { return Boolean(start && open && !open.toWriter && !open.started && !open.acted && (open.verdict === undefined || open.checking)); },
     tick() {
       const entry = open;
-      if (!start || !entry || entry.toWriter || entry.started || entry.acted || entry.verdict?.discussion !== true) return;
+      if (!start || !entry || entry.toWriter || entry.started || entry.acted) return;
+      const retry = entry.verdict?.discussion !== true;
+      if (retry && (!entry.checkBoard || !entry.completed || entry.interrupted || entry.verdict === undefined ||
+          entry.checking || entry.checked === false || (entry.checked && entry.acknowledgement !== entry.said) || !onlyPromised(entry.said))) return;
       const now = state() ?? {};
       if (now.current === false || now.ending || now.busy || now.replyOpen || now.userSpeaking) return;
+      if (retry && !entry.checked) {
+        entry.checking = true;
+        const acknowledgement = entry.acknowledgement = entry.said;
+        Promise.resolve().then(() => judge({turn: entry.text, acknowledgement})).catch(() => null).then(result => {
+          entry.checking = false;
+          entry.checked = result?.newLesson === true && entry.said === acknowledgement;
+          audit({type:'discussion.lesson-check',turn:entry.n,confirmed:entry.checked,ms:result?.ms??null});
+        });
+        return;
+      }
       if (Array.from(entry.said).length > shortChars) return;
       entry.started = entry.toWriter = true;
-      start({turn: entry.text, said: entry.said});
+      start({turn: entry.text, said: entry.said, ...(retry ? {newLesson: true, valid: () => open === entry && !entry.interrupted} : {})});
     },
     close() { finish(); },
   };

@@ -126,6 +126,21 @@ test('a list\'s pictures are each looked at by themselves, with the clauses abou
   assert.equal(asked.length, 3);
 });
 
+test('four pictured options get distinct shot ids per batch, including the final single picture',async()=>{
+  const names=['风车','水车','马车','汽车'];
+  const block={id:'vehicles',t:'versus',sides:names.map(h=>({h,img:h})),items:[{h:'动力',cells:['风','水','马','油'],cue:0}]};
+  const asked=[];
+  const complete=async function*(){yield lines({op:'scene',title:'不同动力'}, {op:'put',block});};
+  const eye={find:async img=>({bytes:Buffer.from(img),type:'image/png'}),see:async({shots})=>{
+    asked.push(shots.map(s=>s.id).join(''));
+    return shots.map(s=>({...(shots.length>1&&{on:s.id}),box:[1,1,100,180],kind:'ring',h:s.h,q:'看看动力'}));
+  }};
+  const d=createBoardDirector({complete,eye,stream});
+  await d.run({owner:'c',trigger:'assistant_end',turns:[{role:'user',text:'比较四种车'},{role:'assistant',text:'看看动力，风车靠风，水车靠水，马车靠马，汽车靠油。'}]});
+  assert.deepEqual(asked.sort(),['a','abc']);
+  assert.deepEqual(d.scene('c').pins.map(pin=>pin.img).sort(),names.sort());
+});
+
 test('the places pinned on a picture go when the picture does', async () => {
   // (Drawn again for the caller's next turn: within one answer a thing keeps its picture, see board-director.test.mjs.)
   const pages = [lines({op: 'scene', title: '展品'}, {op: 'put', block: {id: 'l', t: 'list', items: [{id: 'a', h: '翠玉白菜', img: '翠玉白菜', cue: 0}, {id: 'b', h: '肉形石', img: '肉形石', cue: 1}]}}),

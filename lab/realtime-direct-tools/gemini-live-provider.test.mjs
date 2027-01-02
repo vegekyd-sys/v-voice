@@ -124,6 +124,62 @@ test('Gemini suppresses a repeated streamed sentence in both App captions and th
   bridge.close();
 });
 
+test('Gemini keeps a malformed extra transcript out of live words, the final turn and the next reply',async()=>{
+  const partials=[],finals=[];
+  const {bridge,ws}=await fixture({onTranscript:(role,text,final)=>(final?finals:partials).push(text)});
+  const output=text=>ws.receive({serverContent:{outputTranscription:{text}}});
+  const done=()=>ws.receive({serverContent:{turnComplete:true}});
+  output('七天。</th'); output('ought>'); output('unspoken extra words'); done();
+  assert.equal(partials.join(''),'七天。');
+  assert.equal(bridge.lastWords().assistant,'七天。');
+  output('2 <'); output(' 3'); done();
+  output('好的。</thought>extra'); done();
+  assert.deepEqual(finals,['七天。','2 < 3','好的。']);
+  assert.equal(partials.join(''),finals.join(''));
+  bridge.close();
+});
+
+test('Gemini keeps a long unspoken formatted tail out of the board, history and next answer',async()=>{
+  const partials=[], finals=[], pcm=[];
+  const {bridge,ws}=await fixture({
+    onAudio:b=>pcm.push(b.length),
+    onTranscript:(role,text,final)=>(final?finals:partials).push(text),
+  });
+  const send=text=>ws.receive({serverContent:{outputTranscription:{text}}});
+  const sound=bytes=>ws.receive({serverContent:{modelTurn:{parts:[{inlineData:{
+    mimeType:'audio/pcm;rate=24000',data:Buffer.alloc(bytes).toString('base64'),
+  }}]}}});
+  const finish=()=>ws.receive({serverContent:{turnComplete:true}});
+  const list='Itinerary for tomorrow:\n1. **Morning:** Visit the park and the lake.\n2. **Afternoon:** Walk to the museum and meet at the gate.';
+  sound(36000);send('四。');send(list);send('extra');
+  assert.deepEqual(pcm,[36000]);
+  assert.deepEqual(partials,['四。']);
+  assert.equal(bridge.lastWords().assistant,'四。');
+  finish();
+  assert.deepEqual(finals,['四。']);
+  assert.equal(bridge.lastWords().assistant,'四。');
+  send('蓝色。');finish();
+  assert.deepEqual(finals,['四。','蓝色。']);
+  // An actual spoken list releases when its audio arrives, without waiting for turnComplete.
+  send('Here is the plan.');send(list);
+  assert.equal(partials.at(-1),'Here is the plan.');
+  sound(144000);
+  assert.equal(partials.at(-1),list);
+  finish();
+  assert.equal(finals.at(-1),'Here is the plan.'+list);
+  assert.deepEqual(pcm,[36000,144000]);
+  bridge.close();
+});
+
+test('a Gemini lesson already being acknowledged does not ask for another preamble',async()=>{
+  const {bridge,ws}=await fixture({tools:[{name:'explain_on_board'},{name:'ask_board'}]});
+  ws.receive({serverContent:{outputTranscription:{text:'我来讲一讲。'}}});
+  ws.receive({toolCall:{functionCalls:[{id:'intro',name:'explain_on_board',args:{}}]}});
+  bridge.beginBackgroundTool('intro','水循环');
+  assert.match(ws.sent.at(-1).toolResponse.functionResponses[0].response.instruction,/不再说话/u);
+  bridge.close();
+});
+
 test('Gemini respects a non-Chinese transcription language even for shared Han characters',async () => {
   const captions = [];
   const {bridge,ws} = await fixture({onTranscript:(role,text,final)=>captions.push({text,final})});
@@ -248,5 +304,38 @@ test('V\'s reply is open until the service completes the turn, then closed is sa
   ws.receive({serverContent:{turnComplete:true}});
   assert.equal(bridge.replyOpen(),false);assert.equal(closed,1);
   ws.receive({serverContent:{turnComplete:true}});assert.equal(closed,1,'no reply, nothing to close');
+  bridge.close();
+});
+
+test('a Gemini lesson with board follow-ups waits for its script without changing other tool replies',async()=>{
+  for(const active of [false,true]){
+    const {bridge,ws}=await fixture({tools:[{name:'explain_on_board'},...active?[{name:'ask_board'}]:[]]});
+    ws.receive({toolCall:{functionCalls:[{id:'lesson',name:'explain_on_board',args:{}}]}});
+    bridge.beginBackgroundTool('lesson','水循环');
+    const result=ws.sent.at(-1).toolResponse.functionResponses[0].response;
+    assert.equal(result.instruction.includes('等讲稿'),active);
+    assert.equal(result.status,'working');
+    bridge.completeBackgroundTool('lesson',{result:'水受热会蒸发。'});
+    assert.match(ws.sent.at(-1).realtimeInput.text,/水受热会蒸发/u);
+    bridge.close();
+  }
+});
+
+test('Gemini does not replace a finished spoken price with an isolated trailing Markdown marker',async()=>{
+  const parts=[],finals=[];
+  const {bridge,ws}=await fixture({onTranscript:(role,text,final)=>(final?finals:parts).push(text)});
+  const send=text=>ws.receive({serverContent:{outputTranscription:{text}}});
+  const end=()=>ws.receive({serverContent:{turnComplete:true}});
+  send('150。');send('__');
+  assert.deepEqual(parts,['150。']);
+  assert.equal(bridge.lastWords().assistant,'150。');
+  end();
+  assert.equal(bridge.lastWords().history.at(-1).text,'150。');
+  send('好。_');send('_');end();
+  send('代码。');send('__');send('init__');end();
+  send('__这是重点。');send('__');end();
+  send('变量 foo');send('__');send('bar。');end();
+  assert.deepEqual(finals,['150。','好。','代码。__init__','__这是重点。__','变量 foo__bar。']);
+  assert.equal(parts.slice(0,4).join(''),'150。好。代码。__init__');
   bridge.close();
 });

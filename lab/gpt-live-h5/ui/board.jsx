@@ -2,14 +2,15 @@
 // pieces of paper; V's pen (the one strong colour) rings, underlines and ticks
 // things as its voice reaches them, and items V has written but not yet said
 // stay in pencil. Renders a scene from board-scene.mjs. Every string is plain
-// text; nothing written by the director model is interpreted as markup.
+// text. Editable sections are checked data trees, never raw HTML.
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {BoardApp} from './board-app.jsx';
+import {markupTargets, normalizeMarkup, paperProps} from '../board-markup.mjs';
 import {modelStep} from '../board-model.mjs';
-import {placeCards, scenePictures, edgeId, flowArrangement, flowGeometry, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
+import {photoName, placeCards, scenePictures, edgeId, flowArrangement, flowGeometry, galleryLayout, heroPhoto, markedBlocks, scalePositions} from '../board-scene.mjs';
 import {MARK_PATHS, arrow, fitPath, pointer, ring, tilt, underline} from '../board-sketch.mjs';
 import {arcAnchor, arcPath, axesLayout, compileFormula, dotLayout, formulaPath, graphAnchor, seriesPoints, smoothPath} from '../board-plot.mjs';
-import {createZoomHold, fitZoom, galleryBudget, wideBoardScale} from '../board-fit.mjs';
+import {comparisonBands, createZoomHold, fitZoom, galleryBudget, gridSpace, wideBoardScale} from '../board-fit.mjs';
 import {Work} from './board-work.jsx';
 import {Viewer, pagePictures} from './board-viewer.jsx';
 import {googleViewport, spreadPins} from '../google-viewport.mjs';
@@ -47,7 +48,7 @@ const leads = kind => kind === 'check' || kind === 'cross' || kind === 'star';
 // pen pointing at the one V is on now. (A plain function, safe inside loops.)
 function itemState(view, block, item) {
   const id = `${block.id}/${item.id}`;
-  return {id, now: view.focus === id, props: {'data-ink': String(!view.ahead.has(id)), 'data-now': view.focus === id || undefined, 'data-anchored': item.q ? 'true' : undefined}};
+  return {id, now: view.focus === id, props: {'data-ink': String(!view.ahead.has(id)), 'data-now': view.focus === id || undefined, 'data-reveal': view.reveal?.id === id && !view.reveal.cell || undefined, 'data-direct': view.guide?.id === id && !view.guide.cell && view.guide.pin == null || undefined, 'data-anchored': item.q ? 'true' : undefined}};
 }
 // A few words V wants to stand out are written between two asterisks; the page
 // goes over them with the highlighter. A stray asterisk is not shown.
@@ -96,7 +97,10 @@ function handRing(cx, cy, rx, ry, seed) {
 // picture never fills with old circles. `ratio` is the picture's own shape: it is shown whole inside its
 // frame, and a place is a part of the picture, not of the frame. Nothing is drawn on a picture too
 // small to point at.
-function Pins({pins, ratio, view}) {
+// The viewer reuses the checked React artwork of this placement. The same
+// asset printed elsewhere can have different annotations. No DOM parsing.
+const inkByPlane=new WeakMap();
+function Pins({pins, ratio, view, artwork}) {
   const ref = useRef(null);
   const [size, setSize] = useState(null);
   useLayoutEffect(() => {
@@ -109,16 +113,17 @@ function Pins({pins, ratio, view}) {
     return () => observer.disconnect();
   }, []);
   let drawn = null;
-  if (size && size.width >= 100) {
+  if (size && (artwork || size.width >= 100 || size.width >= 24 && view.guide && pins.includes(view.pin))) {
     const w = Math.min(size.width, size.height * ratio), h = w / ratio, x = (size.width - w) / 2, y = (size.height - h) / 2;
     const box = pin => ({x1: x + pin.box[0] / 1000 * w, y1: y + pin.box[1] / 1000 * h, x2: x + pin.box[2] / 1000 * w, y2: y + pin.box[3] / 1000 * h});
     const on = pins.includes(view.pin) ? view.pin : null, at = on && box(on);
     drawn = (
       <>
+        {artwork && <span className="paper-ink-plane" ref={el=>{if(el)inkByPlane.set(el,artwork);}} style={{left:x,top:y,width:w,height:h}}>{artwork}</span>}
         <svg viewBox={`0 0 ${size.width} ${size.height}`} aria-hidden="true">
           {pins.filter(pin => pin.kind === 'ring').map((pin, index) => { const b = box(pin); return <path key={index} className="board-pin-ring" pathLength="1" data-on={pin === on || undefined} d={handRing((b.x1 + b.x2) / 2, (b.y1 + b.y2) / 2, Math.max(12, (b.x2 - b.x1) / 2 + 5), Math.max(12, (b.y2 - b.y1) / 2 + 5), pin.q)} />; })}
         </svg>
-        {pins.filter(pin => pin.h).map((pin, index) => { const b = box(pin), above = b.y1 > 44; return <span key={index} className="board-pin-tag" data-on={pin === on || undefined} data-below={!above || undefined} style={{left: Math.min(size.width - 40, Math.max(40, (b.x1 + b.x2) / 2)), top: above ? b.y1 - 12 : b.y2 + 12}}>{pin.h}</span>; })}
+        {size.width >= 100 && pins.filter(pin => pin.h).map((pin, index) => { const b = box(pin), above = b.y1 > 44; return <span key={index} className="board-pin-tag" data-on={pin === on || undefined} data-below={!above || undefined} style={{left: Math.min(size.width - 40, Math.max(40, (b.x1 + b.x2) / 2)), top: above ? b.y1 - 12 : b.y2 + 12}}>{pin.h}</span>; })}
         {at && <i className="board-pin-aim" data-aim="true" style={on.kind === 'point' ? {left: (at.x1 + at.x2) / 2, top: (at.y1 + at.y2) / 2} : {left: (at.x1 + at.x2) / 2 + (at.x2 - at.x1) * .36 + 4, top: (at.y1 + at.y2) / 2 + (at.y2 - at.y1) * .36 + 4}} />}
       </>
     );
@@ -126,7 +131,7 @@ function Pins({pins, ratio, view}) {
   return <span className="board-pins" ref={ref}>{drawn}</span>;
 }
 // (`open`: shown large, where it is; `onOpen`: a tap on the small picture opens it there instead of over the page.)
-function Thumb({query, name, view, seed, onGone, onShape, open = false, onOpen = null}) {
+function Thumb({query, name, view, seed, artwork, onGone, onShape, open = false, onOpen = null}) {
   const [src, setSrc] = useState(null);
   const [gone, setGone] = useState(false);
   const [ratio, setRatio] = useState(0);
@@ -139,15 +144,19 @@ function Thumb({query, name, view, seed, onGone, onShape, open = false, onOpen =
     Promise.resolve(view.loadPhoto?.(query)).then(url => { if (live) { if (url) setSrc(url); else lost(); } }, lost);
     return () => { live = false; };
   }, [query, version]);
-  if (gone) return null;
+  if (gone || view.photos?.get?.(query)?.wrong) return null;
   // (Picked by the caller: the one V takes "this one" to be.)
   const picked = Boolean(view.picked) && view.photos?.get?.(query)?.id === view.picked;
-  const pins = (view.pins ?? []).filter(pin => pin.img === query);
-  const act = onOpen && !open && src ? {role: 'button', tabIndex: 0, 'aria-label': `放大：${plain(name ?? query)}`, 'data-enlarge': 'true', onClick: onOpen, onKeyDown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(); } }} : opener(view.enlarge, src, name ?? query, {query});
+  // The same source can be printed several times. A directed landmark
+  // must create only one aim and one ring, on the addressed instance.
+  const owner=seed.replace(/:side\d+$/u,'');
+  const pins = (view.pins ?? []).filter(pin => pin.img === query &&
+    (!view.guide || pin!==view.pin || view.guide.id===owner));
+  const act = onOpen && !open && src ? {role: 'button', tabIndex: 0, 'aria-label': `放大：${plain(name ?? photoName(query))}`, 'data-enlarge': 'true', onClick: onOpen, onKeyDown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(); } }} : opener(view.enlarge, src, name ?? photoName(query), {query});
   return (
-    <span className="board-thumb" data-ready={String(Boolean(src))} data-open={open || undefined} data-picked={picked || undefined} data-pinned={pins.length ? 'true' : undefined} style={{'--tilt': open ? '0deg' : tilt(seed + ':img', 3) + 'deg', ...(ratio ? {'--shape': Math.min(2.2, Math.max(.6, ratio))} : {})}} {...act}>
-      {src && <img src={src} alt={query} decoding="async" onLoad={event => { const {naturalWidth: width, naturalHeight: height} = event.currentTarget; if (width && height) { setRatio(width / height); onShape?.(width / height); } }} />}
-      {src && ratio > 0 && pins.length > 0 && <Pins pins={pins} ratio={ratio} view={view} />}
+    <span className="board-thumb" data-ready={String(Boolean(src))} data-open={open || undefined} data-picked={picked || undefined} data-pinned={pins.length ? 'true' : undefined} data-guided={view.guide && pins.includes(view.pin) || undefined} style={{'--tilt': open ? '0deg' : tilt(seed + ':img', 3) + 'deg', ...(ratio ? {'--shape': Math.min(2.2, Math.max(.6, ratio))} : {})}} {...act}>
+      {src && <img src={src} alt={photoName(query)} decoding="async" onLoad={event => { const {naturalWidth: width, naturalHeight: height} = event.currentTarget; if (width && height) { setRatio(width / height); onShape?.(width / height); } }} />}
+      {src && ratio > 0 && (pins.length > 0 || artwork) && <Pins pins={pins} ratio={ratio} view={view} artwork={artwork} />}
     </span>
   );
 }
@@ -219,7 +228,7 @@ const sameTitle = (a, b) => Boolean(a && b && String(a).replace(/\s/gu, '') === 
 // Keep the original lesson heading when embedded, or the program's own
 // title when it was the first thing on a blank sheet.
 const sheetHeading = (scene, app) => app ? (!app.fromBlank && app.page?.title) || app.title : scene.title;
-const Heading = ({block}) => block.h ? <h3 className="board-h">{block.h}</h3> : null;
+const Heading = ({block}) => block.h ? <h3 className="board-h"><span>{block.h}</span></h3> : null;
 
 function List({block, view, ordered}) {
   if (block.look === 'gallery' && !ordered) return <Gallery block={block} view={view} />;
@@ -343,6 +352,11 @@ function Gallery({block, view}) {
 }
 
 const CARD_TONES = ['lilac', 'butter', 'sky', 'peach'];
+function cellTargets(view, block, row, column) {
+  const at = g => g?.cell && g.id.split('/')[0] === block.id && g.cell[0] === row && g.cell[1] === column || undefined;
+  return {'data-direct':at(view.guide), 'data-reveal':at(view.reveal)};
+}
+
 function Compare({block, view}) {
   return (
     <>
@@ -358,7 +372,7 @@ function Compare({block, view}) {
                 <Key item={col} seed={state.id}>{col.icon ? col.icon + ' ' : ''}{em(col.h)}</Key>
                 {col.tag && <em style={{'--tilt': tilt(state.id + ':tag', 5) - 4 + 'deg'}}>{col.tag}</em>}
               </header>
-              <ul>{col.points.map((point, at) => <li key={at}>{em(point)}</li>)}</ul>
+              <ul>{col.points.map((point, at) => <li key={at} {...cellTargets(view,block,index,at)}>{em(point)}</li>)}</ul>
             </section>
           );
         })}
@@ -408,14 +422,14 @@ function Bars({block, view}) {
   );
 }
 
-function Table({block}) {
+function Table({block, view}) {
   return (
     <>
       <Heading block={block} />
-      <div className="board-table-scroll">
+      <div className="board-table-scroll" data-preferred={gridSpace(block).preferred}>
         <table className="board-table">
-          <thead><tr>{block.cols.map((col, index) => <th key={index} scope="col">{col}</th>)}</tr></thead>
-          <tbody>{block.rows.map((row, at) => <tr key={at}>{row.map((cell, index) => index ? <td key={index}>{cell}</td> : <th key={index} scope="row">{cell}</th>)}</tr>)}</tbody>
+          <thead><tr>{block.cols.map((col, index) => <th key={index} {...cellTargets(view,block,-1,index)} scope="col"><span>{col}</span></th>)}</tr></thead>
+          <tbody>{block.rows.map((row, at) => <tr key={at}>{row.map((cell, index) => index ? <td key={index} {...cellTargets(view,block,at,index)}><span>{cell}</span></td> : <th key={index} {...cellTargets(view,block,at,index)} scope="row"><span>{cell}</span></th>)}</tr>)}</tbody>
         </table>
       </div>
     </>
@@ -573,15 +587,17 @@ function Timeline({block, view}) {
 }
 
 function Versus({block, view}) {
-  const count = block.sides.length;
+  const count = block.sides.length, [ref, width] = useWidth();
+  const space = gridSpace(block), pair = count === 2;
+  const bands = comparisonBands(count, space, width);
   const side = (value, index) => (
-    <div key={index} className="board-vs-side" data-tone={CARD_TONES[index % CARD_TONES.length]} style={{'--tilt': tilt(block.id + ':side' + index, 1.4) + 'deg'}}>
+    <div key={index} className="board-vs-side" {...cellTargets(view,block,-1,index)} data-tone={CARD_TONES[index % CARD_TONES.length]} style={{'--tilt': tilt(block.id + ':side' + index, 1.4) + 'deg'}}>
       {value.img && <Thumb query={value.img} name={value.h} view={view} seed={block.id + ':side' + index} />}
       <strong>{value.icon && !value.img ? value.icon + ' ' : ''}{em(value.h)}</strong>
     </div>
   );
   const cell = (row, index) => (
-    <span key={index} className="board-vs-cell" data-win={row.win === index || undefined} data-lose={row.win !== undefined && row.win !== index || undefined}>
+    <span key={index} className="board-vs-cell" {...cellTargets(view,block,block.items.indexOf(row),index)} data-win={row.win === index || undefined} data-lose={row.win !== undefined && row.win !== index || undefined}>
       <span>{em(row.cells[index])}</span>
       {row.win === index && <Mark kind="check" seed={`${block.id}/${row.id}:win`} />}
     </span>
@@ -589,17 +605,27 @@ function Versus({block, view}) {
   return (
     <>
       <Heading block={block} />
-      <div className="board-versus" data-sides={count}>
-        <header>
-          {count === 2 ? <>{side(block.sides[0], 0)}<em>vs</em>{side(block.sides[1], 1)}</> : <><span />{block.sides.map(side)}</>}
-        </header>
-        {block.items.map(row => {
-          const state = itemState(view, block, row), key = <b className="board-vs-key"><Key item={row} seed={state.id}>{row.icon ? row.icon + ' ' : ''}{em(row.h)}</Key></b>;
-          return (
-            <div key={row.id} className="board-piece board-vs-row" {...state.props}>
-              {count === 2 ? <>{cell(row, 0)}{key}{cell(row, 1)}</> : <>{key}{row.cells.map((_, index) => cell(row, index))}</>}
-            </div>
-          );
+      <div ref={ref} className={pair ? 'board-versus' : 'board-versus board-matrix'} data-sides={count}
+        data-preferred={pair ? undefined : space.preferred} style={pair ? undefined : {'--key-width':space.label + 'px'}}>
+        {bands.map((indices, band) => {
+          const content = <>
+            <header>
+              {pair ? <>{side(block.sides[0], 0)}<em>vs</em>{side(block.sides[1], 1)}</> :
+                <><span />{indices.map(i => side(block.sides[i], i))}</>}
+            </header>
+            {block.items.map(row => {
+              const state = itemState(view, block, row);
+              if (state.now && view.guide?.cell && !indices.includes(view.guide.cell[1])) state.props['data-now'] = undefined;
+              const key = <b className="board-vs-key"><Key item={row} seed={state.id}>{row.icon ? row.icon + ' ' : ''}{em(row.h)}</Key></b>;
+              return (
+                <div key={row.id} className="board-piece board-vs-row" {...state.props} data-direct={band ? undefined : state.props['data-direct']}>
+                  {pair ? <>{cell(row, 0)}{key}{cell(row, 1)}</> : <>{key}{indices.map(i => cell(row, i))}</>}
+                </div>
+              );
+            })}
+          </>;
+          return pair ? <React.Fragment key={band}>{content}</React.Fragment> :
+            <div className="board-vs-band" key={band} style={{'--sides':indices.length}}>{content}</div>;
         })}
       </div>
     </>
@@ -1195,10 +1221,12 @@ function Places({block, view}) {
 function Photo({block, loadPhoto, onMissing, enlarge, view = null}) {
   const [src, setSrc] = useState(null);
   const [ratio, setRatio] = useState(0);
-  const pins = (view?.pins ?? []).filter(pin => pin.img === block.query);
+  const pins = (view?.pins ?? []).filter(pin => pin.img === block.query &&
+    (!view.guide || pin!==view.pin || view.guide.id===block.id));
   // (`version`: the service replaced this picture, it was not the thing. The old one stays until the new one is in;
   // with none, the print is taken away.)
   const version = loadPhoto?.version?.(block.query) ?? 0;
+  const caption = block.caption ?? photoName(block.query);
   useEffect(() => {
     let live = true;
     Promise.resolve(loadPhoto?.(block.query)).then(url => { if (!live) return; if (url) { setSrc(url); setRatio(0); } else onMissing(); }, () => { if (live) onMissing(); });
@@ -1207,11 +1235,11 @@ function Photo({block, loadPhoto, onMissing, enlarge, view = null}) {
   return (
     <>
       <Tape />
-      <div className="board-print" data-ready={String(Boolean(src))} style={ratio ? {'--shape': Math.min(2, Math.max(.7, ratio))} : undefined} {...opener(enlarge, src, block.caption ?? block.query, {query: block.query})}>
-        {src && <img src={src} alt={block.caption ?? block.query} decoding="async" onLoad={event => { const {naturalWidth: width, naturalHeight: height} = event.currentTarget; if (width && height) setRatio(width / height); }} />}
+      <div className="board-print" data-ready={String(Boolean(src))} style={ratio ? {'--shape': Math.min(2, Math.max(.7, ratio))} : undefined} {...opener(enlarge, src, caption, {query: block.query})}>
+        {src && <img src={src} alt={caption} decoding="async" onLoad={event => { const {naturalWidth: width, naturalHeight: height} = event.currentTarget; if (width && height) setRatio(width / height); }} />}
         {src && ratio > 0 && view && pins.length > 0 && <Pins pins={pins} ratio={ratio} view={view} />}
       </div>
-      <figcaption>{block.caption ?? block.query}</figcaption>
+      <figcaption>{caption}</figcaption>
     </>
   );
 }
@@ -1278,7 +1306,8 @@ function Model({block, view}) {
   const host = useRef(null), stage = useRef(null);
   const [failed, setFailed] = useState(() => typeof document === 'undefined');
   // The step V's voice has reached; the caller may look back at an earlier one until V moves on.
-  const reached = modelStep(block, view.ahead);
+  const directed = view.guide ? block.items.findIndex(item => view.guide.id === block.id + '/' + item.id) : -1;
+  const reached = directed >= 0 ? directed : modelStep(block, view.ahead);
   const [picked, setPicked] = useState(null);
   useEffect(() => setPicked(null), [reached]);
   const step = picked ?? reached;
@@ -1319,7 +1348,7 @@ function Model({block, view}) {
       <div className="board-model-stage" ref={host} data-sky={block.bg ?? 'none'} />
       {steps.length > 0 && (
         <div className="board-model-steps">
-          <p className="board-model-say" aria-live="polite">{now?.h ? <><b>{step + 1}</b>{now.h}</> : ' '}</p>
+          <p className="board-model-say" aria-live="polite">{now?.h ? <span data-direct={directed >= 0 && directed === step || undefined}><b>{step + 1}</b>{now.h}</span> : ' '}</p>
           <div className="board-model-dots" role="group" aria-label="步骤">
             {steps.map((item, index) => {
               const state = itemState(view, block, item), ink = !view.ahead.has(state.id);
@@ -1333,7 +1362,105 @@ function Model({block, view}) {
   );
 }
 
-const RENDER = {note: Sticky, sticky: Sticky, list: props => <List {...props} />, steps: props => <List {...props} ordered />, compare: Compare, stats: Stats, bars: Bars, table: Table, flow: Flow,
+// The editor can compose a section from scratch. Only its checked tree is
+// mounted. Images use the board's authenticated shelf, gestures and pin layer.
+function PaperImage({item, view, seed, artwork}) {
+  const [lost,setLost]=useState(false);
+  return lost || view.photos?.get?.(item.img)?.wrong
+    ? <small className="paper-missing">{item.h} · 图片暂未显示</small>
+    : <Thumb query={item.img} name={item.h} view={view} seed={seed} artwork={artwork} onGone={()=>setLost(true)}/>;
+}
+
+// Wrap a long comparison into balanced bands, repeating its key column.
+// Spanning headers are kept intact. Each cell remains a pen target in
+// document coordinates irrespective of the actual viewport.
+function PaperTable({node,paint,state}) {
+  const [ref,width]=useWidth();
+  const [,attrs,...body]=node;
+  const rows=body.flatMap(n=>['tbody','thead','tfoot'].includes(n[0])?n.slice(2):[n]).filter(n=>n[0]==='tr');
+  const count=(rows[0]?.length ?? 2)-2;
+  const split=count>3 && rows.every(r=>r.length===count+2 && r.slice(2).every(c=>!c[1]?.colspan && !c[1]?.rowspan));
+  const bands=split ? comparisonBands(count-1,{minimum:94,label:80},width) : [null];
+  const subset=(n,indices)=>{
+    if (n[0]==='tr') return [...n.slice(0,3),...indices.map(i=>n[i+3])];
+    if (['tbody','thead','tfoot'].includes(n[0])) return [...n.slice(0,2),...n.slice(2).map(r=>subset(r,indices))];
+    return n;
+  };
+  const props=paperProps(attrs);
+  return <div ref={ref} className="paper-tables" {...state}>{bands.map((indices,index)=>{
+    // Use the width of this band, even if the board also has other
+    // columns. Keep units and medium-length names legible on one line.
+    const columns=indices ? indices.length+1 : count;
+    const size=width && columns ? Math.min(17,Math.max(13,width/columns/7)) : 17;
+    return <table key={index} {...props} style={{...props.style,'--band-text':size+'px'}}>
+      {body.map((n,i)=>paint(indices ? subset(n,indices) : n,i))}
+    </table>;
+  })}</div>;
+}
+
+// The eye positions the visible drawing. Ignore empty margins around an
+// authored shape. Full-frame overlays keep their original coordinate system.
+function PositionedInk({children,...props}) {
+  const ref=useRef(null);
+  useLayoutEffect(()=>{
+    const svg=ref.current;
+    if (!svg?.getBBox) return;
+    const {x,y,width,height}=svg.getBBox();
+    if (!(width>0 && height>0)) return;
+    const pad=.045*Math.max(width,height);
+    svg.setAttribute('viewBox',[x-pad,y-pad,width+2*pad,height+2*pad].join(' '));
+  },[children]);
+  return <svg {...props} ref={ref} preserveAspectRatio="none">{children}</svg>;
+}
+
+function DocumentSection({block,view}) {
+  const [ref,width]=useWidth();
+  const checked=normalizeMarkup(block);
+  useLayoutEffect(()=>{
+    // Compensate locally for a writer's desktop-only widths, without a
+    // request to the model on resize. The author sees the resulting fit.
+    const host=ref.current;
+    if (!host || !width) return;
+    host.removeAttribute('data-reflow');
+    if (host.scrollWidth>host.clientWidth+4) host.setAttribute('data-reflow','true');
+  },[width,block]);
+  if (!checked) return null;
+  const groups=new Map(markupTargets(block).map(item=>[item.id,itemState(view,block,item).props]));
+  const paint=(node,key,svg=false,artwork)=>{
+    if (Number.isInteger(node)) {
+      const item=checked.items[node], state=itemState(view,block,item);
+      return svg ? <tspan key={key} {...state.props}>{item.h}</tspan> :
+        <span key={key} className="paper-word" {...state.props}>{em(item.h)}</span>;
+    }
+    const [tag,attrs,...children]=node;
+    const state=groups.get(attrs.id);
+    if (tag==='table') return <PaperTable key={key} node={node} paint={paint} state={state}/>;
+    const props={...paperProps(attrs),...state};
+    if (tag==='img') {
+      const item=checked.items[children[0]], state=itemState(view,block,item);
+      return <span key={key} {...props} {...state.props} className={'paper-image '+(props.className || '')}>
+        <PaperImage key={item.img+':'+(view.loadPhoto?.version?.(item.img) ?? 0)} item={item} view={view} seed={state.id} artwork={artwork}/>
+      </span>;
+    }
+    if (tag==='svg') props.className='paper-vector '+(props.className ?? '');
+    if (!svg && children.filter(c=>c?.[0]==='img').length===1) {
+      const layers=children.filter(c=>c?.[0]==='svg' &&
+        (c[1]['data-box'] || c[1].class?.split(/\s+/u).includes('overlay')));
+      if (layers.length) {
+        const art=layers.map((c,i)=>paint(c,'layer'+i));
+        return React.createElement(tag,{...props,key},children.map((c,i)=>
+          layers.includes(c) ? null : paint(c,i,false,c?.[0]==='img' ? art : undefined)));
+      }
+    }
+    if (tag==='svg' && attrs['data-box'])
+      return <PositionedInk key={key} {...props}>{children.map((child,i)=>paint(child,i,true))}</PositionedInk>;
+    if (tag==='br' || tag==='hr') return React.createElement(tag,{...props,key});
+    return React.createElement(tag,{...props,key},children.map((child,i)=>paint(child,i,svg || tag==='svg')));
+  };
+  return <div ref={ref} className="board-document">{checked.tree.map((node,i)=>paint(node,i))}</div>;
+}
+
+const RENDER = {html: DocumentSection, note: Sticky, sticky: Sticky, list: props => <List {...props} />, steps: props => <List {...props} ordered />, compare: Compare, stats: Stats, bars: Bars, table: Table, flow: Flow,
   draw: Draw, tiles: Tiles, formula: Formula, timeline: Timeline, versus: Versus, overlap: Overlap, stack: Stack, scale: Scale, stage: Stage,
   places: Places, map: PlaceMap,
   // A 3D model, a step at a time (board-model.mjs).
@@ -1360,7 +1487,7 @@ function useFit(scroller, page, key, galleries) {
       ...Array.from(inner.children, child => child.offsetWidth + 'x' + child.offsetHeight)].join('/');
     const fit = () => {
       if (fitted === geometry()) return;
-      const wide = outer.clientWidth >= 640, least = inner.dataset.widget ? 1 : wide ? .62 : .78, edge = getComputedStyle(outer), room = outer.clientHeight - (parseFloat(edge.paddingTop) || 0) - (parseFloat(edge.paddingBottom) || 0);
+      const wide = outer.clientWidth >= 640, least = inner.dataset.widget ? 1 : inner.querySelector('.board-document') ? .85 : wide ? .62 : .78, edge = getComputedStyle(outer), room = outer.clientHeight - (parseFloat(edge.paddingTop) || 0) - (parseFloat(edge.paddingBottom) || 0);
       // How a page with a canvas is laid out, by the panel's own shape (not the window's: on a desktop the
       // panel is half the window): lying on its side, the canvas on the left and the written blocks beside it;
       // wide but upright, the canvas on top and the blocks two abreast under it; narrow, one under another.
@@ -1379,6 +1506,14 @@ function useFit(scroller, page, key, galleries) {
       const panel = outer.clientWidth + 'x' + room;
       provisional = galleries.size > 0 && galleryPanel !== panel;
       galleryPanel = panel;
+      // Let the table take the page width if a side note would force
+      // short headings or related values onto separate lines. Measure
+      // the natural columns again on a resize or an in-place edit.
+      if (inner.hasAttribute('data-full-grid')) inner.removeAttribute('data-full-grid');
+      if (inner.hasAttribute('data-side') && !inner.dataset.lead && !inner.dataset.widget &&
+          !inner.querySelector(':scope > [data-type="stage"]') &&
+          [...inner.querySelectorAll(':scope > .board-block > [data-preferred]')].some(grid =>
+            grid.clientWidth < Number(grid.dataset.preferred))) inner.toggleAttribute('data-full-grid', true);
       measureGalleries(inner, room, galleries);
       // Three main blocks in one column leave half a wide panel empty: they go two abreast from the start.
       if (wide && !(dense.key === key && dense.on) && inner.querySelectorAll(':scope > .board-block[data-size="wide"]').length >= 3) { setDense({key, on: true}); return; }
@@ -1439,20 +1574,96 @@ function Sheet({scene, app, visible, spoken, loadPhoto, enlarge, caption = '', w
   // (`pin`: the place on a picture V is on, when it is on one; the mark is then on what the picture belongs to.)
   // The place the caller last tapped or swiped to (a map's pin, a place card), held for a while (see placeOn).
   const [chosen, setChosen] = useState({id: '', at: 0, serial: scene.serial});
-  const focus = spoken?.focus || scene.focus;
+  // The caller can ask for a point without a spoken explanation. Hold it
+  // through a short acknowledgment, then give control back to the speech.
+  const [expired, expire] = useState(0);
+  const guide = scene.guide?.rev === scene.rev && expired !== scene.rev ? scene.guide : null;
+  useEffect(() => {
+    if (!guide) return;
+    const timer = setTimeout(() => expire(scene.rev), 8000);
+    return () => clearTimeout(timer);
+  }, [guide?.rev]);
+  const reveal = !guide && scene.reveal?.rev === scene.rev ? scene.reveal : null;
+  const focus = guide?.id || spoken?.focus || scene.focus;
   // A silent board should not jump back to the first card while the caller
   // is inspecting or zooming into a place. Resume following a new spoken cue.
   const inspecting = chosen.focus === focus && scene.blocks.some(b => b.datum === 'wgs84');
   const choice = chosen.serial === scene.serial && (inspecting || Date.now() - chosen.at < HOLD_MS) ? chosen.id : '';
   useEffect(() => { if (!choice || inspecting) return; const timer = setTimeout(() => setChosen(old => ({...old, focus: null})), HOLD_MS - (Date.now() - chosen.at) + 20); return () => clearTimeout(timer); }, [choice, chosen.at, inspecting]);
-  const view = {galleries, lesson: scene.lesson, focus, ahead: new Set(spoken?.ahead ?? []), loadPhoto, enlarge, place: {id: choice, choose: id => setChosen({id, focus, at: Date.now(), serial: scene.serial})}, cards: placeCards(scene),
+  const pins = scene.canvas || guide ? scene.pins ?? [] : [];
+  const shownPins = guide?.pin == null ? pins : pins.map((pin, i) => i === guide.pin ? {...pin, kind:guide.ring ? 'ring' : 'point'} : pin);
+  const view = {galleries, lesson: scene.lesson, guide, reveal, focus, ahead: new Set(spoken?.ahead ?? []), loadPhoto, enlarge, place: {id: choice, choose: id => setChosen({id, focus, at: Date.now(), serial: scene.serial})}, cards: placeCards(scene),
     assets: works?.assets ?? null, photos: works?.photos ?? null, picked: works?.picked ?? '', pick: works?.pick, shown: works?.shown, act: works?.act, autoSound: works?.autoSound, film: works?.film, inline: works?.inline, title: scene.title,
-    canvas: scene.canvas === true, pins: scene.canvas ? scene.pins ?? [] : [], pin: scene.canvas && spoken && spoken.pin >= 0 ? scene.pins?.[spoken.pin] ?? null : null};
+    canvas: scene.canvas === true, pins:shownPins, pin:shownPins[guide ? guide.pin : spoken?.pin] ?? null};
+  if (guide) { view.ahead.delete(guide.id); view.ahead.delete(guide.id.split('/')[0]); }
   // A lone print can lead the canvas, but never reserve a column for a missing image.
   // Keep a live report in place as illustrations arrive. The print can still carry pins.
   const modelled = scene.blocks.some(block => block.t === 'model');
   const print = scene.canvas && !modelled ? heroPhoto(scene) : null;
-  const hero = print && !missing.has(print.query) && !app?.renderDocument ? print : null;
+  const unavailable = query => missing.has(query) || works?.photos?.get?.(query)?.wrong;
+  const hero = print && !unavailable(print.query) && !app?.renderDocument ? print : null;
+  // Reveal a committed edit on its current page, even for a silent
+  // correction. This is one scroll after layout, with no new pointer,
+  // speech cue or persistent focus. Tapping or scrolling takes precedence.
+  const revealed = useRef(null);
+  useEffect(() => {
+    const host=box.current;
+    if (!host || !visible || !reveal || app || revealed.current===reveal.rev) return;
+    const controller=new AbortController();
+    const cancel=()=>{ revealed.current=reveal.rev; controller.abort(); };
+    for (const type of ['pointerdown','wheel','touchstart','keydown'])
+      host.addEventListener(type,cancel,{signal:controller.signal,passive:true});
+    const frame=requestAnimationFrame(()=>{
+      if (controller.signal.aborted) return;
+      cancel();
+      if (host.closest('.board[data-tv-board]:focus-within')) return;
+      const target=host.querySelector('[data-reveal]') ?? host.querySelector('[data-reveal-root]');
+      if (!target) return;
+      const at=target.getBoundingClientRect(), area=host.getBoundingClientRect();
+      const table=target.closest('.board-table-scroll');
+      if (table) {
+        const bounds=table.getBoundingClientRect();
+        if (at.left<bounds.left || at.right>bounds.right) table.scrollLeft+=at.left-bounds.left-(bounds.width-at.width)/2;
+      }
+      // Show the surrounding group when it fits, otherwise lead with
+      // the actual edited item. A new column may sit in a lower band.
+      const group=target.closest('.board-vs-band, .board-block')?.getBoundingClientRect();
+      const spot=group && group.height<=area.height-24 ? group : at;
+      if (spot.top>=area.top+12 && spot.bottom<=area.bottom) return;
+      const offset=Math.max(12,(area.height-spot.height)*0.35);
+      host.scrollTo?.({top:host.scrollTop+spot.top-area.top-offset,behavior:'smooth'});
+    });
+    return ()=>{ cancelAnimationFrame(frame); controller.abort(); };
+  },[visible,reveal?.rev,Boolean(app)]);
+  // Late image dimensions, page fitting and a new table band can all move
+  // a target after the first scroll. Correct only an actual miss, while the
+  // same cue owns the page. The first manual gesture always wins.
+  useEffect(()=>{
+    const host=box.current, body=sheet.current;
+    if (!visible || app || !host || !body || !(guide || reveal) ||
+        host.closest('.board[data-tv-board]:focus-within')) return;
+    const controller=new AbortController();
+    let settle,limit,observer;
+    const check=()=>{
+      const target=guide ? host.querySelector('[data-direct],[data-aim],[data-guided]') :
+        host.querySelector('[data-reveal]') ?? host.querySelector('[data-reveal-root]');
+      if (!target || controller.signal.aborted) return;
+      const a=target.getBoundingClientRect(),b=host.getBoundingClientRect();
+      if (!a.height || !b.height || a.top>=b.top+6 && (a.bottom<=b.bottom-6 || a.height>b.height-24)) return;
+      host.scrollTo?.({top:host.scrollTop+a.top-b.top-Math.max(12,(b.height-a.height)*.32),behavior:'smooth'});
+    };
+    const queue=()=>{clearTimeout(settle);settle=setTimeout(check,405);};
+    const stop=()=>{controller.abort();clearTimeout(settle);clearTimeout(limit);observer?.disconnect();};
+    for (const type of ['pointerdown','wheel','touchstart','keydown'])
+      host.addEventListener(type,stop,{signal:controller.signal,passive:true});
+    host.addEventListener('load',queue,{capture:true,signal:controller.signal});
+    if (typeof ResizeObserver==='function') {
+      observer=new ResizeObserver(queue); observer.observe(body);observer.observe(host);
+    }
+    queue();
+    limit=setTimeout(stop,6500);
+    return stop;
+  },[visible,guide?.rev,reveal?.rev,Boolean(app)]);
   // Only the page V is on follows the voice, and only up and down inside the page: scrollIntoView
   // also scrolled the strip of pages sideways, to whichever page last had a focus, while the board
   // brought the view back to V's page; on a phone the view swung between two pages (11/14).
@@ -1460,38 +1671,55 @@ function Sheet({scene, app, visible, spoken, loadPhoto, enlarge, caption = '', w
     // An interactive sheet is under the caller's hand. Keep highlighting
     // spoken notes, but never scroll the controls away to follow a line.
     if (app) return;
-    const host = box.current, target = spoken && view.focus ? host?.querySelector('[data-now]') : null;
+    const host = box.current, target = guide ? host?.querySelector('[data-direct],[data-aim],[data-guided]') ?? host?.querySelector('[data-now]') : spoken && view.focus ? host?.querySelector('[data-now]') : null;
     if (!host || !target || host.closest('.board[data-tv-board]:focus-within')) return;
     const at = target.getBoundingClientRect(), frame = host.getBoundingClientRect();
-    if (at.top >= frame.top && at.bottom <= frame.bottom) return;
-    const top = host.scrollTop + (at.top < frame.top ? at.top - frame.top - 12 : at.bottom - frame.bottom + 12);
+    const table = guide && target.closest('.board-table-scroll');
+    if (table) {
+      const area = table.getBoundingClientRect();
+      if (at.left < area.left || at.right > area.right) table.scrollLeft += at.left - area.left - (area.width - at.width) / 2;
+    }
+    const margin=guide?.pin!=null ? Math.min(48,Math.max(12,(frame.height-at.height)/2)) : 12;
+    if (at.top >= frame.top + margin && at.bottom <= frame.bottom - margin) return;
+    const top = host.scrollTop + (at.top < frame.top + margin ? at.top - frame.top - margin : at.bottom - frame.bottom + margin);
     host.scrollTo?.({top, behavior: 'smooth'});
   }, [view.focus, scene.rev, Boolean(spoken), Boolean(app)]);
   // The canvas's pointer (scene.canvas): one on the page, where V's voice is - at the place on a
   // photograph the stage marks for it ([data-aim]), else on the written item V is on. It is placed by
   // looking at where that is on the page as laid out (a photograph may arrive, the page may be refitted),
   // and goes away when V stops speaking.
-  const pointer = useRef(null);
+  const pointer = useRef(null), ring = useRef(null);
   useEffect(() => {
     const body = sheet.current, hand = pointer.current;
     if (!body || !hand) return;
-    if (!spoken) { hand.removeAttribute('data-on'); return; }
+    if (!spoken && !guide) { hand.removeAttribute('data-on'); return; }
     const place = () => {
-      const aim = body.querySelector('[data-aim]'), item = aim ? null : body.querySelector('[data-now]');
-      const target = aim ?? item?.querySelector('.board-key-text') ?? item;
+      const aim = body.querySelector('[data-aim]'), item = aim ? null : body.querySelector(guide ? '[data-direct]' : '[data-now]');
+      const heading = guide && !guide.cell && item?.querySelector(':scope > .board-h > span');
+      const target = aim ?? (heading && heading.textContent === guide.label ? heading :
+        guide?.cell ? item?.querySelector(':scope > span, :scope > strong') ?? item : item?.querySelector('.board-key-text') ?? item);
       const frame = body.getBoundingClientRect(), at = target?.getBoundingClientRect();
       if (!at || !frame.width || !frame.height || !aim && !at.width) { hand.removeAttribute('data-on'); return; }
-      const x = aim ? at.left : at.left + Math.min(at.width * .5, 46), y = aim ? at.top : at.top + at.height * .72;
+      if (ring.current) {
+        ring.current.setAttribute('viewBox', [0,0,frame.width,frame.height].join(' '));
+        ring.current.firstElementChild.setAttribute('d', handRing(at.left - frame.left + at.width / 2, at.top - frame.top + at.height / 2, at.width / 2 + 6, at.height / 2 + 4, guide.id));
+      }
+      const x = aim ? at.left : at.left + (guide ? at.width * .82 : Math.min(at.width * .5, 46)), y = aim ? at.top : at.top + at.height * (guide ? .95 : .72);
       hand.style.left = `${((x - frame.left) / frame.width * 100).toFixed(2)}%`;
       hand.style.top = `${((y - frame.top) / frame.height * 100).toFixed(2)}%`;
       hand.setAttribute('data-on', 'true');
     };
     place();
     const timer = setInterval(place, 300);
-    return () => clearInterval(timer);
-  }, [view.focus, scene.rev, Boolean(spoken), Boolean(scene.canvas)]);
+    // A new comparison band can move a target before the next pointer tick.
+    const target = guide?.cell && body.querySelector('[data-direct]');
+    const observer = target && typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null;
+    observer?.observe(body);
+    observer?.observe(target);
+    return () => { clearInterval(timer); observer?.disconnect(); };
+  }, [view.focus, scene.rev, Boolean(spoken), Boolean(scene.canvas), guide?.rev]);
   // Pen marks V has reached are on their items; the others are still to come.
-  const blocks = markedBlocks(scene, view.ahead).filter(block => !(block.t === 'photo' && missing.has(block.query)));
+  const blocks = markedBlocks(scene, view.ahead).filter(block => !(block.t === 'photo' && unavailable(block.query)));
   const diagrams = blocks.filter(b => !SMALL.has(b.t));
   const spread = blocks.length === 3 && !hero && diagrams.every(b =>
     !b.w && ['versus', 'timeline', 'compare', 'flow'].includes(b.t))
@@ -1505,12 +1733,13 @@ function Sheet({scene, app, visible, spoken, loadPhoto, enlarge, caption = '', w
     // (A gallery keeps the whole width: its pictures are what the caller asked to see. So do a map and its cards:
     // paired, the cards were a narrow strip beside the map with the neighbouring card cut off, 12-08.)
     // (A canvas is never paired: on a wide panel it has the left column to itself, see styles.css.)
-    const halves = piece => dense && !SMALL.has(piece.t) && piece.look !== 'gallery' && piece.t !== 'stage' && piece.t !== 'map' && piece.t !== 'places' && piece !== hero;
+    const halves = piece => dense && piece.t !== 'html' && piece.t !== 'table' && !(piece.t === 'versus' && piece.sides.length > 2) && !SMALL.has(piece.t) && piece.look !== 'gallery' && piece.t !== 'stage' && piece.t !== 'map' && piece.t !== 'places' && piece !== hero;
     const width = block.t === 'stage' ? undefined : block.w ?? (halves(block) ? 'half' : undefined), ahead = last?.[0].t === 'stage' ? undefined : last?.[0].w ?? (last && halves(last[0]) ? 'half' : undefined);
     if (width && ahead && last.length < (ahead === 'third' ? 3 : 2)) last.push(block); else rows.push([block]);
   }
   return (
     <div className="board-scroll" ref={box} role="region" aria-live="polite" aria-label="画面内容" tabIndex={0}
+      onScroll={event => { const host=event.currentTarget; host.toggleAttribute('data-scrolled',host.scrollTop>0); }}
       // A tap on the page itself, not on a picture or a control, lets go of the picked thing ("这张" was stuck once picked).
       onClick={event => { if (view.picked && view.pick && !event.target.closest?.('button,a,input,label,[role=button],[data-enlarge],.board-thumb,.board-work-acts')) view.pick(''); }}>
       <div className="board-body" ref={sheet} data-spread={spread}
@@ -1524,7 +1753,8 @@ function Sheet({scene, app, visible, spoken, loadPhoto, enlarge, caption = '', w
         {rows.map(row => row.length > 1
           ? <div key={`${scene.serial}:row:${row[0].id}`} className="board-row" data-n={Math.min(3, row.length)} data-w={row[0].w ?? 'half'}>{row.map(piece)}</div>
           : piece(row[0]))}
-        {scene.canvas && <i className="board-pointer" ref={pointer} aria-hidden="true"><Cursor /></i>}
+        {guide?.ring && guide.pin == null && <svg className="board-direct-ring" ref={ring} key={scene.rev} aria-hidden="true"><path className="board-pin-ring" data-on="true" pathLength="1" /></svg>}
+        {(scene.canvas || guide) && <i className="board-pointer" ref={pointer} aria-hidden="true"><Cursor /></i>}
       </div>
     </div>
   );
@@ -1533,15 +1763,17 @@ function Sheet({scene, app, visible, spoken, loadPhoto, enlarge, caption = '', w
   function piece(block) {
     const key = `${scene.serial}:${block.id}${scene.edits?.[block.id] ? ':' + scene.rev : ''}`, small = SMALL.has(block.t);
     const paper = block.tone ?? PAPER[block.t];
+    const updated = reveal?.id.split('/')[0] === block.id || undefined;
+    const direct = guide?.id === block.id && !guide.cell && guide.pin == null || undefined;
     if (block.t === 'photo') return (
-      <figure key={key} className="board-block board-photo" data-type="photo" data-edit={scene.edits?.[block.id]} data-size={block === hero ? 'wide' : 'small'} data-hero={block === hero || undefined} data-ink={String(!view.ahead.has(block.id))} style={{'--tilt': block === hero ? '0deg' : tilt(key, 3) + 'deg'}}>
-        <Photo block={block} loadPhoto={loadPhoto} enlarge={enlarge} view={block === print ? view : null} onMissing={() => setMissing(old => new Set(old).add(block.query))} />
+      <figure key={key} data-region={block.id} className="board-block board-photo" data-guided={guide?.id===block.id && view.pin?.img === block.query || undefined} data-direct={direct} data-reveal-root={updated} data-type="photo" data-edit={scene.edits?.[block.id]} data-size={block === hero ? 'wide' : 'small'} data-hero={block === hero || undefined} data-ink={String(!view.ahead.has(block.id))} style={{'--tilt': block === hero ? '0deg' : tilt(key, 3) + 'deg'}}>
+        <Photo block={block} loadPhoto={loadPhoto} enlarge={enlarge} view={guide ? guide.id===block.id && view.pin?.img===block.query ? view : null : block===print ? view : null} onMissing={() => setMissing(old => new Set(old).add(block.query))} />
       </figure>
     );
     const View = RENDER[block.t];
     if (!View) return null;
     return (
-      <div key={key} className="board-block" data-type={block.t} data-edit={scene.edits?.[block.id]} data-look={block.look} data-size={small ? 'small' : 'wide'} data-paper={paper} data-ink={view.ahead.has(block.id) ? 'false' : undefined}
+      <div key={key} data-region={block.id} className="board-block" data-direct={direct} data-reveal-root={updated} data-type={block.t} data-edit={scene.edits?.[block.id]} data-look={block.look} data-size={small ? 'small' : 'wide'} data-paper={paper} data-ink={view.ahead.has(block.id) ? 'false' : undefined}
         data-repeat={app && (sameTitle(block.h, scene.title) || sameTitle(block.h, app.title)) || undefined}
         data-held={view.focus.split('/')[0] === block.id || undefined} style={{'--tilt': tilt(key, small ? 2.6 : paper ? .6 : 0) + 'deg'}}>
         <BoardGuard retry={`${key}:${scene.rev}`}><View block={block} view={view} /></BoardGuard>
@@ -1607,7 +1839,8 @@ function Canvas({scene, app, hidden, tv, recordings = [], liveMedia, liveId, liv
   const [viewing, setViewing] = useState(null);
   const look = element => {
     const pictures = pagePictures(element?.closest?.('.board-page')), start = pictures.findIndex(item => item.element === element);
-    if (start >= 0) setViewing({items: pictures.map(({element: from, ...item}) => item), start});
+    if (start >= 0) setViewing({items: pictures.map(({element: from, ...item}) =>
+      ({...item,artwork:inkByPlane.get(from.querySelector('.paper-ink-plane'))})), start});
   };
   const go = index => {
     const strip = track.current;
@@ -1682,13 +1915,39 @@ function Canvas({scene, app, hidden, tv, recordings = [], liveMedia, liveId, liv
           ids.push(id);works.shown?.(id,img.naturalWidth/img.naturalHeight);
         }
       }
-      works.visible(ids);
+      // Alongside the existing visible-photo IDs, report a manual page
+      // change once. Following the voice sends no per-word or per-frame traffic.
+      const board=current.querySelector('.board-scroll');
+      const area=board?.getBoundingClientRect();
+      const inFrame=element=>{
+        const box=element.getBoundingClientRect();
+        return box.width>1 && box.height>1 && box.top<area.bottom-4 && box.bottom>area.top+4 &&
+          box.left<area.right && box.right>area.left && !element.closest('[data-ink="false"]');
+      };
+      const images=[...current.querySelectorAll('.board-thumb img,.board-print img')].filter(img=>img.naturalWidth && img.getClientRects().length);
+      const regions=[...current.querySelectorAll('.board-block[data-region]')];
+      const layout=area?.width && area.height ? {
+        serial:page.serial,version:page.rev,width:board.clientWidth,height:board.clientHeight,
+        blocks:regions.length,images:images.length,onScreen:images.filter(inFrame).length,
+        visible:regions.reduce((mask,element)=>{
+          const index=page.blocks?.findIndex(b=>b.id===element.dataset.region) ?? -1;
+          return index<0 || !inFrame(element) ? mask : mask | (1 << index);
+        },0),
+        overflow:Math.max(0,board.scrollWidth-board.clientWidth),scroll:Math.round(Math.max(0,board.scrollTop)),content:board.scrollHeight,
+      } : undefined;
+      works.visible(ids,page.serial === scene.serial ? 0 : page.serial,layout);
     };
-    report();const observer=new MutationObserver(report);
+    let timer;
+    const schedule=()=>{clearTimeout(timer);timer=setTimeout(report,130);};
+    schedule();const observer=new MutationObserver(schedule);
     observer.observe(current,{subtree:true,childList:true,attributes:true,attributeFilter:['src','data-asset','data-ink']});
-    current.addEventListener('load',report,true);
-    return ()=>{observer.disconnect();current.removeEventListener('load',report,true);};
-  },[page.serial,scene.rev,works?.photos,works?.assets,liveId]);
+    current.addEventListener('load',schedule,true);
+    current.addEventListener('scrollend',schedule,true);
+    const resize=typeof ResizeObserver==='function' ? new ResizeObserver(schedule) : null;
+    resize?.observe(current);
+    return ()=>{clearTimeout(timer);resize?.disconnect();observer.disconnect();current.removeEventListener('load',schedule,true);
+      current.removeEventListener('scrollend',schedule,true);};
+  },[page.serial,scene.serial,scene.rev,works?.photos,works?.assets,works?.visible,liveId]);
   // A page that goes further into something on an earlier page is titled with where it came from.
   const parent = page.from ? pages.find(item => `z${item.serial}` === page.from) : null;
   const title = sheetHeading(page, page === appPage ? app : null);

@@ -287,6 +287,24 @@ test('the diagram kit: every shape keeps its form, bounded, and survives being r
   assert.deepEqual(spokenProgress(scene, '先摆十六块。四乘四等于九。', 2).ahead, ['t/a', 'f/p5']);
 });
 
+test('a wide comparison survives redraw and client normalization without shifting or silently dropping an option',()=>{
+  const make=n=>({id:'wide',t:'versus',sides:Array.from({length:n},(_,i)=>'款式'+i),
+    items:[{id:'first',h:'价格',cells:Array.from({length:n},(_,i)=>i+'元'),win:n-1}]});
+  for(const n of [3,4,8]){
+    const op=put(make(n));
+    assert.equal(op.block.sides.length,n);
+    assert.equal(op.block.items[0].cells[n-1],(n-1)+'元');
+    assert.equal(op.block.items[0].win,n-1);
+    assert.deepEqual(put(op.block),op);
+  }
+  assert.equal(put(make(9)),null);
+  assert.equal(put({...make(4),sides:['甲','','丙','丁']}),null);
+  assert.equal(put({...make(4),sides:['甲','乙','丙']}),null);
+  const plain={id:'plain',t:'table',cols:['项目',...make(8).sides],rows:[['价格',...make(8).items[0].cells]]};
+  assert.deepEqual(put(plain).block,plain);
+  assert.equal(put({...plain,cols:[...plain.cols,'多出一列']}),null);
+});
+
 test('every picture a page asks for may be fetched, the sides of a comparison included', async () => {
   const {scenePictures} = await import('./board-scene.mjs');
   const scene = [{op: 'scene', title: 't'}, {op: 'put', block: {id: 'v', t: 'versus', sides: [{h: '胶卷相机', img: '胶卷相机'}, {h: '数码相机', img: '数码相机'}], items: [{h: '感光', cells: ['胶卷', '传感器']}]}},

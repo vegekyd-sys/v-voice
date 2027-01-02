@@ -888,3 +888,78 @@ test('deployed X shares the authenticated owner binding across web and iOS with 
     assert.equal((await f.request('/voice/api/session',cookie,{model:'x'})).status,403);
   }
 });
+
+test('a committed alternate is served under its own call-bound reference and undo restores the original bytes', async t => {
+  const {createBoardDirector} = await import('./board-director.mjs');
+  const {createAssetShelf} = await import('./board-assets.mjs');
+  const {createPhotoFinder} = await import('./board-photo.mjs');
+  const board = createBoardDirector({followUps:true,stream:{canvas:true},complete:async function*(){
+    yield '{"ops":[{"op":"undo"}]}';
+  }});
+  const boardAssets = board.shelf = createAssetShelf({director:board});
+  const boardPhotos = createPhotoFinder({languages:['zh','en'],lookup:async()=>[{address:'93.184.216.34'}],
+    fetchImpl:async url=>{
+      if (url.includes('api.php')) {
+        const source = 'https://upload.wikimedia.org/' + (url.includes('//zh.') ? 'first' : 'second') + '.jpg';
+        return Response.json({query:{pages:{1:{title:'湿地',thumbnail:{source}}}}});
+      }
+      const jpg = Buffer.alloc(8000, url.includes('first') ? 1 : 2);
+      jpg.set([255,216,255]);
+      return new Response(jpg,{headers:{'content-type':'image/jpeg'}});
+    }});
+  const f=await fixture(t,{board,boardPhotos,boardAssets});
+  const cookie=await f.visitor(), other=await f.visitor();
+  const {voiceSessionId:id}=await (await f.request('/voice/api/session?entry=tianyi',cookie,{})).json();
+  const picture=(query,who=cookie)=>f.request('/voice/api/board-image?entry=tianyi',who,{voiceSessionId:id,query});
+  const get=async query=>{
+    const response=await picture(query);
+    assert.equal(response.status,200);
+    return new Uint8Array(await response.arrayBuffer()).at(-1);
+  };
+  const ask=text=>{board.dialogue.turn(id,text);return board.dialogue.ask(id,text,{ask:text});};
+  board.page(id,[{op:'scene',title:'湖泊'},{op:'put',block:{id:'wet',t:'photo',query:'湿地'}}]);
+  assert.equal(await get('湿地'),1);
+  const result=await ask('请换一张图片');
+  assert.equal(result.changed,true,result.error);
+  const variant=board.scene(id).blocks[0].query;
+  assert.notEqual(variant,'湿地');
+  assert.equal(await get(variant),2);
+  assert.equal((await picture(variant,other)).status,409);
+  assert.equal((await picture('湿地')).status,404);
+  assert((await ask('撤销')).changed);
+  assert.equal(await get('湿地'),1);
+  assert.equal((await picture(variant)).status,404);
+});
+
+test('a newly illustrated node uses ordinary authenticated photo delivery; undo revokes the display reference',async t=>{
+  const {createBoardDirector}=await import('./board-director.mjs');
+  const {normalizeOp}=await import('./board-scene.mjs');
+  const fetched=[];
+  const boardPhotos={find:async name=>{
+    fetched.push(name);
+    return {type:'image/jpeg',bytes:Buffer.from([255,216,255,3,4])};
+  }};
+  const board=createBoardDirector({followUps:true,stream:{canvas:true},prefetch:q=>boardPhotos.find(q),
+    complete:async function*({messages}){
+      const {paper,ask}=JSON.parse(messages[1].content);
+      if(ask==='撤销')yield '{"op":"undo"}';
+      else yield JSON.stringify({op:'patch',n:paper[0].n,part:'sky',value:{icon:null,img:'雨后天空'}});
+    }});
+  const f=await fixture(t,{board,boardPhotos});
+  const cookie=await f.visitor(), stranger=await f.visitor();
+  const {voiceSessionId:id}=await (await f.request('/voice/api/session?entry=tianyi',cookie,{})).json();
+  const picture=(who=cookie)=>f.request('/voice/api/board-image?entry=tianyi',who,{voiceSessionId:id,query:'雨后天空'});
+  const ask=text=>{board.dialogue.turn(id,text);return board.dialogue.ask(id,text,{ask:text});};
+  board.page(id,[{op:'scene',title:'雨天'},normalizeOp({op:'put',block:{t:'flow',id:'a',
+    nodes:[{id:'sky',label:'天空',icon:'🌤'},{id:'water',label:'积水'}],edges:[['sky','water']]}})]);
+  assert.equal((await picture()).status,404);
+  assert((await ask('把天空的表情换成照片，保留关系。')).changed);
+  assert.deepEqual(fetched,['雨后天空']);
+  assert.equal((await picture(stranger)).status,409);
+  const res=await picture();
+  assert.equal(res.status,200);
+  assert.deepEqual([...new Uint8Array(await res.arrayBuffer())],[255,216,255,3,4]);
+  assert((await ask('撤销')).changed);
+  assert.equal((await picture()).status,404);
+  assert.equal(board.scene(id).blocks[0].nodes[0].icon,'🌤');
+});
