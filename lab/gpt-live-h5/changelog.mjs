@@ -287,6 +287,15 @@ export const GPT_LIVE_11_CANDIDATE_UPDATE = {
 };
 export const VOICE_UPDATES = [
   {
+    version:'voice-ios-glimmer.20270102.1',date:'2027-01-02',
+    title:'在 iPhone 上和微光面对面',status:'released',
+    items:[
+      '更新到 iOS 测试版 76 后，在支持 Ultra 的会话里点首页带光圈的头像，就能见到微光。点「打个招呼」开始聊天。',
+      '双指缩放可以在近景和半身之间切换。点「表演 E9」能查看实时导演和动作记录。',
+      '退出微光后，普通通话继续使用你原来选择的模型。',
+    ],
+  },
+  {
     version:'voice-glimmer.20270102.1',date:'2027-01-02',
     title:'点一下头像，和微光面对面',status:'released',
     items:[
