@@ -12,6 +12,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { createAvatarTasks, ACTIVITY_LABELS } from "./avatar-state.mjs";
 import { createCallView, VOICE_SLOTS } from "./call-view.mjs";
+import { portraitView,installDoor } from "./room/door.mjs";
 import { createTranscriptPresentation } from "./transcript-presentation.mjs";
 import { createPageMicrophoneSession } from "./microphone-session.mjs";
 import { createScreenWakeLock } from "./screen-wake-lock.mjs";
@@ -125,6 +126,7 @@ async function fixture(t, options = {}) {
     renderMarkdown: (target,text) => { target.textContent = text; }, createTranscriptPresentation, createPageMicrophoneSession, createScreenWakeLock, createAvatarTasks, ACTIVITY_LABELS,
     createContentView: () => options.contentView,
     createMediaWarmer: () => options.mediaWarmer ?? { warm() {}, stop() {} },
+    portraitView,installDoor,
     createCallView: (...values) => (view = createCallView(...values)), VOICE_SLOTS, mountCallUi: (...values) => options.mountCallUi?.(...values),
     ...(options.localStorage ? { localStorage: options.localStorage } : {}),
     modelTraits, RELAY_MODELS, phoneModelOptions, installTvHost, createFeishuConfirmation, feishuDesktopContainer, feishuWindowLink, feishuWindowPage, microphoneDeniedMessage, entryStartup, startVoiceEntry, markVoiceTiming: () => {}, mountChangelog,

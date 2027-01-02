@@ -1,3 +1,4 @@
+import { installDoor,portraitView } from "./room/door.mjs";
 import { photoJpeg } from "./camera-photo.mjs";
 import { markedFrame } from "./frame-mark.mjs";
 import {warmTvOpus} from "./tv-opus.mjs";
@@ -40,6 +41,8 @@ const $ = (id) => document.getElementById(id);
 // app.js is the call engine; everything the page shows is written to this view
 // and rendered by the React UI. Audio elements and the reader stay in the HTML.
 const view = createCallView();
+let hasDoor = false, roomVoice = null;
+let glimmer, roomMeaning;
 const tvHost=installTvHost({view,window,actions:{dial:()=>startCall(),primeDial:primeTvDial,dialFromHome:id=>startCall({homeRequest:id}),end:()=>stopCall(),mute:toggleMicrophone,speaker:()=>setOutputMuted(!view.get().outputMuted)},onError:error=>setStatus(error.message,{tone:'error'})});
 if (tvHost && hasTvArrayCapture()) void warmTvOpus();
 if(tvHost)warmTvAudio();
@@ -50,7 +53,7 @@ const renderAssistant = (target, item) => {
   if (contentView) contentView.render(target, item, { auto: item.document === true && !call?.board && (!tvHost || view.get().tvLayout==='full'), inline: !tvHost || view.get().tvLayout === 'full' });
   else renderMarkdown(target, item.text, document);
 };
-if (document.querySelector) mountCallUi(document, view, {
+if (document.querySelector) mountCallUi(document, portraitView(view), {
   renderAssistant, onDocumentShown: callId => documentShown(callId),
   loadBoardPhoto: Object.assign(query => loadBoardPhoto(query), {missing: query => loadBoardPhoto.missing(query), version: query => loadBoardPhoto.version(query), route: loadBoardRoute}),
   // The call's shelf of made things: the caller's tap on one, and a picture reported as on screen.
@@ -221,7 +224,7 @@ function callParameters(model, nativeDeviceActions) {
 }
 function dialEndpoint(params,resumed,greeting){
       const endpoint=new URL('./api/dial',document.baseURI);endpoint.protocol=location.protocol==='https:'?'wss:':'ws:';
-      endpoint.search=new URLSearchParams({...(phoneEntry?{phone:phoneEntry}:{}),model:params.model,dialVersion:'2',...(greeting?{greeting:'1'}:{}),...(params.improvLive?{improvLive:'1'}:{}),...(resumed?{resumed:JSON.stringify(resumed)}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:JSON.stringify(params.nativeDeviceActions)}:{}),...(params.inputPolicy?{inputPolicy:params.inputPolicy}:{}),...(params.voice?{voice:params.voice}:{}),...(params.lesson?{lesson:params.lesson,lessonKey:params.lessonKey}:{}),
+      endpoint.search=new URLSearchParams({...(phoneEntry?{phone:phoneEntry}:{}),model:params.model,dialVersion:'2',...(greeting?{greeting:'1'}:{}),...(params.glimmerRoom?{glimmerRoom:'1'}:{}),...(params.improvLive?{improvLive:'1'}:{}),...(resumed?{resumed:JSON.stringify(resumed)}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:JSON.stringify(params.nativeDeviceActions)}:{}),...(params.inputPolicy?{inputPolicy:params.inputPolicy}:{}),...(params.voice?{voice:params.voice}:{}),...(params.lesson?{lesson:params.lesson,lessonKey:params.lessonKey}:{}),
         ...(params.lessonScreen!==undefined?{lessonScreen:params.lessonScreen}:{}),
         ...(params.lessonMode?{lessonMode:params.lessonMode}:{}),
         ...(params.lessonFrom?{lessonFrom:params.lessonFrom}:{})});
@@ -331,6 +334,7 @@ function toggleMicrophone() {
 function setMuted(muted) {
   if (!call?.stream) return;
   for (const track of call.stream.getAudioTracks()) track.enabled = !muted;
+  if(muted)call.portraitMeaning?.mute();
   document.body.dataset.microphoneMuted = String(muted);
   view.set({muted, ...(muted ? {callerCaption: ''} : {})});
 }
@@ -911,6 +915,8 @@ async function stopCall({failure}={}) {
     for(const clip of active.recordings?.values()??[])if(clip.recording)URL.revokeObjectURL(clip.recording);
     active.avatarTelemetry?.close();
     active.avatarReactions?.dispose();
+    active.portraitMeaning?.dispose();
+    active.portraitSink?.end();
     active.board?.dispose(); active.boardAssets?.dispose(); clearInterval(active.boardFocusTimer); view.set({ boardApp:null, board: null, boardCanvas: null, boardSpoken: null, boardAssets: null });
     active.lessonFeed?.close(); view.set({lessonState: null, voiceSessionId: null});
     for (const pending of active.boardPhotos?.values() ?? []) void pending.then(url => { if (url) URL.revokeObjectURL(url); });
@@ -1121,6 +1127,9 @@ async function startCall(options = {}) {
     // Create/resume in the dial gesture, before microphone and network awaits.
     active.context = options.context ?? new AudioContext({latencyHint:"interactive"});
     active.contextResume = active.context.resume();
+    // A permission denial can close the context before the relay awaits
+    // resume. Observe it now and still await the original result below.
+    void active.contextResume.catch(()=>{});
   }
   // Each call owns its sound element; a late play() from an older call cannot
   // pause or replace the next call's pickup. The page element configures assets.
@@ -1130,7 +1139,8 @@ async function startCall(options = {}) {
   // before this shared call starts its normal ring; no native call policy.
   try { window.VTVStartupCue?.finish?.(); } catch {}
   active.sounds = createCallSounds({ audioElement: active.soundElement, sharedContext: active.context });
-  if (!options.resumed) void active.sounds.dial();
+  active.inRoom=hasDoor && glimmer?.inRoom;
+  if (!options.resumed && !active.inRoom) void active.sounds.dial();
   // Activity metadata stays in this page's memory only. It contains no audio,
   // transcript, session identifiers or claim that the model was interrupted.
   active.duplexDiagnostics = { kind: "duplex-playback", schemaVersion: 2, closed: false,
@@ -1174,6 +1184,9 @@ async function startCall(options = {}) {
     let captureReady=null,captureError=null;
     if(!parallelTvCapture){
       const opening=Promise.resolve(capturePreparation).then(acceptCapture);
+      // A denied grant can reject in WebKit before Permissions.query settles.
+      // Keep the normal error path (and the user's visible retry) below.
+      void opening.catch(()=>{});
       if(!fixtureId&&await microphoneGranted())captureReady=opening.catch(error=>{captureError=error;});
       else await opening;
     }
@@ -1182,6 +1195,7 @@ async function startCall(options = {}) {
     const selectedModel = RELAY_MODELS.includes(chosenModel)?chosenModel:'gpt-live';
     const nativeDeviceActions=active.dialConnection?desktopDeviceActions:await browserDeviceActions();
     const params = callParameters(selectedModel, nativeDeviceActions);
+    if (active.inRoom && roomVoice === 'ultra' && selectedModel === roomVoice) params.glimmerRoom = true;
     if (options.lessonFrom) params.lessonFrom = options.lessonFrom;
     let reservation;
     if(webDialVersion===2&&(phoneEntry||tvHost&&location.protocol==='https:')&&RELAY_MODELS.includes(selectedModel)){
@@ -1217,7 +1231,8 @@ async function startCall(options = {}) {
     // A lost relay clears active.voiceSessionId to skip hangup. Late
     // telemetry still belongs to the original reservation.
     const avatarCallId=reservation.voiceSessionId;
-    active.avatarTelemetry = createAvatarTelemetry({snapshot:()=>presentation.snapshot(),
+    const faceCall = glimmer?.inRoom && reservation.provider === 'ultra' && reservation.transport === 'gateway-relay';
+    if (!faceCall) active.avatarTelemetry = createAvatarTelemetry({snapshot:()=>presentation.snapshot(),
       send:payload=>api('avatar-events',{voiceSessionId:avatarCallId,...payload},{keepalive:true,signal:AbortSignal.timeout(5000)}),
     });
     document.body.dataset.avatarImageTimeline='[]';
@@ -1295,7 +1310,7 @@ async function startCall(options = {}) {
       }
     };
     if (boardAvailable || lessonRequest || options.lessonFrom) active.startBoard();
-    if (avatar) active.avatarReactions = createAvatarReactions({
+    if (avatar && !faceCall) active.avatarReactions = createAvatarReactions({
       observe:event=>{
         if(event.type==='applied')active.avatarTelemetry?.decision(event);
         const {type,picture}=event;
@@ -1323,7 +1338,38 @@ async function startCall(options = {}) {
         active.bookmarkLocalReview=review.bookmark;
         view.set({localListening:true,localBookmarks:0});
       }
-      active.relay=createRelayAudio({recordOnConnect,context:active.context,stream:active.stream,reservation,connection:active.dialConnection,dialStartedAt:active.dialStartedAt,onTiming:name=>{if(call===active)markVoiceTiming(name);},greeting:!active.fixture,inputGated:Boolean(reservation.speakerRouting),
+      if (faceCall) {
+        active.portraitSink=glimmer.attach(active.context,payload=>api('studio-events',
+          {voiceSessionId:avatarCallId,...(payload.erase===true?{erase:true}:{events:payload.events})},
+          {keepalive:true,signal:AbortSignal.timeout(5000)}),reservation.studioBody===1?{
+          ready:()=>call===active&&active.readyAt!=null&&view.get().call==='connected'&&glimmer.visible&&!document.hidden,
+          send:body=>call===active&&api('studio-body',{voiceSessionId:avatarCallId,body},
+            {keepalive:body.phase==='off',signal:AbortSignal.timeout(2000)}),
+        }:null);
+        if(!reservation.speakerRouting){
+          const diagnostic=document.body.dataset;
+          diagnostic.glimmerDecision='waiting';
+          for(const key of ['glimmerSelection','glimmerSpeaker','glimmerMs','glimmerDecisionReason'])delete diagnostic[key];
+          active.portraitMeaning=roomMeaning({
+            sink:active.portraitSink,active:()=>call===active,visible:()=>glimmer.visible&&!document.hidden,
+            request:(context,options)=>api('avatar',{voiceSessionId:avatarCallId,...context},options),
+            observe:({phase,look,role,reason,id,ms})=>{
+              if(call!==active)return;
+              diagnostic.glimmerDecision=phase;
+              if(phase==='requested')diagnostic.avatarReactionRequests=String(id);
+              if(phase==='applied'){
+                diagnostic.avatarReactionApplied=String(Number(diagnostic.avatarReactionApplied)+1);
+                diagnostic.glimmerSelection=look;
+                diagnostic.glimmerSpeaker=role;
+                diagnostic.glimmerMs=String(ms);
+              }
+              if(reason)diagnostic.glimmerDecisionReason=reason;
+              else delete diagnostic.glimmerDecisionReason;
+            },
+          });
+        }
+      }
+      active.relay=createRelayAudio({portrait:active.portraitSink,recordOnConnect,context:active.context,stream:active.stream,reservation,connection:active.dialConnection,dialStartedAt:active.dialStartedAt,onTiming:name=>{if(call===active)markVoiceTiming(name);},greeting:!active.fixture,inputGated:Boolean(reservation.speakerRouting),
         turnReview:review,
         prepareCapture:active.capturePreparation?()=>active.capturePreparation:undefined,
         renderReference:active.capture?.renderReference,
@@ -1362,6 +1408,7 @@ async function startCall(options = {}) {
             view.boardEvent(value, receipt, performance.now());
             return;
           }
+          active.portraitMeaning?.receive(value,view.get().muted);
           if (value.type === 'lesson.transfer' && value.from === active.voiceSessionId) {
             const muted = view.get().muted;
             void stopCall().then(() => startCall({lessonFrom:value.from, muted}));
@@ -1454,7 +1501,7 @@ async function startCall(options = {}) {
       startPresentationRecovery(active);
       active.readyAt=performance.now();setCallState('connected');view.set({badge:'通话中',stopLabel:'结束通话',composer:{enabled:true,open:false}});
       setStatus('V 正在听，直接说话就好');
-      if (!options.redial?.controls?.outputMuted) void active.sounds.connected();
+      if (!active.inRoom && !options.redial?.controls?.outputMuted) void active.sounds.connected();
       active.heartbeat=setInterval(()=>void api('heartbeat',{voiceSessionId:active.voiceSessionId}).catch(()=>{}),15000);
       return;
     }
@@ -1676,6 +1723,23 @@ function applyEntryStatus(status) {
     dialGreeting = status.dialGreeting===true;
     standbyEnabled=Boolean(tvHost&&window.VTVArray&&status.tvDialStandby);
     if(standbyEnabled){void browserDeviceActions().then(value=>{desktopDeviceActions=value;});warmTvTransport();}
+    const roomEnabled = status.glimmerPortal===1 && status.glimmer && !tvHost && !lessonRequest;
+    roomVoice = roomEnabled ? status.glimmerVoice : null;
+    if (roomEnabled) {
+      if (!hasDoor) {
+        installDoor({view,phone:phoneEntry,journal:status.glimmerJournal===1,
+          onReady:(channel,meaning)=>{glimmer=channel;roomMeaning=meaning;},
+          dial:()=>{redials=0;lessonStartAt=0;return startCall({manual:true});},
+          stop:()=>stopCall(),mute:toggleMicrophone,resume:recoverPlaybackGesture,
+          leaveVoice:()=>{
+            if (!call && !starting) {
+              microphoneSession.close();
+              microphoneSession=createPageMicrophoneSession();
+            }
+          }});
+        hasDoor=true;
+      }
+    }
     liveReady = status.ready === true;
     improvAvailable = status.improvLive === true && !tvHost && typeof RTCPeerConnection === 'function';
     view.set({directVision:status.directVision===true && !tvHost,referenceUpload:status.referenceUpload === true && !tvHost});
@@ -1685,7 +1749,9 @@ function applyEntryStatus(status) {
     const requested = !tvHost && new URLSearchParams(window.location.search).get('model');
     const phoneOptions = phoneModelOptions(status, view.get().model, requested);
     const models = phoneOptions.models.map(choice => ({...choice, available:choice.available&&(!tvHost||!hasTvArrayCapture()||tvArraySupportsModel(choice.id))}));
-    const model = lessonRequest ? 'ultra' : tvHost ? tvDefaultModel(models).model : phoneOptions.model;
+    // An identity confirmation can refresh status during a room visit.
+    const keepRoom = roomEnabled && glimmer?.inRoom && models.some(m=>m.id==='ultra'&&m.available);
+    const model = lessonRequest || keepRoom ? 'ultra' : tvHost ? tvDefaultModel(models).model : phoneOptions.model;
     if(tvHost&&!lessonRequest&&!tvDefaultModel(models).available){liveReady=false;entryError='电视语音暂不可用，请稍后重试。';}
     const grok = status.models?.find(item => item.id === "grok");
     const grokVoices = grok?.voices ?? [];
@@ -1713,7 +1779,7 @@ function applyEntryStatus(status) {
     let realtimeVoice = null;
     try { realtimeVoice = localStorage.getItem(VOICE_SLOTS.seedrealtime.storage); } catch {}
     let doubaoVoice = null; try { doubaoVoice = localStorage.getItem(VOICE_SLOTS.seeduplex.storage); } catch {}
-    view.set({ models, model, ultraRecording:status.ultraRecording===true && !tvHost, confirmOnDial:status.confirmationAvailable===true&&status.unidentified===true&&!guestDialAllowed, confirmationAvailable:status.confirmationAvailable===true, accessContext:status.accessContext??null, publicHref:status.publicHref??null, accountLoginHref: status.accountLoginHref??null, accountLabel: status.accountLabel??null, conversation: status.conversation ?? null, iosBindingAvailable: status.iosBindingAvailable === true, unidentified:status.unidentified===true, grok: {
+    view.set({ models, model, roomEnabled:!!roomEnabled, ultraRecording:status.ultraRecording===true && !tvHost, confirmOnDial:status.confirmationAvailable===true&&status.unidentified===true&&!guestDialAllowed, confirmationAvailable:status.confirmationAvailable===true, accessContext:status.accessContext??null, publicHref:status.publicHref??null, accountLoginHref: status.accountLoginHref??null, accountLabel: status.accountLabel??null, conversation: status.conversation ?? null, iosBindingAvailable: status.iosBindingAvailable === true, unidentified:status.unidentified===true, grok: {
       voices: grokVoices.map(voice => ({ id: voice.id, label: voice.label })),
       voice: grokVoices.some(voice => voice.id === "iris") ? "iris" : grokVoices[0]?.id ?? null,
       hint: [grok?.speed && grok.speed !== 1 ? `${grok.speed}× 语速` : "", grok?.expressiveTags ? "自主表达试用" : ""].filter(Boolean).join(" · "),

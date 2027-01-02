@@ -760,9 +760,9 @@ export class UltraVoiceBridge {
    * recognizer's partial must stay the same before the answer is started on it (0: only once the utterance ends).
    * `bargeInChars`: how much the caller must have said over V before V stops (a short "嗯" does not stop V).
    */
-  constructor(request, {chat, workspace, speak, speech3, room, turnEar, agentFloor = false, turnContext = false, nativeDisposition = false, resume, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, roomSpeculateMs, bargeInChars = 3, historyChars, contextTokens = ULTRA_CONTEXT_TOKENS, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
+  constructor(request, {chat, workspace, speak, speech3, room, turnEar, studioBody, agentFloor = false, turnContext = false, nativeDisposition = false, resume, createAsr, asrKey, speaker = SEEDUPLEX_VOICES.xiaohe, endWindowMs = 400, speculateMs = 100, roomSpeculateMs, bargeInChars = 3, historyChars, contextTokens = ULTRA_CONTEXT_TOKENS, toolWaitMs = TOOL_WAIT_MS, now = () => performance.now()} = {}) {
     this.stoppedAt = -Infinity; this.playbackWaiters = new Set(); this.responses = new Set(); this.lastFinalAt = -Infinity; this.resumes = []; this.pendingTurn = null;
-    Object.assign(this, {request, chat, speak, speaker, endWindowMs, speculateMs, roomSpeculateMs, bargeInChars, historyChars, contextTokens, toolWaitMs, now});
+    Object.assign(this, {request, chat, speak, speaker, studioBody, endWindowMs, speculateMs, roomSpeculateMs, bargeInChars, historyChars, contextTokens, toolWaitMs, now});
     // Words over V's speech are weighed by V's own reply to them (conversation-floor.mjs): side talk gets "-", nothing said.
     this.answersFloor = typeof request.onFloorAnswer === 'function';
     this.enableAgentFloor = agentFloor && this.answersFloor;
@@ -1625,7 +1625,7 @@ export class UltraVoiceBridge {
         try { this.openSpeech?.warm?.({forecast:true}); }
         catch { /* A draft must never depend on a preconnect. */ }
       }
-      speculation.stream = this.buffered(this.chat({messages, tools: this.tools, signal: speculation.controller.signal,
+      speculation.stream = this.buffered(this.chat({messages:this.withScreenBody(messages), tools: this.tools, signal: speculation.controller.signal,
         ...(this.interruptedProject && {workNote:RESUME_PROJECT})}),
         speculation, item=>{if (this.speculation===speculation) preview?.(item);});
     };
@@ -1687,7 +1687,7 @@ export class UltraVoiceBridge {
     input.draftsStarted=(input.draftsStarted??0)+1;
     try {
       preview('started');
-      for await (const item of this.chat({messages,tools:this.tools,signal})) {
+      for await (const item of this.chat({messages:this.withScreenBody(messages),tools:this.tools,signal})) {
         if (signal.aborted) return;
         if (item.type==='tools') { outcome='tool'; return; }
         items.push(item);
@@ -2255,6 +2255,19 @@ export class UltraVoiceBridge {
       return '\n\n本轮查询时你选择的发音是 [lang:'+language.replace(/^zh-CN-x-/, '')+']。';
     const code=this.observedCode(this.voiceQuestion(id));
     return code ? '\n\n本轮提问的来电语种估计为 '+code+'。' : '';
+  }
+
+  // Add already observed screen facts only at the outgoing conversational
+  // request boundary. No mutation of cached drafts, history or continuation
+  // equality, and no extra model turn, audio, tool, or observer callback.
+  withScreenBody(messages) {
+    if(!this.studioBody||this.closed||this.goal||messages[0]?.role!=='system')return messages;
+    try{
+      const note=this.studioBody();
+      if(typeof note==='string'&&note&&note.length<=400)
+        return [{...messages[0],content:messages[0].content+'\n\n'+note},...messages.slice(1)];
+    }catch{}
+    return messages;
   }
 
   // Pair every tool call with the corresponding result or pending state.
@@ -2959,7 +2972,7 @@ export class UltraVoiceBridge {
       ] : prepared ? [
         {type:'text', text:prepared.text},
         {type:'tools', calls:[{id:randomUUID(), name:prepared.after, arguments:'{}'}]},
-      ] : speculation?.stream ?? (receipt?.resume ?? this.chat)({messages: result ? this.reportMessages(result) : this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null, origin, receipt?.presentation, true, receipt?.ignored),
+      ] : speculation?.stream ?? (receipt?.resume ?? this.chat)({messages: result ? this.reportMessages(result) : this.withScreenBody(this.messagesWith(note ? {role: 'system', content: note} : null, receiptId, !leadIn, floor ? this.floorPosition : null, origin, receipt?.presentation, true, receipt?.ignored)),
         tools: leadIn || result || tentative ? [] : this.tools, signal: (draft ?? response).controller.signal,
         ...(workNote && {workNote})});
       if (draft) {

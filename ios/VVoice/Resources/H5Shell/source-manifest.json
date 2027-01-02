@@ -1,7 +1,7 @@
 {
   "sources": {
     "index.html": "ec12729a0da0ef472fc977e37bb75c413eb66bbcde725b1aa47a5fdf7f450105",
-    "styles.css": "8fd7f348bf9f6076eb9ae5366f5da695a4818da9d48e1e8bd0a9a6bb3b17f528",
+    "styles.css": "41e265853f9aba2297b1f3746ff8ecac5ae153c98cf8620e03afaddc76ad999a",
     "ui/call-ui.jsx": "f3809c640132bb9c479b6602eac17337db65ecb4848efd522c48190cd543ce89",
     "ui/camera.jsx": "42770b072afe3a1928555de7b0d3cfccb9f9a19cf07a92ac6624dc854946e036",
     "camera-photo.mjs": "260c078dada83ab2ba7593d26af91ea416dd6465f5571ce34ad76f07b503cc90",
@@ -13,7 +13,7 @@
     "markdown.mjs": "a556476a8a88b35aba790f993a8bde333150aebab9dc7fdce14aa2e3c586ace0",
     "media-references.mjs": "3c806dd3c7e7ef31c50fea1fc656e1f8471fd186d8689de1f181429e93622310",
     "model-options.mjs": "a7dfb61184b33bf04c345a01b13b9a37a226bf408603f9115ff42a0039ae265a",
-    "changelog.mjs": "d2340b0c9925313d4a5622992af78da97380415f61c0f7191e0213ca1f03998f",
+    "changelog.mjs": "a72733fe1728726e76bad82b812a1c4a5f58ff1323c83a352168a1309a660f3e",
     "avatar.mjs": "eb9fd1187927026f99ec44ff5759634d57892f2b317018a71086f90e241465a8",
     "avatar-reactions.mjs": "69880767130ffc0ff6adcecd6e4ea13b65073def959ce9a5189ab8806f9f1b1e",
     "avatar-telemetry.mjs": "236b9d6e5ad67009d83347f72002b69b01f3c5e7eb71bdde7d4166d59c9b254c",
@@ -137,13 +137,13 @@
     "ios/H5/workspace.mjs": "85c0bd37c294447d715ffa6545c080148b8db4efb4c6551490cf3ab0b8fc648d",
     "ios/H5/program-frame.mjs": "3e809ea1976a62836649b1adec869f0bff7e29c631d82a73f4b464ac2f324fc8"
   },
-  "build": "43aef9205a6b",
+  "build": "cb2dcb3033bd",
   "updated": "2027-01-02",
   "outputs": {
     "index.html": "f4665692130f3494c6db11d8f8cd67f64c2038ec3ceeb9215b1d3f2ff1e8feeb",
-    "native-h5.js": "0f7eb74fe1ecb865fa114dae70ee3545be73f2bdd5833e407e016c7fa93a7c8f",
+    "native-h5.js": "ab7eb7b12592450d58666366eb7524b54b5e0d3066163f4f5b3d9de8ec73f164",
     "comparison.html": "a73a435572885ca5a8dcb1bc4c7dc49c0375e0020164b252b2faad4fdf683722",
-    "styles.css": "8fd7f348bf9f6076eb9ae5366f5da695a4818da9d48e1e8bd0a9a6bb3b17f528",
+    "styles.css": "41e265853f9aba2297b1f3746ff8ecac5ae153c98cf8620e03afaddc76ad999a",
     "board-three.js": "19461f45fca824ad90f0b748281d9d724ef797a4dd3531d216259b8351bad211",
     "comparison.css": "ae9fbcffb322e32737e2ce0ed830c1b86f9f27406b4ce8b686dc8cac9f36ba16",
     "comparison.mjs": "8fc7a4bd3323e4ff2aaab383103b950015f4fb3c05ca327ba09790fbc6f7113b",

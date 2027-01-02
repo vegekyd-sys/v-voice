@@ -371,7 +371,7 @@ export function observeAudioMeters({context,input,output,onLevel,inputLevel}) {
 // the page being suspended rather than the link.
 export const LINK_WATCH={silentMs:12000,afterOfflineMs:7000,tickMs:1000,frozenMs:3000};
 const {shedBytes:UPLOAD_SHED_BYTES,resumeBytes:UPLOAD_RESUME_BYTES,stallMS:UPLOAD_STALL_MS}=UPLOAD_BACKPRESSURE;
-export function createRelayAudio({context,stream,reservation,connection,dialStartedAt=performance.now(),onTiming=()=>{},onEvent,onError,onClosed,onPlaybackActivity=()=>{},onAudioLevel,renderReference,startCapture,subscribePcm,prepareCapture,bufferedOutput=false,greeting=true,recordOnConnect=false,inputGated=false,turnReview,linkWatch=LINK_WATCH,clock=()=>performance.now()}) {
+export function createRelayAudio({portrait,context,stream,reservation,connection,dialStartedAt=performance.now(),onTiming=()=>{},onEvent,onError,onClosed,onPlaybackActivity=()=>{},onAudioLevel,renderReference,startCapture,subscribePcm,prepareCapture,bufferedOutput=false,greeting=true,recordOnConnect=false,inputGated=false,turnReview,linkWatch=LINK_WATCH,clock=()=>performance.now()}) {
   let phoneEcho,residual,protection,stopMeter,stopPcm,pcmLevel=0,pcmLevelAt=0,outputMuted=false;
   const timing=name=>{try{onTiming(name);}catch{}};
   // Recorded Grok packets: 245ms of speech, then a 595ms arrival gap.
@@ -482,7 +482,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     }
     onEvent({type:paused?'playback.duplex-paused':'playback.duplex-resumed',mode:yieldCommand});
   };
-  const flush=(replacing=false)=>{releaseHold();protection?.reset();gapAt=null;backendPlayback=false;backendOnset.reset();clearTimeout(probeTimer);nativePause.reset();nativePaused=false;epoch++;responseOffset=written=0;pendingOutput.length=0;outputComplete=false;greetingHeld=false;stats.queuedOutputBytes=0;lastPlayedAt=null;speaker?.port.postMessage({type:'clear',epoch});stats.clears++;activity(false);reportBusy();if(!replacing){ending=null;clearTimeout(tailTimer);}};
+  const flush=(replacing=false)=>{releaseHold();protection?.reset();gapAt=null;backendPlayback=false;backendOnset.reset();clearTimeout(probeTimer);nativePause.reset();nativePaused=false;epoch++;portrait?.clear(epoch);responseOffset=written=0;pendingOutput.length=0;outputComplete=false;greetingHeld=false;stats.queuedOutputBytes=0;lastPlayedAt=null;speaker?.port.postMessage({type:'clear',epoch});stats.clears++;activity(false);reportBusy();if(!replacing){ending=null;clearTimeout(tailTimer);}};
   const checkEnd=()=>{if(closed||!ending)return;
     if(context.state==='running'&&lastPlayedAt!==null&&stats.queuedOutputBytes===0&&context.currentTime>=lastPlayedAt+.75){stats.playbackDrained=true;send({type:'playback.drained',callId:ending});ending=null;}
     else tailTimer=setTimeout(checkEnd,100);
@@ -551,6 +551,8 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
     if(localDuck&&e.responseId&&currentResponseId!==e.responseId){nativePause.reset();pause(false);}
     if(e.responseId&&currentResponseId!==e.responseId){responseOffset=written;currentResponseId=e.responseId;}
     if(e.source==='injected-speech'){backendPlayback=true;backendResponseId=e.responseId??null;}
+    // The visual worker copies synchronously, before speaker ownership transfers.
+    portrait?.pcm(epoch,written,bytes);
     outputComplete=false;written+=bytes.length/2;stats.queuedOutputBytes+=bytes.length;stats.peakQueuedOutputBytes=Math.max(stats.peakQueuedOutputBytes,stats.queuedOutputBytes);stats.outputBytes+=bytes.length;stats.playbackDrained=false;
     reportBusy();if(speaker)transfer(bytes.buffer);else pendingOutput.push(bytes.buffer);
     if(context.state!=='running')stateChanged();
@@ -581,6 +583,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
             (!value.acoustic || !probe.echo())&&
             (stats.queuedOutputBytes>0||liveGap(performance.now()))){
           heldId=currentResponseId;guardHold(value.awaitingOnset===true);pause(true);
+          portrait?.signal?.({kind:'yield'});
         }else if(heldId&&!value.prior&&value.type==='input.speech.started')guardHold();
         else if(heldId&&!value.prior&&(value.type==='input.speech.ignored'&&value.preservedResponseId===heldId||
             value.type==='input.speech.stopped'&&value.recognized===false)){releaseHold();pause(false);}
@@ -602,7 +605,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
         else if(value.foreground===false){nativePause.expireProbe();pause(false);}
         probeCursor=undefined;
       }
-      if(value.type==='audio.done'&&(!value.responseId||value.responseId===currentResponseId)){outputComplete=true;if(nativeCourtesy)nativePause.generationDone(performance.now());greetingHeld=false;speaker?.port.postMessage({type:'done',epoch});}
+      if(value.type==='audio.done'&&(!value.responseId||value.responseId===currentResponseId)){outputComplete=true;portrait?.tail(epoch);if(nativeCourtesy)nativePause.generationDone(performance.now());greetingHeld=false;speaker?.port.postMessage({type:'done',epoch});}
       if(value.type==='end.cancelled'){ending=null;clearTimeout(tailTimer);}
       if(value.type==='end.after-playback'){clearTimeout(tailTimer);ending=value.callId;checkEnd();}
       if(value.type==='error'){reject(Error(value.message));onError(Error(value.message));}
@@ -700,6 +703,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       }
       if(e.type==='error'){onError(Error('语音缓存过大，请重新拨号'));return;}
       if(e.type!=='playback')return;
+      portrait?.cursor(epoch,e.consumed,e.lastPlayedAt,e.playing&&context.state==='running'&&!outputMuted);
       if(protection&&Number.isInteger(e.protectionMs)) stats.protectionMs=e.protectionMs;
       // Cumulative per call. A clear cannot erase a fast start followed by a gap.
       if(Number.isSafeInteger(e.burstStarts)){
@@ -724,6 +728,14 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       if(residual?.capture(samples))stats.echoRemovedFrames++;
       let energy=0;for(const sample of samples)energy+=(sample/32768)**2;
       pcmLevel=Math.sqrt(energy/Math.max(1,samples.length));pcmLevelAt=at;
+      if(portrait){
+        let crossings=0;
+        for(let i=1;i<samples.length;i++)if((samples[i]<0)!==(samples[i-1]<0))crossings++;
+        // The renderer inspects only this short frame synchronously for prosody.
+        // Do not pass samples during mute, preconnect or capture gating.
+        const audible=ready&&inputTrack?.enabled!==false&&!inputTrack?.muted&&!inputGated;
+        portrait.hear(audible?pcmLevel:0,audible,audible?crossings/samples.length:0,audible?samples:undefined);
+      }
       if(pcmLevel>=.02)stats.inputActiveFrames++;
       if(ready&&socket.readyState===WebSocket.OPEN){
         overlapMeter?.input(at,pcmLevel,currentResponseId);
@@ -767,7 +779,7 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
   const uplinkBusy=()=>!closed&&((socket?.bufferedAmount??0)>16_000||uplinkBehind);
   return {ready:promise,stats,uplinkBusy,
     review:agentYield && turnReview ? ()=>turnReview.finish(performance.now(),stats.contextSampleRate,stats.protectionMs) : undefined,
-    setOutputMuted(value){outputMuted=value===true;speaker?.port.postMessage({type:'output-mute',muted:outputMuted});if(outputMuted)activity(false);},async start(){
+    setOutputMuted(value){outputMuted=value===true;portrait?.mute(outputMuted);speaker?.port.postMessage({type:'output-mute',muted:outputMuted});if(outputMuted)activity(false);},async start(){
       // Connecting is not yet a listening call. Starting capture beforehand
       // filled an eight-second PCM queue and aborted legitimate 20s connects.
       // Keep the page-owned microphone grant; attach audio nodes only after
@@ -786,5 +798,5 @@ export function createRelayAudio({context,stream,reservation,connection,dialStar
       if(!closed)await capture();if(!closed)await startCapture?.();
     },recordListening,inspectListening:id=>send({type:'listening.inspect',id}),
     sendDeviceResult:value=>send(value),sendText:text=>send({type:'text',text}),
-    dispose(){if(closed)return;releaseHold();residual?.reset();phoneEcho?.close();opusDecoder?.close();micEncoder?.close();stopPcm?.();stopMeter?.();reportStats();closed=true;clearInterval(statsTimer);clearInterval(markTimer);clearInterval(linkTimer);globalThis.removeEventListener?.('offline',offline);clearTimeout(tailTimer);context.removeEventListener?.('statechange',stateChanged);globalThis.document?.removeEventListener?.('visibilitychange',visible);flush();node?.port.close();node?.disconnect();speaker?.port.close();speaker?.disconnect();source?.disconnect();quietGain?.disconnect();socket.close();}};
+    dispose(){if(closed)return;portrait?.end();releaseHold();residual?.reset();phoneEcho?.close();opusDecoder?.close();micEncoder?.close();stopPcm?.();stopMeter?.();reportStats();closed=true;clearInterval(statsTimer);clearInterval(markTimer);clearInterval(linkTimer);globalThis.removeEventListener?.('offline',offline);clearTimeout(tailTimer);context.removeEventListener?.('statechange',stateChanged);globalThis.document?.removeEventListener?.('visibilitychange',visible);flush();node?.port.close();node?.disconnect();speaker?.port.close();speaker?.disconnect();source?.disconnect();quietGain?.disconnect();socket.close();}};
 }

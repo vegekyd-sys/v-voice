@@ -506,6 +506,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
   const close=async(id,why='requested')=>{
     const s=sessions.get(id);if(!s)return;
     s.closeWhy??=why;
+    if(s.studioBody){s.studioBody.suspend();s.studioBody=null;}
     s.lost=lostReason(s.closeWhy);
     if(s.lost){lostCalls.add(id);while(lostCalls.size>64)lostCalls.delete(lostCalls.values().next().value);}
     if(s.closePromise)return s.closePromise;
@@ -810,7 +811,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     }
     return e.type==='device.result'?s.deviceRequests?.receive(e)??false:false;
   }
-  async function reserve({model,sessionKey,improv=null,ownerMedia=false,workspaceOwner=false,registeredPhone=false,groupPhone=null,nativeChatId,voice,surface='phone',inputSampleRate=24000,speaker=null,inputPolicy,sessionBound=false,replyTarget=null,callReportFactory=null,nativeRuntimeVersion,nativeMediaVersion,nativeFeatures,nativeLocationVersion,nativeDeviceActions,terminalKind,terminalAdapter,backendDeviceURL,gateway:callGateway=gateway,actorScoped=false,agentId='makaron',unidentified=false,callerIdentity,toolIdentity,prefetched=null,resumed=null,resumeScope=null,teachLesson=null,lessonGuest=false,openClass=null,transferClass=null}) {
+  async function reserve({model,sessionKey,studioRoom=false,improv=null,ownerMedia=false,workspaceOwner=false,registeredPhone=false,groupPhone=null,nativeChatId,voice,surface='phone',inputSampleRate=24000,speaker=null,inputPolicy,sessionBound=false,replyTarget=null,callReportFactory=null,nativeRuntimeVersion,nativeMediaVersion,nativeFeatures,nativeLocationVersion,nativeDeviceActions,terminalKind,terminalAdapter,backendDeviceURL,gateway:callGateway=gateway,actorScoped=false,agentId='makaron',unidentified=false,callerIdentity,toolIdentity,prefetched=null,resumed=null,resumeScope=null,teachLesson=null,lessonGuest=false,openClass=null,transferClass=null}) {
     if(nativeRuntimeVersion!==undefined&&(nativeRuntimeVersion!==1||surface!=='phone'))throw Error('Unsupported native runtime');
     const deviceActions=normalizeDeviceActions(terminalAdapter?{version:1,capabilities:terminalAdapter.capabilities()}:nativeDeviceActions??(nativeLocationVersion===1?{version:1,capabilities:{'location.current':{status:'prompt'}}}:undefined));
     if(nativeLocationVersion!==undefined&&(nativeLocationVersion!==1||surface!=='phone'||nativeRuntimeVersion!==1))throw Error('Unsupported native location');
@@ -865,6 +866,9 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
     s.delivery=createTaskDelivery({gateway:callGateway,sessionKey,ownerId:s.id,replyDelivery:s.replyDelivery,audit});
     s.backend=createBackendDelegation({gateway:callGateway,sessionKey,sessionBound,ownerId:s.id,publicVoice:s.publicVoice,audit,taskDelivery:s.delivery,pollMs:backendPollMs,onProgress:p=>{if(current(s)){s.progress=p;s.lastFactAt=Date.now();emit(s,{type:'tool.progress',callId:p.callId,name:'delegate_to_v'});}},
       onStage:stage=>{if(current(s)){audit({type:'backend.stage',voiceSessionId:s.id,callId:stage.callId,label:stage.latest,running:stage.latestRunning,completed:stage.completed,failed:stage.failed});emit(s,{type:'tool.progress',callId:stage.callId,name:'delegate_to_v',...(stage.latest?{stage:stage.latest}:{})});}}});
+    // This flag comes from the admitted web reservation only. Receiving
+    // the character's rendered pose requires no personal media authority.
+    s.studioRoom=studioRoom===true && traitsOf(s).portraitPlanner && !s.workspace;
     s.webListening=surface==='phone' && !nativeRuntimeVersion && !terminalAdapter && (!terminalKind||terminalKind==='web');
     prepareDeviceChannel(s,{deviceActions,backendDeviceURL,terminalAdapter,terminalKind,surface,nativeRuntimeVersion,unidentified,callerIdentity});
     sessions.set(s.id,s);
@@ -2377,6 +2381,7 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       }
       // Only the server-admitted personal DM may select the alternate route.
       const voiceOptions={...ultra,agentFloor:s.agentFloor,room,resume:s.resume,
+        studioBody:()=>current(s)&&!s.ending&&!s.seeing&&s.readyAnnounced&&s.client?.readyState===1?s.studioBody?.note():'',
         chat:s.iphone?.ultraStandard&&ultra.iphoneChat?ultra.iphoneChat:ultra.chat,
         speaker:SEEDUPLEX_VOICES[s.voice]??SEEDUPLEX_VOICES.xiaohe};
       if (s.workspace) {
@@ -2425,7 +2430,11 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
         },850).unref?.();
       };
       const primary=new UltraVoiceBridge({...owned,onHeldFinal:heldFinal,onToolCall:(call,...rest)=>{handover?.owns(call?.callId,primary);return owned.onToolCall?.(call,...rest);}},voiceOptions);
-      handover=createCameraHandover({primary,quiet:()=>!s.userSpeaking&&!s.playing,callerSpeaking:()=>s.userSpeaking===true,switched:to=>{s.seeing=to==='vision';configureRecovery();floor.switched(s);},
+      handover=createCameraHandover({primary,quiet:()=>!s.userSpeaking&&!s.playing,callerSpeaking:()=>s.userSpeaking===true,switched:to=>{
+        s.seeing=to==='vision';
+        if(s.seeing)s.studioBody?.suspend();
+        configureRecovery();floor.switched(s);
+      },
         bytesPerMs:(s.inputSampleRate??24000)*2/1000,log:e=>audit({type:'call.provider-status',voiceSessionId:s.id,...e}),
         openVision:(turns,{proactive=false}={})=>{
           let seeing=null;const gated={};
@@ -2741,6 +2750,18 @@ export function createDirectVoiceService({gateway,iphone=null,wsModule,apiKeys={
       return {terminalContext:s.terminalContext,receive:frame=>receiveDeviceFrame(s,frame),async descriptor(){await s.ensureBackendDeviceBundle();return s.deviceCurrent()?s.backendDeviceDescriptor??null:null;},close(){s.closed=true;s.closeDeviceChannel();}};
     },
     hasSession:id=>sessions.has(id),
+    // The server supplies a fixed-vocabulary reader, never a client string.
+    // An unavailable endpoint or camera handover must not change the voice.
+    studioBody(id,body){
+      const s=sessions.get(id);
+      if(!current(s)||!s.webListening||s.workspace||
+        !s.studioRoom||
+        s.speakerRouting||s.teachLesson||s.lessonGuest||s.ending||s.seeing||!s.readyAnnounced||
+        s.client?.readyState!==1||!traitsOf(s).portraitPlanner||
+        typeof body?.note!=='function'||typeof body.suspend!=='function')return false;
+      s.studioBody=body;
+      return true;
+    },
     /** Whether this call's V explains in its own words and is never handed a lesson's script: its board may then open a page of pictures on the caller's question alone (board-director.mjs `unscripted`). */
     unscripted(id){const s=sessions.get(id);return current(s)&&Boolean(s.display)&&!lessonTools(s).length;},
     /** What the caller's question put on that call's page before V answered (the names, in order; none when nothing was drawn): for a voice path that can tell its model. */
