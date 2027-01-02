@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-board-20270102",
-  "version": "voice-board.20270102.1",
-  "entryCommit": "13cef1a84478dcbead22ae8b343bafe2422ef95f",
-  "deviceEntryCommit": "13cef1a84478dcbead22ae8b343bafe2422ef95f",
-  "filesSha256": "8d3d239cf6d67e5b0c1d8839d6fa8569f3a459be5c51df7aaf1f6c55028d0709",
-  "registration": "voice-board-20270102/release.json",
-  "previousEntryCommit": "950dc3b88759b10b5267f441995f2ccc796e84fe",
+  "release": "voice-glimmer-20270102",
+  "version": "voice-glimmer.20270102.1",
+  "entryCommit": "05f0523fa1e624ea957abdfac84af941316acf0d",
+  "deviceEntryCommit": "05f0523fa1e624ea957abdfac84af941316acf0d",
+  "filesSha256": "676fcc1bf87d5eb68c63c171f63ee7b4de5e05f95eeef378fd9f1c904c1a4420",
+  "registration": "voice-glimmer-20270102/release.json",
+  "previousEntryCommit": "13cef1a84478dcbead22ae8b343bafe2422ef95f",
   "gatewayRestartRequired": false,
-  "validatedAt": "2027-01-02T15:51:02+08:00",
-  "runtimeDifference": "已开放讲解的带屏通话可以连续修改本通话的讲解页，指圈、换图、重新排版并按需要继续讲解。保留既有模型选择和账号权限，课堂、目标模式及无屏设备沿用原控制。"
+  "validatedAt": "2027-01-02T17:58:25+08:00",
+  "runtimeDifference": "已有 Ultra 权限的网页用户可点首页头像进入微光，点声纹发起对话。保留实时导演和动作记录。普通首页、X、课程与原生设备沿用既有权限。"
 }
