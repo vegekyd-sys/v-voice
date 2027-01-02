@@ -1,0 +1,46 @@
+{
+  "version": "voice-glimmer-quiet2.20270102.1",
+  "date": "2027-01-02",
+  "title": "微光「文静 2」",
+  "status": "released",
+  "sourceCommit": "414bc4695c29ae36461161179309d8f82d7d74c7",
+  "previousRunningCommit": "e285225efea7c0b8203a77ef7e023ff6000a1812",
+  "filesSha256": "f04b938afae5b0d44442fa94377f35c23571d03f3885ed0528c04844c4f3c058",
+  "artifactFiles": 436,
+  "iosShellRevision": "45c5c5f4d14eb71995d5e107af92a8173d6abe8bf63a7408f8a8a47bd880431b",
+  "glimmerManifestSha256": "f95c9b67d714cca6fdfa6c2e22bb9a7712912510a7eaeb4585c22cd27b34eb7d",
+  "scope": [
+    "web",
+    "devices"
+  ],
+  "gatewayRestartRequired": false,
+  "gatewayUnchangedDuringSwitch": true,
+  "mainChecks": "https://github.com/vegekyd-sys/v-voice/actions/runs/53304764968",
+  "validatedAt": "2027-01-02T21:47:29+08:00",
+  "ios": {
+    "distribution": "H5",
+    "bridgeVersion": 1,
+    "newBinary": false,
+    "minimumRoomBuild": 76,
+    "preserved": "未覆盖现有客户端，原生通话、绑定、手机控制和小组件沿用。"
+  },
+  "verification": {
+    "voice": 3878,
+    "speaker": 96,
+    "fleet": 15,
+    "simulator": 45,
+    "characterAndDirector": 134,
+    "signalReplay": 72,
+    "directorPromptCases": 768,
+    "webAssets": 14,
+    "nativePieces": 42,
+    "iosShellFiles": 115,
+    "staging": "模拟身份验证飞书群成员和访客。Chromium、WebKit 对照网页与 iOS 页面包，在本地合成事件下核对直接任务、委托、下发、实绘、说话人字幕和白板返回。",
+    "production": "统一发布后两节点版本与资源摘要一致，入口开放。公共页面在 Chromium 和移动 WebKit 验证入场、镜头、导演面板和动作记录。线上 iOS 界面包逐件核对。"
+  },
+  "knownIssues": [
+    "未新增生产实拨或实体设备通话。本次没有更新原生声学策略。",
+    "小屏半身三行长字幕可能贴近指尖。"
+  ],
+  "rollback": "使用统一发布控制器切回前一版及其配套房间，核对双节点、iOS 界面包和公开入口。保留现有绑定。"
+}

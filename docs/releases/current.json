@@ -1,13 +1,13 @@
 {
   "schema": "v-voice-current-release-v1",
-  "release": "voice-ios-glimmer-20270102",
-  "version": "voice-ios-glimmer.20270102.1",
-  "entryCommit": "e285225efea7c0b8203a77ef7e023ff6000a1812",
-  "deviceEntryCommit": "e285225efea7c0b8203a77ef7e023ff6000a1812",
-  "filesSha256": "bb5f082c067f083556f90a4878ccbe0a630d424cbffb611ebd437a9ae1447a2f",
-  "registration": "voice-ios-glimmer-20270102/release.json",
-  "previousEntryCommit": "05f0523fa1e624ea957abdfac84af941316acf0d",
+  "release": "voice-glimmer-quiet2-20270102",
+  "version": "voice-glimmer-quiet2.20270102.1",
+  "entryCommit": "414bc4695c29ae36461161179309d8f82d7d74c7",
+  "deviceEntryCommit": "414bc4695c29ae36461161179309d8f82d7d74c7",
+  "filesSha256": "f04b938afae5b0d44442fa94377f35c23571d03f3885ed0528c04844c4f3c058",
+  "registration": "voice-glimmer-quiet2-20270102/release.json",
+  "previousEntryCommit": "e285225efea7c0b8203a77ef7e023ff6000a1812",
   "gatewayRestartRequired": false,
-  "validatedAt": "2027-01-02T20:22:01+08:00",
-  "runtimeDifference": "iOS 1.0.0 (76) 在支持 Ultra 的会话中开放微光房间、E9 实时导演和动作记录。普通首页和旧版通话保留。"
+  "validatedAt": "2027-01-02T21:47:29+08:00",
+  "runtimeDifference": "微光房间支持六种带笑回应和跟随任务的视线。iOS 通过共用页面更新，未发布新原生包。"
 }
