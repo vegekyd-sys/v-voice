@@ -30,7 +30,9 @@ export async function loadPortrait(directory=join('/var/lib/v-voice-glimmer',gli
   if(profile?.format!==1||!profile.readings||!profile.body?.words||!profile.expression?.question?.look||
      !profile.expression.question.gesture||!profile.expression.spaceQuestions||profile.frames?.length!==2)
     throw Error('Room profile mismatch');
-  const assets=new Map();
+  // Native WebKit receives the decoded body. Pin those bytes, including
+  // resumable fragments, without sending the private directory or profile.
+  const assets=new Map(),nativeFiles={};
   for(const name of roomNames){
     const bytes=await readChecked(name);
     const type=name.split('.').pop();
@@ -39,11 +41,15 @@ export async function loadPortrait(directory=join('/var/lib/v-voice-glimmer',gli
     // Prepare the authenticated recovery path once, never decompress
     // a multi-megabyte packet synchronously on the active phone call.
     let pieces,fallback;
+    const description=nativeFiles[name]={length:bytes.length,sha256:hash(bytes)};
     if(type==='br'){
       const source=brotliDecompressSync(bytes);
       pieces=[];
+      Object.assign(description,{length:source.length,sha256:hash(source),pieces:[]});
       for(let at=0;at<source.length;at+=pieceSize){
-        pieces.push(gzipSync(source.subarray(at,at+pieceSize),{level:2}));
+        const part=source.subarray(at,at+pieceSize);
+        description.pieces.push(hash(part));
+        pieces.push(gzipSync(part,{level:2}));
       }
       fallback=gzipSync(source,{level:2});
     }
@@ -54,7 +60,7 @@ export async function loadPortrait(directory=join('/var/lib/v-voice-glimmer',gli
       ...(encoding?{'Content-Encoding':encoding}:{}),
     }});
   }
-  return Object.assign(serve,{portal:true,profile,digest});
+  return Object.assign(serve,{portal:true,profile,digest,nativeFiles});
   function serve(res,pathname,accept='',piece=null) {
     const asset = assets.get(pathname);
     if (!asset) { res.writeHead(404,{'Cache-Control':'no-store'}); res.end(); return; }

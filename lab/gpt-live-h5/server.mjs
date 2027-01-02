@@ -95,6 +95,8 @@ const opusAssets = dirname(fileURLToPath(import.meta.resolve('opusscript/build/o
 // The served App page's build and the date of its latest update (ios-shell-release.json), read once.
 let servedPageBuild;
 const PAGE_FEATURES = Object.freeze({
+  'studio-body': params => ({pathname:'/api/studio-body',params}),
+  'studio-events': params => ({pathname:'/api/studio-events',params}),
   board: params => ({pathname: '/api/board', params: {...params, collect: true}}),
   'board-image': params => ({pathname: '/api/board-image', params: {...params, inline: true}}),
   'board-app': params => ({pathname:'/api/native-board-app',params}),
@@ -138,20 +140,25 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
   basePath = basePath.replace(/\/$/u, "");
   if (basePath && !/^\/[a-zA-Z0-9_-]+$/u.test(basePath)) throw new Error("Invalid voice base path");
   const hosted = Boolean(publicOrigin || accessToken);
-  // The visual identity is a web capability. The first integrated edition
+  // Voice pages share the visual identity. The first integrated edition
   // uses Ultra only. No new model, account permission or tool scope is granted.
   const profile = portrait?.portal ? portrait.profile : null;
   function glimmer(binding,req) {
     // All status/entry snapshots have already passed Voice admission. A newly
     // issued visitor cookie may only exist on the response at this point.
     return Boolean(profile && hosted && binding && !binding.cliManaged &&
-      typeof studioChat==='function' && !(req && (readVisitor(req,binding)?.lessonOnly || iosBindings?.read(req,binding))) &&
+      typeof studioChat==='function' && !(req && readVisitor(req,binding)?.lessonOnly) &&
+      (!req || !iosBindings?.read(req,binding) || portrait.nativeFiles) &&
       entryModels(binding,req).some(m=>m.id==='ultra' && m.available && m.nativeTransport==='gateway-relay'));
   }
   // Contexts are already visitor-specific. Also bind the on-screen call to
   // the admitted account, including a change of actor on a shared phone.
   // Neither the principal nor this in-memory marker enters the journal.
   function roomOwner(binding,req) {
+    // Device binding already authenticates its own account/visitor. Keep it
+    // separate from a browser or another device on the same account.
+    const device=iosBindings?.read(req,binding);
+    if(device)return device.deviceId ? JSON.stringify([binding.id,binding.sessionKey,'ios',device.deviceId]) : null;
     const p=bindingPrincipal(req,binding);
     if(!p)return null;
     return JSON.stringify([binding.id,binding.sessionKey,p.type,p.tenantKey,p.openId,p.visitorId]);
@@ -167,7 +174,9 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
     } catch { console.warn('Optional action journal unavailable.'); }
   }
   const portraitInfo = (binding,req) => glimmer(binding,req)
-    ? {glimmer:true,glimmerPortal:1,glimmerVoice:'ultra',glimmerStudio:1,glimmerEnsemble:1,
+    ? req && iosBindings?.read(req,binding)
+      ? {nativeScene:{version:1,model:'ultra',assets:portrait.nativeFiles,journal:Boolean(studioJournal)}}
+      : {glimmer:true,glimmerPortal:1,glimmerVoice:'ultra',glimmerStudio:1,glimmerEnsemble:1,
       ...(studioJournal?{glimmerJournal:1}:{})} : {};
   const bundles = new Map();
   const encodePhoneAsset = phoneAssets();
@@ -650,15 +659,16 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
           ? createHash('sha256').update(JSON.stringify([binding.id,visitor.id,binding.actorPrincipal])).digest('hex') : null;
         const groupPhone = !lessonGuest && !unidentified && binding.kind === 'group'
           ? phoneLogin?.groupPhone?.(req,binding,iosBindings) : null;
-        // Only a server-admitted browser visit can opt in. Attach the
+        // Only an admitted web or native Voice entry can opt in. Attach the
         // performance independently of media, tool and workspace permissions.
         const visualCall=params.glimmerRoom===true &&
-          params.model==='ultra' && !teachLesson && !lessonGuest && !params.nativeRuntimeVersion &&
-          meta.terminal==='web' && typeof studioChat==='function' && glimmer(binding,req) &&
+          params.model==='ultra' && !teachLesson && !lessonGuest &&
+          (meta.terminal==='web' && !params.nativeRuntimeVersion || meta.terminal==='ios' && params.nativeRuntimeVersion===1) &&
+          typeof studioChat==='function' && glimmer(binding,req) &&
           modelTraits(params.model).portraitPlanner;
         const roomPrincipal=visualCall ? roomOwner(binding,req) : null;
         const reservation = await directVoice.reserve({
-          ...(roomPrincipal?{studioRoom:true}:{}),...(groupPhone?{groupPhone}:{}),...(resumeScope?{resumeScope}:{}),...(improv?{improv}:{}),...(!lessonGuest&&binding.permissionProfile==='personal-tianyi'?{ownerMedia:true,...(modelTraits(params.model).workspace&&!teachLesson?{workspaceOwner:true}:{})}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(!lessonGuest&&binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(!lessonGuest&&binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(lessonGuest?{gateway:callGateway}:binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal,registeredPhone:!lessonGuest&&registeredPhoneDm(binding)}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeFeatures?{nativeFeatures:params.nativeFeatures}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>beginReport(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{}),...(teachLesson?{teachLesson}:{}),
+          ...(roomPrincipal?{studioRoom:true,terminalKind:meta.terminal}:{}),...(groupPhone?{groupPhone}:{}),...(resumeScope?{resumeScope}:{}),...(improv?{improv}:{}),...(!lessonGuest&&binding.permissionProfile==='personal-tianyi'?{ownerMedia:true,...(modelTraits(params.model).workspace&&!teachLesson?{workspaceOwner:true}:{})}:{}),model:params.model,sessionKey,...(params.resumed&&typeof params.resumed==='object'?{resumed:lostCallReport(params.resumed)}:{}),...(!lessonGuest&&binding.nativeChatId?{nativeChatId:binding.nativeChatId}:{}),voice:params.voice,...(unidentified?{unidentified:true}:{}),...(!lessonGuest&&binding.callerIdentity?{callerIdentity:binding.callerIdentity}:{}),...(lessonGuest?{gateway:callGateway}:binding.gateway?{gateway:callGateway,actorScoped:true,agentId:binding.agentId,toolIdentity:binding.actorPrincipal,registeredPhone:!lessonGuest&&registeredPhoneDm(binding)}:{}),...(params.nativeRuntimeVersion===1?{nativeRuntimeVersion:1}:{}),...(params.nativeMediaVersion===1?{nativeMediaVersion:1}:{}),...(params.nativeFeatures?{nativeFeatures:params.nativeFeatures}:{}),...(params.nativeDeviceActions?{nativeDeviceActions:params.nativeDeviceActions,terminalKind:iosBindings?.read(req,binding)?'ios':'web',backendDeviceURL:backendDeviceEndpoint||`${hosted?publicOrigin:`http://127.0.0.1:${server.address().port}`}${basePath}/internal/device-request`}:{}),...(params.nativeLocationVersion===1?{nativeLocationVersion:1}:{}),...(replyTarget?{replyTarget,callReportFactory:ownerId=>beginReport(binding,replyTarget,ownerId,reportOptions)}:{}),...(binding.id!=='tianyi'?{sessionBound:true}:{}),...(speakerRouting||unidentified)?{inputPolicy}:{},...(prefetched?{prefetched}:{}),...(teachLesson?{teachLesson}:{}),
           ...(lessons && teach && !lessonGuest && !params.nativeRuntimeVersion ? {
             openClass,
             transferClass: (from, lesson) => {
@@ -1520,7 +1530,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if (!context.active || params.voiceSessionId !== context.active.reservation.voiceSessionId) return json(res, 409, { error: "通话已结束，请重新开始" });
       if(pathname==='/api/studio-body'){
         // No recording dependency or grace period. Only the current signed-in
-        // web call can update its own ephemeral screen facts, never its tools.
+        // call can update its own ephemeral screen facts, never its tools.
         const body=context.active.studioBody;
         if(!body||!glimmer(binding,req)||!ownsRoom(context.active,binding,req))return json(res,404,{error:'Not found'});
         if(Object.keys(params).length!==2||!Object.hasOwn(params,'body'))return json(res,400,{error:'画面反馈无效'});
@@ -1880,7 +1890,7 @@ export function createLiveH5Server({ gateway, offer, directVoice, listening, spe
       if(stopping||releaseGate.blocked()||!backendReady())return reject(503);
       if(typeof directVoice.attach!=='function')return reject(404);
       const dialVersion=url.searchParams.get('dialVersion');
-      const allowed=new Set(['phone','model','voice','nativeRuntimeVersion','nativeDeviceActions','dialVersion','resumed','lesson','lessonKey','lessonMode','lessonScreen','lessonFrom',...(dialVersion==='1'?['nativeMediaVersion','nativeFeatures']:[]),...(dialVersion==='2'?['inputPolicy','improvLive','greeting',...(profile?['glimmerRoom']:[])]:[])]);
+      const allowed=new Set(['phone','model','voice','nativeRuntimeVersion','nativeDeviceActions','dialVersion','resumed','lesson','lessonKey','lessonMode','lessonScreen','lessonFrom',...(dialVersion==='1'?['nativeMediaVersion','nativeFeatures']:[]),...(dialVersion==='2'?['inputPolicy','improvLive','greeting']:[]),...(profile?['glimmerRoom']:[])]);
       if([...url.searchParams.keys()].some(k=>!allowed.has(k)||url.searchParams.getAll(k).length!==1)
         ||!['1','2'].includes(dialVersion)
         ||url.searchParams.has('lessonScreen')&&!/^[0-9]{1,4}$/.test(url.searchParams.get('lessonScreen'))

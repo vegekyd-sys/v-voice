@@ -48,6 +48,19 @@ test('room startup rejects an unpinned, incomplete or changed release',async t=>
 test('only the approved browser bytes are served, including authenticated recovery chunks',async t=>{
   const {dir,digest,source,compressed}=await pack(t);
   const serve=await loadPortrait(dir,digest);
+  assert.deepEqual(Object.keys(serve.nativeFiles).sort(),[...roomNames].sort());
+  for(const name of roomNames){
+    const file=serve.nativeFiles[name];
+    assert.equal(file.sha256.length,64);
+    assert.ok(file.length>0);
+    if(name.endsWith('.br')){
+      const body=get(serve,name,'').bytes;
+      assert.equal(file.length,body.length);
+      assert.equal(createHash('sha256').update(body).digest('hex'),file.sha256);
+      assert.deepEqual(file.pieces,Array.from({length:Math.ceil(body.length/pieceSize)},(_,i)=>
+        createHash('sha256').update(body.subarray(i*pieceSize,(i+1)*pieceSize)).digest('hex')));
+    }
+  }
   await writeFile(join(dir,'room.mjs'),'changed');
   assert.equal(get(serve,'room.mjs').bytes.toString(),'room.mjs');
   assert.equal(gunzipSync(get(serve,'room.css','gzip').bytes).toString(),'room.css');
